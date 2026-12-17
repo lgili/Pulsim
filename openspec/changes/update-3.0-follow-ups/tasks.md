@@ -2092,6 +2092,26 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
 - Landed: 6c2d55d3 (item 0), c3622f16 (CI sensitivity), 71377563 (review HIGH esdirk43 trigger).
 - Full suite at 71377563: 10176 passed, 0 failed. Build at HEAD (`_pulsim` only). Before-sweeps for
   the next item: `.scratch/w14/{i0_trbdf2,i0_pwl,es_trig}.jsonl` (HEAD-equivalent), dsed `.scratch/w13/ds1`.
-- Next: apply `.scratch/w14/item1_wip.patch`, rebuild, rewrite the 16 expectations as charge balances,
+- Next (wave 15: item 1 landed 21700fbb): apply `.scratch/w14/item1_wip.patch`, rebuild, rewrite the 16 expectations as charge balances,
   then factor reuse, requested LM, dsed sub-horizon bisection. Open: esdirk43 RCD at Lp = 20 uH (cap
   materiality), active_clamp_forward T1.s 0.122 V.
+
+### Handover (wave 15, 2026-12-17)
+- Landed: 21700fbb impulse 3.1 (a voltage source books its zero-time charge on trbdf2 / pwl / dsed).
+  Sweeps trbdf2 / pwl / esdirk43 / dsed: 0 readings moved. The refusal that stopped
+  (`v(out)*i(D1)`, `v(out) + i(D1)*(v(sw) - v(out) + 1)` at the snubber dump) was a defect: the
+  event view's two rows at a record both read the pre-impulse state (v(sw) - v(out) = 0.7 V on both
+  while it falls to ~0), so "equal rows" proved nothing; v*i now takes v*q only for a voltage a
+  chain of DC sources holds, read on the stored row after the instant (the view's start right limit
+  read v(p) = -7.8e18 V on fuzzed floating half bridges). Open: pwl's start leaves a capacitor
+  charged straight from V off V's charge when a diode loop shares another one (strict xfail
+  `test_pwl_books_the_source_share_at_start`, -5.05e-6 vs -1.505e-5 C); sine sources hold nothing.
+- Item 5 (esdirk43 short steps after a turn-off), NOT landed: `.scratch/w15/item5_commutation_trigger.patch`.
+  Confirmed by print: the BE pair (d, 2d) fits i(d) = i_s + A/(1 + d/tau); i_s = i0 - (i0 - i1)(1 + rho)/(1 - rho),
+  rho = (i1 - i2)/(i0 - i1). i_s: RCD Lp 20 uH -5.8e-5, 200 uH -1.7e-5, 2 mH -2.1e-6 A; DCM buck
+  (cl_buck_aggressive_pi) -2e-6..-4.9e-6 A; VSI dead band 5e-10..1.3e-9 A (pure cut-off). Trigger
+  |i_s| > atol + rtol*i0: RCD sweep (6 cases, test in the patch) and spwm pass; cl_buck_aggressive_pi
+  avg v(sw) 6.97512 -> 7.01274 (dsed 7.01349). BLOCKER: cl_buck_pi moves AWAY, avg v(sw) 4.82646
+  (= dsed 4.82645) -> 4.82371, v(n_l) the same 2.75e-3 V (a closed loop: the duty sequence changed);
+  half_bridge_transformer_dc D1 loss 0.04193 -> 0.04194 (dsed 0.04165). Next: print i_s on cl_buck_pi.
+- Not reached: factor reuse, requested LM, dsed sub-horizon bisection.
