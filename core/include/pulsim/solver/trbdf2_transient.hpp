@@ -4015,7 +4015,7 @@ inline SimulationResult run_transient_trbdf2(
         // sample: the next row, the end of the step that starts from the jump
         // (the readers' pulse-step convention, as a gated entry's record)
         reinit.record(structure, m, x, x_sig, t, static_cast<long>(result.times.size()),
-                      opts.on_impulse_error, "trbdf2", result, false);
+                      opts.on_impulse_error, "trbdf2", result, false, false, last_probe_dt);
         if (result.reinit_records.size() == n0) return;
         record_charges(n0, m, x_sig, caps);
         std::vector<pwl::HistoryEntry> hv;
@@ -4057,7 +4057,7 @@ inline SimulationResult run_transient_trbdf2(
         if (caps.empty() || !xp.allFinite()) return false;
         const Size n0 = result.reinit_records.size();
         reinit.record(structure, m, x, xp, t, static_cast<long>(result.times.size()),
-                      opts.on_impulse_error, "trbdf2", result, false);
+                      opts.on_impulse_error, "trbdf2", result, false, false, last_probe_dt);
         if (result.reinit_records.size() == n0) return false;   // consistent already
         // the record also projects loops already closed that share a state with these
         for (const auto& e : history.entries()) {
@@ -7623,7 +7623,8 @@ inline SimulationResult run_transient_trbdf2(
                     // the explicit projection from the step's start state.
                     reinit.record(structure, mask_step, x_pre, x, t_pre,
                                   static_cast<long>(result.times.size()) - 1,
-                                  opts.on_impulse_error, "trbdf2", result);
+                                  opts.on_impulse_error, "trbdf2", result, true, false,
+                                  t - t_pre);
                     if (lt) lt->impulses(result.reinit_records);
                 }
                 // a D4 record on this step already holds its E(start) - E(end)

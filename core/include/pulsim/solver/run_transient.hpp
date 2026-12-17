@@ -9748,7 +9748,7 @@ inline SimulationResult run_transient(
                               sampled
                                   ? static_cast<long>(result.times.size()) - 1
                                   : -1L,
-                              opts.on_impulse_error, "pwl", result, true, true);
+                              opts.on_impulse_error, "pwl", result, true, true, t - t_in);
                 for (const IdealJump& ij : ideal_pending) {
                     record_ideal_fast(ij, sampled
                                               ? static_cast<long>(result.times.size()) - 1 : -1L, r0);

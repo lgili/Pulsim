@@ -2135,7 +2135,7 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   `.newton.factorizations` / `.stats.n_factorizations` 22655 -> 21158 recorded again. The
   sensitivity audit's short-probe count now adds the skips (its second factorisation repeats).
   Fuzz 0..60: 0 failures except the bit-identity golden, which no fuzzed run can match.
-- [ ] (priority, review) loop-record floor of 6c2d55d3 per loop: NOT landed. Patch
+- [x] (priority, review) loop-record floor of 6c2d55d3 per loop: LANDED wave 17 (see below). Patch
   `.scratch/w16/prio_loop_own_floor.patch` (16 ulp of the largest |v| of the loop's own nodes,
   |i| of a cut set's inductors) + test `.scratch/w16/test_loop_record_own_round_off.py` (delta
   1e-12..1 V, alone / beside the 1 kV closure, trbdf2 + pwl): before 5 fail (delta 1e-5..1e-1 beside
@@ -2157,3 +2157,14 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   (`_booked` subtracts the engine's own record charge: compare with the closed form) not started.
 - Not reached: requested LM on the Shockley buck (item 3), dsed sub-horizon bisection (item 4),
   pwl start source share (item 5, strict xfail stays). Full suite on c17b2296: 10185 passed, 0 failed.
+
+## Wave 17 (2026-12-17, fix/loop-charges-all-engines)
+- [x] (0) ctest: 3 workspace tests of c17b2296 asserted factorizations == iterations; the bytes vs
+  the fresh path stay identical, the invariant is now factorizations + factor_skips == iterations.
+- [x] (1) loop-record floor per loop, in volts: 16 ulp of max(|v| of the state's nodes, (h/C)·|i|
+  of the branch-variable currents at its non-ground nodes); a cut: max(|i_L|, (h/L)·|v|). h is
+  passed to `ReinitTracker::record` (trbdf2 commit t - t_pre, landings last_probe_dt, pwl t - t_in).
+  Why the clamp's record had empty charges: it is trbdf2's step-commit record (charges=false at that
+  call site; only the landing sites book charges). Rule 1 taken (incident currents are cheap there).
+  52-case test 5 fail -> 52 pass; fuzz 0..60 on the clamp parity / clamp start / diode-onto-capacitor
+  / 52-case: 0 failures. Readings trbdf2, esdirk43, pwl: 0 moved.

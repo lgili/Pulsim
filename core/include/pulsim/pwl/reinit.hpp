@@ -289,15 +289,9 @@ public:
                 const topology::SwitchStateMask& stamped, const Vector& x_prev,
                 const Vector& x, Real t_prev, long sample, bool on_impulse_error,
                 const char* engine, solver::SimulationResult& result,
-                bool gated_only = true, bool charges = false) {
+                bool gated_only = true, bool charges = false, Real h = 0) {
         const auto ent = entering(structure, stamped, gated_only);
         const auto& deps = structure.check(stamped, true).dependent;
-        // The solve's own round-off: a loop residual under 16 ulp of the largest entry of
-        // either state moved nothing (the clamp's t = 0 step read 2.4e-23 V of a loop at 0 V,
-        // whose relative test below has no scale; 16 of 61 round-off draws filed a record)
-        const Real noise = Real{16} * std::numeric_limits<Real>::epsilon()
-            * std::max(x_prev.size() ? x_prev.cwiseAbs().maxCoeff() : Real{0},
-                       x.size() ? x.cwiseAbs().maxCoeff() : Real{0});
         std::vector<char> grouped(deps.size(), 0);
         for (const DependentStructure* dp : ent) {
             const auto& d = *dp;
@@ -333,13 +327,14 @@ public:
             }
             if (grp.size() > 1) {
                 record_group_(deps, grp, d, cut, stamped, x_prev, x, t_prev, sample,
-                              on_impulse_error, engine, result, charges, noise);
+                              on_impulse_error, engine, result, charges, h);
                 continue;
             }
             std::vector<Real> xa, xb, mm;
-            Real kx0 = 0, kx1 = 0, inv_m = 0, scale = 0;
+            Real kx0 = 0, kx1 = 0, inv_m = 0, scale = 0, noise = 0;
             for (Size j = 0; j < d.states.size(); ++j) {
                 const Index b = d.states[j];
+                noise += round_off_(b, cut, x_prev, x, h);
                 Real a = 0, c = 0, m = 0;
                 if (cut) {
                     const Index v = pool_.branch_var_id_for_inductor(b, graph_);
@@ -423,6 +418,43 @@ public:
     }
 
 private:
+    /// The solve's own round-off on state `b` of a loop, in its own units, over a step `h`:
+    /// 16 ulp of the larger of what it is read from and what moved it. A capacitor: the
+    /// |v| of its nodes and (h/C)·|i| of the branch currents at its non-ground nodes (the
+    /// clamp's t = 0 step: a loop at 0 V read 2.4e-23 V from the diode's 1.9e-4 A). An
+    /// inductor of a cut: |i| of its branch and (h/L)·|v| of its nodes. Only this loop's
+    /// quantities: the whole state's largest entry (a 1 kV source's 1e9 A closing beside
+    /// it, read as volts) dropped a separate loop's 0.1 V jump.
+    [[nodiscard]] Real round_off_(Index b, bool cut, const Vector& x_prev, const Vector& x,
+                                  Real h) const {
+        const auto& br = graph_.branch(b);
+        const auto at = [&](const Vector& y, Index i) { return i >= 0 ? std::abs(y[i]) : Real{0}; };
+        Real v = 0, i = 0;
+        for (const Index n : {br.from, br.to})
+            for (const Vector* y : {&x_prev, &x}) v = std::max(v, std::abs(stamping::read_node_voltage(*y, n)));
+        if (cut) {
+            const Index iv = pool_.branch_var_id_for_inductor(b, graph_);
+            i = std::max(at(x_prev, iv), at(x, iv));
+            return Real{16} * std::numeric_limits<Real>::epsilon()
+                * std::max(i, h / pool_.inductor_params(b).L * v);
+        }
+        for (Index e = 0; e < graph_.num_branches(); ++e) {
+            const auto& be = graph_.branch(e);
+            bool touches = false;
+            for (const Index n : {br.from, br.to})
+                touches = touches || (stamping::node_is_active(n) && n < graph_.num_nodes()
+                                      && (be.from == n || be.to == n));
+            if (!touches || !pool_.is_registered(e)) continue;
+            const Index iv = pool_.is_voltage_source(e) ? pool_.branch_var_id_for_source(e, graph_)
+                : pool_.kind_of(e) == DevicePool::StoredKind::Inductor
+                    ? pool_.branch_var_id_for_inductor(e, graph_)
+                    : pool_.branch_var_id_for_switch(e, graph_);
+            i = std::max({i, at(x_prev, iv), at(x, iv)});
+        }
+        return Real{16} * std::numeric_limits<Real>::epsilon()
+            * std::max(v, h / pool_.capacitor_params(b).C * i);
+    }
+
     /// The minimum-energy projection of x_prev onto every constraint of the
     /// group (rows K, residual r = K x− − K x+, λ = (K M⁻¹ Kᵀ)⁻¹ r, dW =
     /// λ·r / 2), recorded once for the entering structure `d`.
@@ -431,16 +463,17 @@ private:
                        const topology::SwitchStateMask& stamped, const Vector& x_prev,
                        const Vector& x, Real t_prev, long sample, bool on_impulse_error,
                        const char* engine, solver::SimulationResult& result, bool charges,
-                       Real noise) {
+                       Real h) {
         std::vector<Index> st;
         for (const Size g : grp)
             for (const Index b : deps[g].states)
                 if (std::find(st.begin(), st.end(), b) == st.end()) st.push_back(b);
         const auto nu = static_cast<Index>(st.size()), ng = static_cast<Index>(grp.size());
         Vector xa(nu), xb(nu), mi(nu);
-        Real scale = 0;
+        Real scale = 0, noise = 0;
         for (Index j = 0; j < nu; ++j) {
             const Index b = st[static_cast<Size>(j)];
+            noise += round_off_(b, cut, x_prev, x, h);
             if (cut) {
                 const Index v = pool_.branch_var_id_for_inductor(b, graph_);
                 xa[j] = x_prev[v];
