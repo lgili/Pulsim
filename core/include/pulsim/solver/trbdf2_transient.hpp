@@ -1670,9 +1670,9 @@ inline SimulationResult run_transient_trbdf2(
         be_d -= be_b;   // −(the slots' share)
         bool ok = true;
         try {
-            cache.solve_at(m, last_probe_dt, be_d, be_x);
+            cache.solve_at(m, last_probe_dt, be_d, be_x);   // factor-reuse
             be_d.setZero(static_cast<Index>(state_size));
-            cache.solve_at(m, last_probe_dt, be_d, be_x0);
+            cache.solve_at(m, last_probe_dt, be_d, be_x0);   // factor-reuse
             be_x += xp - be_x0;
             ok = be_x.allFinite();
         } catch (const std::runtime_error&) {
@@ -7560,33 +7560,13 @@ inline SimulationResult run_transient_trbdf2(
                                 result.right_limit_states.data() + result.right_limit_states.size() - wr,
                                 static_cast<Index>(wr));
                         }
-                        // probes R2: the landing (under the step's mask) and the right limit just
-                        // recorded, else the cascade's settled probe. The probe is h_p past t: a
-                        // DCM turn-off's 3e-13 s leak mode half-run (v(sw) 6.3 V, the trapezoid's
-                        // reflection up to 2·v_o) where the right limit reads v(sw) = v(vout).
-                        // Only where the two differ past the tolerance (elsewhere the probe is that
-                        // instant to round-off, and stays the row: a back-substituted row carries the
-                        // solves' own round-off, 1e-3 of a 1e-16 A KCL at a sine's zero).
+                        // probes R2: the landing (under the step's mask) and the cascade's settled
+                        // probe. (Not the right limit just recorded: the feed reads a capacitor's
+                        // current off the row through the probe's companion, which a row at t with
+                        // its states held does not obey: KCL off by 3.9 A on the buck.)
                         if (hooks != nullptr && hooks->has_event()) {
-                            const Size w = static_cast<Size>(x.size());
-                            const Vector& xp_row = ev_row(x_trial, gates_decided, last_probe_dt);
-                            bool rl_row = rl_solved && result.right_limit_states.size() >= w;
-                            if (rl_row) {
-                                const Real* xr = result.right_limit_states.data() + result.right_limit_states.size() - w;
-                                rl_row = false;
-                                for (Size i = 0; i < w && !rl_row; ++i) {
-                                    rl_row = !(std::abs(xr[i] - xp_row[static_cast<Index>(i)])
-                                               <= opts.atol + opts.rtol * std::max(std::abs(xr[i]),
-                                                                                   std::abs(xp_row[static_cast<Index>(i)])));
-                                }
-                            }
-                            if (rl_row) {
-                                hooks->event(t, x, mask_step, Eigen::Map<const Vector>(
-                                    result.right_limit_states.data() + result.right_limit_states.size() - w,
-                                    static_cast<Index>(w)), gates_decided);
-                            } else {
-                                hooks->event(t, x, mask_step, xp_row, gates_decided);
-                            }
+                            hooks->event(t, x, mask_step, ev_row(x_trial, gates_decided, last_probe_dt),
+                                         gates_decided);
                         }
                     }
                     device_state_once(t, x);   // #31: the landing committed them

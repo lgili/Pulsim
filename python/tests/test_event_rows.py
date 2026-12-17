@@ -81,14 +81,8 @@ def test_rectifier_right_states_obey_the_post_event_mode(eng):
         kcl_dp = i["D1"] + i["D2"] - i_rl
         kcl_dn = i_rl - i["D3"] - i["D4"] - i_tie
         scale = max(abs(i["D1"]) + abs(i["D2"]) + abs(i_rl), 1e-12)
-        # trbdf2's right state is the probe moved back to t by M^-1 (S(t + h_p) - S(t)): a
-        # difference of two voltages of the probe's size, |v_s| <= 100 V * w * h_p with h_p at most
-        # span * 1e-6 = 4e-8 s (probe_solve's cap), 1.3e-3 V. Its round-off, eps * that, through
-        # G_ON is an absolute floor: 4 * eps * G_ON * 1.3e-3 V = 1.1e-15 A (measured 1.3e-19 A at
-        # the 10 ms zero, where every current is ~1e-16 A).
-        floor = 4 * np.finfo(float).eps * _G_ON * 100.0 * 2 * np.pi * 50.0 * 40e-3 * 1e-6
-        assert abs(kcl_dp) <= 1e-9 * scale + floor, (eng, k, kcl_dp)
-        assert abs(kcl_dn) <= 1e-9 * scale + floor, (eng, k, kcl_dn)
+        assert abs(kcl_dp) <= 1e-9 * scale, (eng, k, kcl_dp)
+        assert abs(kcl_dn) <= 1e-9 * scale, (eng, k, kcl_dn)
     assert set(ev.resolution.tolist()) <= {"exact", "settled", "within_dt"}
     assert np.all(ev.t_right >= ev.t)
     at_t = ev.resolution != "within_dt"
