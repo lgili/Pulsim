@@ -2187,3 +2187,14 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   still needs a plain step's dx. Run reaches 1 ms, KCL at sw < 1e-9 V on every row (test
   test_newton_requested_lm_scale.py; fails before). Readings trbdf2/esdirk43/pwl: 0 moved; LM test
   files 178 pass. Not checked: the task's 8 other LM-aborting references.
+- [ ] (4) dsed sub-horizon bisection (judge floor `.scratch/w13/item1_landed.patch` + a bisection placing
+  a diode's own turn-off inside the first horizon): NOT REACHED in wave 17.
+
+### Handover (wave 17, 2026-12-17)
+- Landed: d3e2af39 (workspace counter invariant, ctest 3 fails -> 0), add291ac (per-loop volts
+  floor), 712785b1 (source charge into a source-held capacitor, pwl + trbdf2), 0a32fb3b (pwl start
+  share, xfail dropped), 41cc0ad6 (requested LM plain finish at the scale-relative residual).
+- Before-sweeps at f7ff16a2 (all four engines): `.scratch/w17/b0_{tr,es,pwl,ds}.jsonl`; the gate's
+  `.scratch/gate/*.jsonl` are from 12-16 18:59 (stale, do not use as a baseline).
+- Full suite on 41cc0ad6: 10242 passed, 0 failed; ctest 1160/1160.
+- Next: item 4 (dsed bisection), then the task's 8 other LM-aborting references under requested LM.
