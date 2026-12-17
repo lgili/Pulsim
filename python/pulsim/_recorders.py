@@ -1307,10 +1307,37 @@ def impulse_area(res, node: str, a: float, b: float) -> float:
     return v
 
 
-# DC sources only: a pulse / PWM source's own edge jumps its node inside the record (the
-# energy of a zero-rise edge is not v_right * q); shortcut: a sine source holds its node too,
-# but the row after the instant reads it an O(h) step later; add it with its own value law
-_V_SOURCE_KINDS = frozenset({"voltage_source"})
+# sources whose value law is continuous at every instant: a pulse / PWM source's own edge jumps
+# its node inside the record (the energy of a zero-rise edge is not v_right * q)
+_V_SOURCE_KINDS = frozenset({"voltage_source", "sine_voltage_source"})
+
+
+def _sine_drift(builder, srcs, t0: float, t1: float) -> dict:
+    """node -> v(node, root)(t0) - v(node, root)(t1) that the sine sources in ``srcs``
+    ((pos, neg, state row or None for DC)) add along the held chains: what the row read
+    at t1 misses of the value at t0. Each held component is walked from ground if it
+    holds it, else from an arbitrary root; v() across one component is a difference."""
+    if all(r is None for _, _, r in srcs):
+        return {}
+    b0 = np.asarray(builder.compute_time_varying_b_extra(t0), dtype=float)
+    b1 = np.asarray(builder.compute_time_varying_b_extra(t1), dtype=float)
+    adj = {}
+    for pos, neg, r in srcs:   # v(pos) - v(neg) = -b_extra[row]
+        d = 0.0 if r is None else float(b1[r] - b0[r])
+        adj.setdefault(pos, []).append((neg, d))
+        adj.setdefault(neg, []).append((pos, -d))
+    dp = {}
+    for root in ["0", "gnd"] + list(adj):
+        if root in dp:
+            continue
+        dp[root], todo = 0.0, [root]
+        while todo:
+            n = todo.pop()
+            for m, d in adj.get(n, ()):
+                if m not in dp:
+                    dp[m] = dp[n] - d
+                    todo.append(m)
+    return dp
 
 
 def _held_factor_term(res, probe: str, atoms, k: int, name: str, a: float, b: float):
@@ -1318,16 +1345,20 @@ def _held_factor_term(res, probe: str, atoms, k: int, name: str, a: float, b: fl
     probe is linear in ``i(name)`` once every other atom is fixed at its value at the
     record's instant (``v(a)*i(V)`` with v(a) held by a source), c_r its slope there.
     An atom holds its value only when it is v() of nodes each grounded or held by a
-    chain of DC voltage sources to ground, or v(a, c) across such a floating source,
-    read from the first stored row after the instant.
+    chain of DC or sine voltage sources to ground, or v(a, c) across such a floating
+    source, read from the first stored row after the instant plus what the sine sources
+    on its chain moved between the instant and that row (their value AT the instant).
     None when any record's instant does not hold every other atom (impulse 3.1)."""
     from . import _pulsim
     builder = getattr(res, "_builder", None)
-    held_nodes, held_pairs = {"0", "gnd"}, set()
+    held_nodes, held_pairs, srcs = {"0", "gnd"}, set(), []
     if builder is not None:
         nm = {d["id"]: d["name"] for d in builder.graph.nodes}
-        held_pairs = {tuple(nm.get(n, "0") for n in c["nodes"][:2])
-                      for c in builder.components() if c["kind"] in _V_SOURCE_KINDS}
+        srcs = [(*(nm.get(n, "0") for n in c["nodes"][:2]),
+                 builder.pool.branch_var_id_for_source(c["branch_id"], builder.graph)
+                 if c["kind"] == "sine_voltage_source" else None)
+                for c in builder.components() if c["kind"] in _V_SOURCE_KINDS]
+        held_pairs = {(pos, neg) for pos, neg, _ in srcs}
         grew = True   # a node a chain of sources holds to ground (V2 on top of V1)
         while grew:
             grew = False
@@ -1349,6 +1380,7 @@ def _held_factor_term(res, probe: str, atoms, k: int, name: str, a: float, b: fl
         if js.size == 0:
             return None
         row = np.zeros(len(atoms))
+        dp = None
         for i, at in enumerate(atoms):
             if i == k:
                 continue
@@ -1364,7 +1396,10 @@ def _held_factor_term(res, probe: str, atoms, k: int, name: str, a: float, b: fl
             if not (mv and (all(n is None or n in held_nodes for n in mv.groups())
                             or mv.groups() in held_pairs or mv.groups()[::-1] in held_pairs)):
                 return None
-            row[i] = v[0]   # a DC source's value, held on the row after the instant
+            if dp is None:
+                dp = _sine_drift(builder, srcs, float(r.t), float(t[js[-1] + 1]))
+            n1, n2 = mv.groups()
+            row[i] = v[0] + dp.get(n1, 0.0) - (dp.get(n2, 0.0) if n2 is not None else 0.0)
         pts = np.vstack([row, row, row])
         pts[:, k] = (-1.0, 1.0, 3.0)   # both signs: abs(i) is not linear
         e = np.asarray(_pulsim._record_pass([probe], "every", 1, [], 0.0, 0.0, atoms,
