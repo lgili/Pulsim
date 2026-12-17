@@ -619,13 +619,14 @@ def test_example_flyback_completes_at_the_exact_output():
 
 
 def test_a_tolerance_below_round_off_is_refused_as_a_grind():
-    """rtol = 1e-12 on examples/phase_shift_full_bridge.yaml: the estimate's
-    own round-off stays above the target at every step size, so the steps
-    fall to ~2e-14 s and stay there. Refused by name after one
-    200,000-step window (t = 20 us measured), not run to max_steps.
-    (rtol = 1e-11 ground at 383 us until wave 24; it completes now, avg v(vout)
-    24.17872 V against 24.17867 V at the default, since a cascade flip the probe's
-    backward-Euler twin does not propose is held.)"""
+    """rtol = 1e-12, atol = 1e-15 on examples/phase_shift_full_bridge.yaml (trbdf2): the
+    steps fall to a median 1.2e-14 s (max 2e-12 s over the last 50,000 rows) and stay
+    there; the run is refused by name after its 200,000-step window (t = 20 us; 400,017
+    stored rows on macOS, 187,082 on Windows CI), not run to max_steps. Why the estimate
+    cannot meet that target is not measured here. (trbdf2 at rtol = 1e-11 ground at 383 us
+    until wave 24 and completes now, avg v(vout) 24.17872 V against 24.17867 V at the
+    default; a review measured esdirk43 at rtol 1e-11 still grinding at 345 us and trbdf2
+    at rtol 1e-12, atol 1e-14 at 383.4 us.)"""
     lc = p.load_yaml_file(str(_EXAMPLES / "phase_shift_full_bridge.yaml"))
     si, n = lc.builder.switch_index_of, len(lc.switch_names)
     fn = p.make_phase_shift_full_bridge_fn(
@@ -641,8 +642,10 @@ def test_a_tolerance_below_round_off_is_refused_as_a_grind():
     assert "Node(s) mid_a, mid_b" in msg and "tau = L*g_off" in msg
     assert "Coss" in msg and "engine='pwl'" in msg
     t = np.asarray(ei.value.partial.times)
-    assert len(t) < 10_000_000                  # stopped by the window, not max_steps
-    assert t[-1] - t[-200_000] < 1e-4 * 4e-4    # the window it refused advanced < 1e-4 span
+    assert 50_000 < len(t) < 10_000_000         # stopped by the window, not max_steps
+    # the stored rows before the refusal did not advance: the last 50,000 cover < 1e-4 of the
+    # span (measured 9.5e-10 s against 4e-8 s); the row count itself is the platform's
+    assert t[-1] - t[-50_000] < 1e-4 * 4e-4
 
 
 def test_example_psfb_completes_with_a_bounded_step_count():
