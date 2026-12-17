@@ -191,12 +191,16 @@ inline constexpr Real kAbortStateFactor = 10;
             peak = i;
     }
     if (peak == kInvalidIndex) return {};
-    // The hint's claim, checked on the circuit: the node is held only through switches,
-    // diodes and inductors (its group under resistors, capacitors and sources has no
-    // ground). A capacitor node beyond the bound (a boost's output precharged to 300 V,
-    // aborted by a Newton budget) is not that and gets the plain message.
+    // The hint's claim, checked on the state: the node reaches ground only through branches
+    // that block more than the bound (an open switch, diode, MOSFET or IGBT, or a resistor
+    // that drops more than the bound: a 1 GOhm from ll11's mid node is no path for the tank's
+    // amperes). Capacitors and voltage sources always join (their voltage is a state or
+    // given: a boost's output precharged to 300 V is held, also through its conducting
+    // diode); inductors and current sources never do (they force a current, not a voltage).
+    using K = pwl::DevicePool::StoredKind;
+    auto v = [&](Index node) { return node >= 0 && node < n ? x[node] : Real{0}; };
+    auto blocks = [&](const topology::Branch& br) { return !(std::abs(v(br.from) - v(br.to)) <= bound); };
     {
-        using K = pwl::DevicePool::StoredKind;
         const Index nn = graph.num_nodes();
         std::vector<Index> up(static_cast<std::size_t>(nn) + 1);
         for (Index i = 0; i <= nn; ++i) up[static_cast<std::size_t>(i)] = i;
@@ -207,14 +211,17 @@ inline constexpr Real kAbortStateFactor = 10;
         };
         for (Index b = 0; b < graph.num_branches(); ++b) {
             const auto& br = graph.branch(b);
-            if (br.kind == topology::BranchKind::Switch) continue;
+            bool joins = !blocks(br);
             if (pool.is_registered(b)) {
                 const K k = pool.kind_of(b);
-                if (k == K::Inductor || k == K::SaturableInductor || k == K::Diode || k == K::NonlinearDiode
-                    || k == K::ShockleyDiode || k == K::LauritzenDiode || k == K::Switch)
-                    continue;
+                if (k == K::Inductor || k == K::SaturableInductor || k == K::CurrentSource
+                    || k == K::SineCurrentSource || k == K::PulseCurrentSource || k == K::PwlCurrentSource)
+                    joins = false;
+                else if (k == K::Capacitor || k == K::NonlinearCapacitor || k == K::VoltageSource
+                         || k == K::PWMVoltageSource || k == K::SineVoltageSource || k == K::PulseVoltageSource)
+                    joins = true;
             }
-            up[static_cast<std::size_t>(root(br.from))] = root(br.to);
+            if (joins) up[static_cast<std::size_t>(root(br.from))] = root(br.to);
         }
         if (root(peak) == root(-1)) return {};
     }
@@ -222,9 +229,13 @@ inline constexpr Real kAbortStateFactor = 10;
     std::string devs;
     for (Index b = 0; b < graph.num_branches(); ++b) {
         const auto& br = graph.branch(b);
-        const bool sw = br.kind == topology::BranchKind::Switch
-            || (pool.is_registered(b) && pool.kind_of(b) == pwl::DevicePool::StoredKind::Diode);
-        if (sw && (high(br.from) || high(br.to)))
+        bool sw = br.kind == topology::BranchKind::Switch;
+        if (pool.is_registered(b)) {
+            const K k = pool.kind_of(b);
+            sw = sw || k == K::Diode || k == K::NonlinearDiode || k == K::ShockleyDiode
+                || k == K::LauritzenDiode || k == K::MosfetLevel1 || k == K::IgbtLevel1;
+        }
+        if (sw && blocks(br) && (high(br.from) || high(br.to)))
             devs += std::format("{}'{}'", devs.empty() ? "" : ", ", graph.branch_name(b));
     }
     return std::format(

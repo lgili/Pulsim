@@ -133,8 +133,9 @@ def test_trbdf2_budget_exempts_a_run_at_a_large_state_and_it_is_right():
     assert abs(vo[-1] - ref[-1]) / 5e11 < 1e-9
 
 
+@pytest.mark.parametrize("bleed", [None, "mid"])
 @pytest.mark.parametrize("integrator", ["trbdf2", "esdirk43"])
-def test_a_row_inside_tol_res_does_not_decline_the_roundoff_acceptance(integrator):
+def test_a_row_inside_tol_res_does_not_decline_the_roundoff_acceptance(integrator, bleed):
     """ll11_llc_resonant_converter at its own t_end (2 ms: the step ceiling is 2 us) is idle
     from its DC start until 4.6 us (S_hi holds mid and Cr at 400 V, every current ~1e-12 A).
     There S_hi opens: mid, res and prim are held only by 2 g_off = 2e-8 S, so Newton's step
@@ -153,6 +154,10 @@ def test_a_row_inside_tol_res_does_not_decline_the_roundoff_acceptance(integrato
     import v1_reader  # noqa: PLC0415
     case = v1_reader.load(bench / "circuits/switching/isolated/ll11_llc_resonant_converter.yaml")
     b, sfn, _ = case.build()
+    if bleed:
+        # a 1 GOhm bleed from mid to ground is no path for the tank's amperes: the hint
+        # must still name S_lo (it fell silent because any resistor counted as a path)
+        b.add_resistor("Rbleed", bleed, "0", 1e9)
     kw = {"integrator": "esdirk43"} if integrator == "esdirk43" else {}
     try:
         with warnings.catch_warnings():
@@ -171,6 +176,8 @@ def test_a_row_inside_tol_res_does_not_decline_the_roundoff_acceptance(integrato
             r = p.simulate(b, 9.59e-6, engine="trbdf2", switch_fn=sfn,
                            initial_state=case._dc_start(b, sfn), **kw)
         assert abs(np.asarray(r.i("Lleak_prim"))[-1]) > 1.0
+    else:
+        pytest.fail("ll11 finished: the abort this test grades did not happen")
 
 
 @pytest.mark.parametrize("integrator", [None, "esdirk43"])
@@ -193,4 +200,24 @@ def test_a_budget_abort_on_a_capacitor_node_gets_no_lost_path_hint(integrator):
         warnings.simplefilter("ignore")
         with pytest.raises(p.SimulationAborted) as ei:
             p.simulate(b, 1e-4, engine="trbdf2", switch_fn=sf, max_newton_iterations=2, **kw)
+    assert "lost its path" not in str(ei.value) and "give that current a path" not in str(ei.value)
+
+
+@pytest.mark.parametrize("integrator", [None, "esdirk43"])
+def test_a_budget_abort_with_a_precharged_inductor_gets_no_lost_path_hint(integrator):
+    # The boost above with 5 A in L at t = 0 and the switch never on: sw sits one diode
+    # drop above the 300 V capacitor, held to ground by the conducting diode and C. The
+    # hint fired there (sw at 300.8 V, 25x the source) because any diode cut the path.
+    b = p.CircuitBuilder()
+    b.add_voltage_source("Vin", "in", "0", 12.0)
+    b.add_inductor("L", "in", "sw", 100e-6, 5.0)
+    b.add_switch("S", "sw", "0", g_on=1e3, g_off=1e-9)
+    b.add_shockley_diode("D", "sw", "o")
+    b.add_capacitor("C", "o", "0", 10e-6, 300.0)
+    b.add_resistor("R", "o", "0", 1e3)
+    kw = {"integrator": integrator} if integrator else {}
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        with pytest.raises(p.SimulationAborted) as ei:
+            p.simulate(b, 1e-4, engine="trbdf2", max_newton_iterations=2, undriven="open", **kw)
     assert "lost its path" not in str(ei.value) and "give that current a path" not in str(ei.value)
