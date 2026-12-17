@@ -119,7 +119,7 @@ A number that only the state log holds is re-measured before any work is planned
   2 / 5 / 10 ns, on the hysteretic and the saturable primary, under the release defaults; locate
   the first step where two draws differ beyond 1e-9 relative and what decided there (event
   count, Newton iterations, mask). Stop rule: one diagnosis run set per primary; if the first
-  divergence is not located in it, record the table here and stop
+  divergence is not located in it, record the table here and stop Re-measured 2026-12-17: hysteretic last-sample peak-to-peak 6.09e-5 V (9.1e-6 rel) over 24 draws at 2 ns, not 1.6 %; saturable 1.9e-11 V; first diverging step not located.
 - [x] 3.2 For (a): decide with the owner whether a 2.x-option-set abort is fixed or accepted (the
   2.x set is reachable for one release only, see `remove-2x-legacy-paths`)
   - Accepted (decided 2026-12-10 by the maintainer under the owner's delegation of 2026-12-10): the abort under the 2.x option set (`next_defaults.legacy()`) is not fixed in 3.x; the release defaults complete 24 of 24 draws. Documented in `docs/known-limitations.md` (the nearly-floating-subnet row) and `docs/migration-3.0.md` ("Keeping the 2.x behaviour"). Of that set, `control_tick='label'` and `device_path='legacy'` are removed in 4.0; `discontinuity_restart=False` stays an option (`remove-2x-legacy-paths` 1.1), and which keyword of the set triggers the abort was not measured
@@ -127,7 +127,7 @@ A number that only the state log holds is re-measured before any work is planned
   discretisation error (its difference to the 1 ns run), with the table in the test's docstring,
   or the owner accepts the measured spread and the acceptance is a `docs/known-limitations.md`
   row with the table; (a) the 10 ns cell passes on 24 of 24 draws, or the owner's acceptance is
-  recorded in `docs/known-limitations.md` and the mark's reason
+  recorded in `docs/known-limitations.md` and the mark's reason Re-measured 2026-12-17: discretisation error 2 ns vs 1 ns = 1.46e-5 V against a spread of 6.1e-5 V (about 4x, part (b) fails); saturable 1.9e-11 V passes.
 
 ## 4. A per-step `b_extra_fn` read half a step early inside the restart steps
 - Symptom: a `b_extra_fn` whose value a `step_observer` changes every step is applied as the mean
@@ -183,7 +183,7 @@ A number that only the state log holds is re-measured before any work is planned
   `counters['restart_substeps']` is at most 504 000 (a tenth of 5.04 million; proposed target,
   the owner may set another); the cost change is measured in instructions per step under the
   cost gate of `AGENT_RULES.md`; the release notes' paragraph and the known-limitations bullet
-  are updated with the new numbers
+  are updated with the new numbers Re-measured 2026-12-17: V_out 19.7511 V (ok); restart_substeps 5,042,306 against the target 504,000; simulation 17.0 s.
 
 ## 6. `trbdf2` without `dt`: a forward converter's rectifier diode held in the wrong state
 - Symptom: `projects/converters/forward` (`forward_pulsim_validation.py`, `simulate_forward`)
@@ -442,7 +442,7 @@ passes with its mark removed, or the owner accepts it and the acceptance is a
     bound: one sub-stepped turn-on per 100 nF run (the stored pass drops the held sub-step starts:
     +1.09e-7 C; the in-loop record is right) and ~2e-11 C per turn-on, not explained. The exact engine
     misses the same charge through its own record path (`dsed/builder_adapter.hpp`, no charges yet). V_th = 0, 1 nF: two steps per period with Q1
-    and D1 both OFF read 8.5e-11 C more by KCL than i(D1) (45 min, cause not found)
+    and D1 both OFF read 8.5e-11 C more by KCL than i(D1) (45 min, cause not found) Re-measured 2026-12-17: relative errors 2.2e-7 (1 nF) / 9.9e-6 (100 nF) at V_th 0.7, 3.1e-7 / 5.8e-8 at V_th 0, against the bound 1e-9.
 - [x] 9.2 F-5-4 (fixed engine): a diode current that jumps at a V_th = 0.7 turn-on is stored
   without its right limit, so the trapezoid of the trace ramps it: bridge charge +4.9e-3 at
   `dt` = 1 µs. Strict mark: `test_diode_state_reconstruction.py::test_bridge_diode_charge_closes_against_the_dc_side[0.7-pwl]`
@@ -470,18 +470,18 @@ passes with its mark removed, or the owner accepts it and the acceptance is a
   - Accepted (decided 2026-12-10 by the maintainer under the owner's delegation of 2026-12-10): 26-29 s for the 500-section RC ladder on the exact engine, documented in `docs/known-limitations.md` ("On default options: the exact engine on large linear circuits"); the counter cell stays skipped
 - [ ] 9.6 F-Y-5 (restart rule, branch-form switches, opt-in): the charge of a capacitor island
   over a jump step moves by 1.7205e-17 C of 1.0e-7 C (bound 1e-19 plus the 1e-18 C leak); the
-  conductance form holds. Strict marks in `test_restart_jump_conservation.py`
+  conductance form holds. Strict marks in `test_restart_jump_conservation.py` Re-measured 2026-12-17: charge moves 1.7205e-17 C against the bound 1.1e-18.
 - [ ] 9.7 F-Y-6 (`mode_selection='auto'`, opt-in): the restart's stage 1 after a jump that also
   turns a diode on is refused (`UnsupportedError` at t = 2.002928932e-6 s, "no conduction state
   of the diodes (Dl) is consistent"); the settle records it. Strict marks in
   `test_restart_jump_conservation.py`
 - [ ] 9.8 F-Y-7: the start record of one capacitor loop differs between `pwl` and the exact
   engine (pwl names no device and signs λ = -6e-6 C; exact names `V0` and +6e-6 C). Strict marks
-  in `test_engine_conformance.py`
+  in `test_engine_conformance.py` Re-measured 2026-12-17: both engines now name ['V0'], sign still differs (pwl -1, exact +1).
 - [ ] 9.9 F-Y-8: an external Lauritzen diode and the built-in one differ by 8.86e-9 of scale from
   the first step under the restart rule (1.5e-11 without it): the consistent start is solved
   once for a stateful kind and once for an internal unknown. Strict marks in
-  `test_external_device.py`
+  `test_external_device.py` Re-measured 2026-12-17: 8.86e-9 relative against the 1e-9 gate, unchanged.
 - [x] 9.10 Marks on non-default configurations (the restart rule off, or the split off with the
   rule on; both reachable by keyword in 3.0). Each is either fixed, or the combination is
   documented as unsupported for that circuit class in `docs/known-limitations.md` and the
@@ -608,7 +608,7 @@ passes with its mark removed, or the owner accepts it and the acceptance is a
       −9.52e-9 and +4.05e-8 V at the 1e-6, 1e-5 and 1e-4 steps. That departure is not
       proportional to d. (An earlier text quoted −2.1e-8 V at the 1e-6 step; the probe never
       printed that.)
-    - One ulp of L moves v_C(40 T) by:
+    - One ulp of L moves v_C(40 T) by: Re-measured 2026-12-17: per ulp of L at 40 T trbdf2 up to 1.0e-7 V, at rtol 1e-8 up to 9.1e-8; pwl 4.3e-13 to 2.4e-12.
 
       | engine | per ulp of L, k = 1..8 |
       |---|---|
@@ -634,7 +634,7 @@ passes with its mark removed, or the owner accepts it and the acceptance is a
   window, not the engines: the fixed-step run reads 16.763 mV over 8-10 ms, 15.966 mV over
   28-30 ms and 15.967 mV inside single periods (unchanged at `dt` = 2.5e-8); `trbdf2` reads
   16.696 mV, 15.900 mV and 15.79 mV (8 rows per period miss the extremes, interpolated or not).
-  The guide says so and no longer recommends `np.interp` for ripple
+  The guide says so and no longer recommends `np.interp` for ripple Re-measured 2026-12-17: trbdf2 16.696 mV (8-10 ms) / 15.900 mV (28-30 ms); pwl 16.763 / 15.966 mV.
 
 ## 11. The release change's `FINDINGS.md` is stale, and one finding id names two findings
 - State: `openspec/changes/update-number-changing-release/FINDINGS.md` is generated by
@@ -759,7 +759,7 @@ queue. Items sourced only to the state log are re-measured first; no cause is st
   step there), state log 3.0.1 queue ("pwl v(dn) on a leakage-held node 20 % off", not in the
   repository: re-measure). Diagnosis first; done when both diodes are located within 1e-8 s on
   that bridge and the one-step bound in the test is tightened, or the owner accepts it
-  - diagnosed 2026-12-09: first event 9.05e-8 s early on every draw, second +3.95e-7 s late (nominal); v(dn) is set by leakage only and pwl's rows break KCL there by 3.6e-12 to 1.3e-10 A from dt = 4 to 0.1 µs (∝ 1/dt: round-off on the 2.75e5 A trapezoidal capacitor history), so D4 appears to cross early
+  - diagnosed 2026-12-09: first event 9.05e-8 s early on every draw, second +3.95e-7 s late (nominal); v(dn) is set by leakage only and pwl's rows break KCL there by 3.6e-12 to 1.3e-10 A from dt = 4 to 0.1 µs (∝ 1/dt: round-off on the 2.75e5 A trapezoidal capacitor history), so D4 appears to cross early Re-measured 2026-12-17: pair located 9.05e-8 s early against the target 1e-8.
 - [x] 13.3 `trbdf2`, a gated switch that closes a loop of unequal capacitors stores the jump as a
   row (C1 = 1 µF at 10 V, C2 = 3 µF at 2 V: row 1 reads i(S) = -5.79e6 A), and so does a diode
   turn-on within about 1e-14 s of any gate edge. Recorded: `docs/release-3.0-notes.md` lines
@@ -779,7 +779,7 @@ queue. Items sourced only to the state log are re-measured first; no cause is st
   the `pwl` default path's +0.12 to +0.15 % from integration batch 98; the "measured
   extrapolation test (one back-substitution on the eps factor)"
   - diagnosed 2026-12-09: the floating island still drops the gate-edge row in an approximate reproducer (`res.minmax("v(sw)")` 720 / 1187 V against 3926 V without the island, one right-limit fallback; not the documented circuit); the CCCS-fed refusal did not reproduce on two circuits; the two cost items not measured; the extrapolation test is a planned feature, not a defect
-  - checked 2026-12-09 (fix/pwl-open-items-3) against the leakage-cut row fix: not the same defect. On the approximate reproducer (`diag_2026-12-09/d7_island.py`, island with the reversed D2) the gate-edge row is still dropped (one fallback, before and after): the cut there is 10 µH into 1 kΩ (τ = 10 ns, not faster than the row's step), and the row's first ε solve fails (the solve throws before any pass) on the island of `Ci` with its two diodes to ground and 1 GΩ ties, where the leakage-cut row held the currents and solved
+  - checked 2026-12-09 (fix/pwl-open-items-3) against the leakage-cut row fix: not the same defect. On the approximate reproducer (`diag_2026-12-09/d7_island.py`, island with the reversed D2) the gate-edge row is still dropped (one fallback, before and after): the cut there is 10 µH into 1 kΩ (τ = 10 ns, not faster than the row's step), and the row's first ε solve fails (the solve throws before any pass) on the island of `Ci` with its two diodes to ground and 1 GΩ ties, where the leakage-cut row held the currents and solved Re-measured 2026-12-17: floating island v(sw) peak 719.7 / 1186.5 V against 3925 V without the island (oracle ~3.93 A x 1 kOhm).
 - [x] 13.6 Review 2026-12-10 of fix/pwl-open-items-3, recorded, not fixed: `engine='dsed'` books a
   `cut_set` energy of 1.04e-3 J per edge on a transformer turn-off with a resistive secondary
   (k = 0.95, 200 µH, 2.6 A), where ½·(1 − k²)·L_p·i² is 6.6e-5 J and pwl books 6.8e-5 J
@@ -797,12 +797,12 @@ queue. Items sourced only to the state log are re-measured first; no cause is st
 - [ ] 13.8 Open, documented (`docs/known-limitations.md`): the same bridge's D4 turns on at a
   node the 1 MΩ tie holds only to the solve's round-off (3.6e-6 V steps of v(dn)); 16 to 19
   commutations for the bridge's 14. Cure needs a turn-on threshold tied to the solve's forward
-  error at that node, or the island's common mode set on every row.
+  error at that node, or the island's common mode set on every row. Re-measured 2026-12-17 (nominal values only, ulp draws not run): 14 flips, equal to the truth's 14.
 - [ ] 13.9 Open: a diode that really conducts in stage 1 only keeps the ends' trapezoid (split
   off, the bridge's turn-on steps: 5.6e-7 C off C·Δv; KCL holds). A cure keeps stage 1's real
   mask in the lines and checks the Python loss views (`losses.py`, `quadrature_overlay`) against
   the on/off pair it then shows. Also open: the nominal bridge's turn-off step at 5.981 ms reads
-  1.39e-15 C off (crossing taken unmoved, `restart_crossings_unmoved`), the base's too.
+  1.39e-15 C off (crossing taken unmoved, `restart_crossings_unmoved`), the base's too. Re-measured 2026-12-17: 5.604e-7 C off C*dv with split off; 1.39e-15 C against 6.7e-16 by default.
 - [ ] 13.5 The floating-subnet tie's voltage bound: 1e-2 in use against a derived 6.2e-3 (state
   log line 2418; not in the repository: re-measure and locate the bound in the code first).
   Done when: the bound in the code is the derived one, or the 1e-2 is justified in a comment
@@ -1087,7 +1087,7 @@ queue. Items sourced only to the state log are re-measured first; no cause is st
   crossed in one or two steps: the IGBT leg's worst Q1 edge +545 %, whole run +27 %
   (`test_trbdf2_commutation_resolution.py::test_esdirk43_is_exempt` pins that the test is
   off there). Known-limitations section added. A fix would test ESDIRK43's own stage values
-  against the step's dense output. Open (C++)
+  against the step's dense output. Open (C++) Re-measured 2026-12-17: worst Q1 edge +544.5 %, whole run +26.8 %.
 - [x] 13.21 (2026-12-11) `test_lcp_bridges_on_trbdf2[bridge1_vf07]` and
   `test_lcp_bridge_turn_ons_are_decided_once...[bridge1_vf07]` failed on every Linux and
   Windows CI job (mask_cycles 1, cached_sites 2). Measured on the Mac with ulp draws of C
@@ -1288,7 +1288,7 @@ queue. Items sourced only to the state log are re-measured first; no cause is st
     LM aborts on 8 references (without LM only ll11): ll08_buck_mosfet, ll11_llc_resonant_
     converter, ll12_pfc_boost_continuous, ll13_active_clamp_forward, ll14_buck_closed_loop,
     ll15_boost_closed_loop, ll16_flyback_closed_loop, buck_mosfet_nonlinear ("Newton failed
-    ... with h already at h_min", t = 1 us .. 3 ms).
+    ... with h already at h_min", t = 1 us .. 3 ms). Re-measured 2026-12-17: requested LM aborts ll16 at 4.75e-5 s; promoted exit not wrong beyond round-off where measured (<=1.2e-11 V shockbuck, <=3.1e-10 V islands).
 
 - [x] 13.29 Done (2026-12-11, GUI observation "sample-and-hold drifts"): `SampleHold`
   resamples when `t - last_t >= sample_period` and then sets `last_t = t`
@@ -1408,7 +1408,7 @@ queue. Items sourced only to the state log are re-measured first; no cause is st
   and dsed bit-identical (Tj, heat totals; their snapshots unchanged: edges are marked only
   once an engine kicks). 109 trbdf2 digests, goldens, counters unchanged (no shipped example
   or benchmark has an in-loop loss port).
-- [ ] 13.31 Open (2026-12-12, review 2026-12-11u M3): the `trbdf2` start probe (a
+- [x] 13.31 Open (2026-12-12, review 2026-12-11u M3): the `trbdf2` start probe (a
   trapezoidal step of ~1e-15 s committed at t_start) turns one ulp of a capacitor's node
   voltages into a derivative slot of 2C*ulp/h: on the kicked-junction chopper Cth (100 uF
   between two 25 V nodes) reads -3.55e-15 V and i_prev = -0.70 mA on 33 of 61 round-off
@@ -1418,7 +1418,7 @@ queue. Items sourced only to the state log are re-measured first; no cause is st
   bound 16) and the CHANGELOG states both. Cure candidate, not tried: a probe slot whose
   dv is within the round-off of forming v_C from its nodes (|dv| <= a few eps (|v_a| +
   |v_b|)) keeps the init slot; it changes the probe's slots wherever they are noise, so it
-  needs its own digest pass. Open (C++)
+  needs its own digest pass. Open (C++) Verified 2026-12-17: c33717dc; `test_device_losses_variable_step.py -k "start_probe_keeps or kicked_junction"`: 6 passed (`test_start_probe_keeps_a_noise_capacitor_slot`).
 - [x] 13.32 Done 2026-12-16 (wave below, item 5). Was open (2026-12-12, review 2026-12-11u L6, pre-existing on 3.1.0, diagnosis only):
   `engine='pwl'`, branch form, a switch opening into L1 -> n -> L2 with L2 coupled to L3
   (k = 0.5, L3 outside the cut set): the right-limit row moves the set's currents with
@@ -1448,12 +1448,12 @@ queue. Items sourced only to the state log are re-measured first; no cause is st
   with the default selection at t_end = 0.2 s: the first horizon 1e2*h_e = 2 us is already past
   the 54.5 ns zero (10 000 `cut_set` records; bus 271.39984 V against trbdf2 rtol 1e-9
   271.404631 V). judge_ looks past the parasitic transient on purpose (scheduler.hpp ~4258), so
-  a "clear at t itself" rule was not tried.
+  a "clear at t itself" rule was not tried. Re-measured 2026-12-17: the 55 us and 200 us lcp cells are still strict xfail.
 - [ ] pwl inner events: a capacitor tied directly across a source that starts a ramp at the
   corner gives no right limit (pin fails, counted in n_right_limit_fallbacks; 2 of 12 684 on the
   benchmarks: ll14, ll15). `.scratch/b8/cover.py pwl`: 415 of 44 442 mask changes still have no
-  right limit (ll11 LLC 399, ll13 16): not diagnosed.
-- [ ] Items C (trbdf2 dead-band 87 kV rows, flyback GV rows) and F (DCM turn-off right limit)
+  right limit (ll11 LLC 399, ll13 16): not diagnosed. Re-measured 2026-12-17: 415 of 3215 mask changes uncovered on ll1x (ll11 399, ll13 16); n_right_limit_fallbacks ll14 = 1, ll15 = 1.
+- (note, not a task — items landed: pwl 1aace277; review V1-V4 0efa032a + 918249f7; flyback GV rows S1+S2 [x]; open remainders tracked by the DCM-buck recorder row and the dead-band box) Items C (trbdf2 dead-band 87 kV rows, flyback GV rows) and F (DCM turn-off right limit)
   not started. Review 2026-12-12d V1-V4 (trbdf2 gate-edge right limits on a floating star node /
   Newton circuits, pwl user-schedule regression of 4b5e0e74) not started.
 
@@ -1521,10 +1521,10 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   not measured). `dsed` resolves some decays and jumps others in one run (synchronous
   flyback: jump at 8 us, decay at 28 us in a 30 us run; 100 impulses over 2 ms), and its
   forward_converter total is 2.95 W against an oracle of 6.51 W (a dsed defect, not traced).
-- [ ] `integrator='esdirk43'` is wrong on the flyback family (orc.py): flyback_converter avg
+- [x] `integrator='esdirk43'` is wrong on the flyback family (orc.py): flyback_converter avg
   v(sw_drain) 184.85 V against the oracle 24.00 V and SW loss 2015 W against 25.0 W;
   synchronous_flyback's other-device losses sum to 3.97e4 W (the energy balance gives
-  -39 666 W for S_pri). Not traced.
+  -39 666 W for S_pri). Not traced. Verified 2026-12-17: flyback_converter esdirk43 avg v(sw_drain) 24.066 V vs flux oracle 24.000 V (was 184.85), SW loss 24.99 W vs 25.00 W (was 2015); synchronous_flyback S_pri 4.098 W vs 4.094 W (was 3.97e4); fixed by 09447045 / 71377563 / 85ddddfa, `test_esdirk43_rcd_turn_off_decay.py` 8 passed; the 0.066 V left is the chord item.
 - [ ] S3 (VSI, dead time, phase current crossing zero; sawtooth, td 1 us, t_end 0.0173 s, event
   near t = 0.0172423778 s): a real engine defect. Measured with temporary stderr prints at
   `push_time` and at the chatter break (`trbdf2_transient.hpp` ~6625, patch kept as
@@ -1571,7 +1571,7 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   min(remaining, dt)/dt of its step, the rest the target: HB example L2 - L1 +3.92 V at dt
   1e-7..1e-6, +3.87 V at 2e-5 (was -3.86 / -38.0 V). Tests: test_mmc_arm_equivalent.py
   (routing oracle x4, FB t_dead=0 == L1, step independence x2), builder_layered ratio 1.08.
-- [ ] FIX 2 handover (2026-12-16, branch fix/loop-charges-all-engines, WIP commit "wip(trbdf2)"):
+- (note, not a task — (b) ll13 closed by the 1644 handover (45.48 V for 45.46 V); (a) esdirk43 chord exemption tracked by 13.20 and the chord readings) FIX 2 handover (2026-12-16, branch fix/loop-charges-all-engines, WIP commit "wip(trbdf2)"):
   Diagnosis (measured, debug prints removed): (b) on ll13 the gate-edge probe at hp
   (2.5e-14..5e-14 s, 0.15-0.3 tau) passed only as a Newton fixed point at ~1e8 V, was retaken
   100x (8866e845) and committed as ONE backward-Euler step of 300 tau (7ada2589): the rows'
@@ -1641,7 +1641,7 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   3.5e-12 already read v(n) 311 / 91 V for 266.9: noise x 2L/(3h)), and apply the same
   tolerance bound there (cascade decide_diodes / crossing noise_at), measuring the
   turn-on moves it causes on the diode references.
-- [ ] Handover 2026-12-16 (late, fix/loop-charges-all-engines, after bbff4e22). Done: 84ba726f docs
+- (note, not a task — (a) ll11 9.6 us and (b) VSI are tracked by the wave-18 box; (c) no defect found) Handover 2026-12-16 (late, fix/loop-charges-all-engines, after bbff4e22). Done: 84ba726f docs
   (interp_tol=0 / esdirk43 stage test wording; edge_limits re-measured: ll13 45.48 V / 343.5 W on
   and off, 33 readings in 13 refs move, 4 away, all peaks); 0bd53306 (source corner at t_end read
   its right limit: 20 gate-source readings in 7 refs to dsed on both integrators; esdirk43 filed
@@ -1663,7 +1663,7 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   found.
 
 ## Wave 2026-12-16: diagnosed fixes (`pulsim_wt/diag/`), on fix/loop-charges-all-engines
-- [ ] (1a) `dsed-flyback-family-impulse.md`, forward_converter on `dsed` books 1 of 100 turn-off
+- [x] (1a) `dsed-flyback-family-impulse.md`, forward_converter on `dsed` books 1 of 100 turn-off
   jumps (switch loss 2.83 + 0.12 W against the energy balance's 6.51 W). The diagnosis's cause
   (a record popped as a "restart" in `record_event_projection`) is CONTRADICTED by the print it
   named: at t = 8 us `record_event_projection` runs twice, both rounds unchained and below the
@@ -1679,13 +1679,13 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   moved). A collapse that removes > 1e-6 of the stored energy now judges currents on the
   state's own largest current. 100 records; booked 13.63 -> 17.1901 W (energy balance
   17.1900); avg v(sw_drain) 22.72 -> 24.0006 (flux 24.0000); dsed readings: only forward
-  moved (8). xfail removed; `test_dsed_forward_converter_books_every_turn_off_jump`.
+  moved (8). xfail removed; `test_dsed_forward_converter_books_every_turn_off_jump`. Verified 2026-12-17: f173b92e; `test_impulse_node_areas.py -k forward`: 3 passed (the D_rect split 1.652 vs 1.121 W is a different box, in progress).
 - [x] (1b) `res.avg` / `res.integral` of a node voltage include an inductor cut's volt-seconds on
   `pwl` and `dsed` (records carry `area_nodes` / `areas`, `pwl::set_node_areas`); avg v(sw_drain)
   14.41 (`pwl`) / 19.45 (`dsed`) -> 24.000 V against the flux balance's 24.000 V (sync flyback
   23.9298 both). Readings moved only in avg v(...): every one toward its flux-balance oracle
   or `trbdf2` (ll11 v(prim) -5.8755e-5 = L_m·Δi_m/T to 1e-9; ll13 v(drain) 45.46 against
-  trbdf2 45.48); pwl flyback avg v(sec_dot) 5.17 -> 1.84 V against ~0 (trbdf2 -4e-4): the rest
+  trbdf2 45.48); pwl flyback avg v(sec_dot) 5.17 -> 1.84e-6 V (re-measured 2026-12-17; the flux balance closes to 2.7e-13 V; nothing to fix) against ~0 (trbdf2 -4e-4): the rest
   is not the record's area (not diagnosed). Not covered: pwl's ideal-element (branch form)
   tracker records (`pwl/reinit.hpp`) and the 9199 record site carry no areas yet.
 - [x] (2) `pwl-cut-row-no-commutation.md` / 13.11: confirmed by the print it named (c2 1, unheld
@@ -1699,7 +1699,7 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   capacitor loop's record takes `loop_charges_` from the event's first-round x0 to its last x.
   ∫i(S) -5.991e-9 -> 5.987013e-6 C against KCL 5.987013e-6 C (g_on 1e6; 1e9 rel 3e-7). dsed
   readings: 0 moved. `test_dsed_fast_mode_charges.py`.
-- [ ] (4) `pwl-shared-capacitor-charges.md` / impulse 3.4: the diagnosis's cause is CONTRADICTED by
+- (note, not a task — done in wave 12 (1), 819d89cd) (4) `pwl-shared-capacitor-charges.md` / impulse 3.4: the diagnosis's cause is CONTRADICTED by
   its own print. The two records are not two passes of the restart rule (`run_transient.hpp`
   ~4079, `impulse_pending`: no pending record at all on this run) but the ideal-element
   tracker's record (`pwl/reinit.hpp` single-structure path, 6.667e-6 C through D1, dW
@@ -1719,7 +1719,7 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
 - Confirmed and fixed: 1b, 2, 3, 5. Contradicted, notes above: 1a (forward on dsed: jumps
   integrated in a 2 ps step, not projections) and 4 (pwl t = 0 decision keeps D2 OFF).
 - Not done: areas on pwl's ideal-element (branch form) tracker / collapse records; pwl
-  flyback avg v(sec_dot) 1.84 V against ~0 after the areas (rows, not diagnosed).
+  flyback avg v(sec_dot) 1.84e-6 V (re-measured 2026-12-17; the flux balance closes to 2.7e-13 V; nothing to fix) against ~0 after the areas (rows, not diagnosed).
 - Next: 1a (find where the forward converter's 10 ps mode is integrated across a step and
   book it), then 4.
 
@@ -1748,7 +1748,7 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   turn-off (0.0250056 -> 0.0250115 s; right-limit row p 99.30 -> 97.69 V), not diagnosed.
   Readings: trbdf2 2 (diode_bridge_rectifier D2/D3 t_i_peak: equal periodic peaks, i_peak
   unchanged), esdirk43 0.
-- [ ] (3) `dcm-turnoff-right-limit.md`: pwl CONFIRMED (the sw set has one inductor end, so the
+- (note, not a task — pwl landed 1aace277; the trbdf2/esdirk43 recorder event row is tracked by the DCM-buck item) (3) `dcm-turnoff-right-limit.md`: pwl CONFIRMED (the sw set has one inductor end, so the
   13.13 rule's `rl_cn >= 2` leaves i(L) pinned; right v(sw) 0 V at all 76 turn-offs, -14.68 V
   off v(vout)). A leak-level one-inductor rule (|i| <= 2·Σg_off·v_max, uncoupled windings,
   unknown g_off excluded) gives v(sw) = v(vout) to 4e-15 V, pwl readings 7 in 2 refs, all
@@ -1872,7 +1872,7 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   there dsed collapses by its OTHER branch (no exact step, e.g. vcswitch: tau < dt_max/100), which
   pwl cannot see. Needs a decision: mirror that branch (needs dsed's has_exact_step per circuit) or
   accept.
-- [ ] (2)..(5) not reached: dsed short conduction judge, pwl shared-capacitor charges, trbdf2
+- (note, not a task — dsed judge 08045525; shared capacitor 819d89cd; re-entry 73751ef7; requested LM on shockbuck 41cc0ad6) (2)..(5) not reached: dsed short conduction judge, pwl shared-capacitor charges, trbdf2
   bridge re-entry charge, requested LM on shockbuck.
 
 ### Handover (wave 10, 2026-12-16)
@@ -1914,7 +1914,7 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   esdirk43 at 1e6: the turn-on lands at the window start (sum +7.7e-9 V) and the next step
   (26.7 us) overruns a 16 us window; the pair's whole conduction current (<= 1.4e-4 A =
   C·dv/dt) is below the ON diodes' held bound, so its turn-off is never a clear crossing.
-- [ ] (2) `dsed-short-conduction-judge.md`: the judge cause is CONFIRMED by its print (t = ton
+- (note, not a task — landed as 08045525 (wave 18 (1)); the forward D_rect split is in progress) (2) `dsed-short-conduction-judge.md`: the judge cause is CONFIRMED by its print (t = ton
   4.68e-9: D1's ON mode at d = 1e2·h_e = 200 ps reads sig +1.58e-8, clear 0, bad 1; at 1e4·h_e
   +3.03e-6). Tried (patch `.scratch/w11/item2_attempt.patch`, not landed): seed judge_clear_
   for ON diodes at d0 = min(h_e, cap) and skip a d0-clear diode at both horizons. It works on
@@ -1925,7 +1925,7 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   94 gate-off repairs). Next: grade the forward's D_rect energy per gate-off on a closed form
   (or tell its repairs from a self-commutating conduction) before landing. The test
   `test_dsed_sub_horizon_conduction.py` is in as xfail(strict=False).
-- [ ] (3) pwl shared-capacitor charges, (4) trbdf2 bridge re-entry charge: not reached.
+- (note, not a task — wave 12 (1) 819d89cd, (2) 73751ef7) (3) pwl shared-capacitor charges, (4) trbdf2 bridge re-entry charge: not reached.
 
 ### Handover (wave 11, 2026-12-16)
 - No engine code landed. Item 0 closed as a sampling artefact (notes above); items 1 and 2
@@ -1979,7 +1979,7 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   (i_avg toward dsed, i_rms / P_avg / E_total away). Not graded by an oracle: a round-off
   slot's removal, 3 orders below the snubber's 3 % gap to dsed. Sensitivity runs keep the
   probe's slot (shortcut in the code). `test_start_probe_keeps_a_noise_capacitor_slot`.
-- [ ] (5) `source-zero-time-charge.md` (impulse 3.1) and (6) `speed/1_factor_reuse.md`: not
+- (note, not a task — 21700fbb (impulse 3.1); factor reuse in wave 16 (2); the sine part is a documented refusal) (5) `source-zero-time-charge.md` (impulse 3.1) and (6) `speed/1_factor_reuse.md`: not
   reached (token budget).
 
 ### Handover (wave 12, 2026-12-16)
@@ -1992,7 +1992,7 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   item 3's coupled-winding oracle and small AWAY loss readings are open.
 
 ## Wave 13 (2026-12-16, fix/loop-charges-all-engines)
-- [ ] (1) dsed sub-horizon conduction (wave 11 item 2, `dsed-short-conduction-judge.md`): REVERTED
+- (note, not a task — re-landed differently as 08045525 (wave 18 (1))) (1) dsed sub-horizon conduction (wave 11 item 2, `dsed-short-conduction-judge.md`): REVERTED
   after the full suite (ten paralleled bridges, 3 tests: Db5a ON carrying -1.08e-6 A at 13.27 ms,
   DiodeModeInconsistentError; the d0-clear diode is skipped at both horizons and nothing locates
   its turn-off; the diagnosis's bisection over (0, 1e2·h_e] in first_departure_ is the missing
@@ -2022,7 +2022,7 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   esdirk43: 27 readings moved in 4 refs (18 toward, 9 away; half_bridge_transformer_dc avg
   v(sec_p) -12.30 -> -12.01 vs dsed -12.29: part of 09447045's gain given back, coupled winding,
   no flux oracle run). Fuzz 0..60 clean. Commit 5d77dc82.
-- [ ] (2) impulse 3.1 source zero-time charge: WIP, not landed, `.scratch/w13/item2_wip.patch`.
+- (note, not a task — landed as 21700fbb, 712785b1, 0a32fb3b) (2) impulse 3.1 source zero-time charge: WIP, not landed, `.scratch/w13/item2_wip.patch`.
   C++ (`loop_charges` keeps voltage-source charges; `list_source_charges` lists the source on
   pwl / dsed / trbdf2 / both run_transient sites) + Python `_held_factor_term` (slope at the
   record's instant; held = v() of source-held nodes from the right limit, else left = right).
@@ -2031,7 +2031,7 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   expression probes, test_trbdf2_diode_loop_at_start x3, gated_capacitor_loop x2,
   source_across_capacitor_start x4, source_edge_across_capacitor, bridge_reentry, exact_route
   ten bridges: not triaged (each likely an expectation that the source reads regular part only).
-- [ ] (3)(4)(5) not reached.
+- (note, not a task — factor reuse in wave 16; requested LM 41cc0ad6; esdirk43 Hermite is tracked by the chord readings) (3)(4)(5) not reached.
 
 ### Handover (wave 13, 2026-12-16)
 - Landed: 5ef26d39 (A), 5d77dc82 (B); a27428ea (dsed sub-horizon) reverted by the next commit.
@@ -2074,7 +2074,7 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   relative). MEDIUM active_clamp_forward T1.s avg vL - dλ/T: 0.122 before and after (unchanged: not
   this trigger; Lo -0.045). Comment of 5ef26d39 corrected (less than the loop capacitors' averaged
   voltage, sources left out).
-- [ ] (1) impulse 3.1 source zero-time charge: PARKED, `.scratch/w14/item1_wip.patch` (wave 13's WIP
+- (note, not a task — landed as 21700fbb (wave 15)) (1) impulse 3.1 source zero-time charge: PARKED, `.scratch/w14/item1_wip.patch` (wave 13's WIP
   plus two fixes it lacked: trbdf2 `record_source_share` now books the source's loop_charges under the
   share's mode instead of 0 (start + source edge), and pwl's non-structural jump record lists the
   source when no switch touches the capacitor (a pulse edge into C || R). With them the pulse edge reads
@@ -2086,7 +2086,7 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   records: -(C·10 + 5e-6) / -(1e-5 - 5e-6)), bridge `v(a)*i(V)` now refused (v(a) floats with the
   common mode: the refusal is the rule), switch_state_record expression probe no longer raises (not
   examined). Not yet: test edits, rebuild + rerun with the two new fixes, sweeps, dsed.
-- [ ] (2)(3)(4) not reached.
+- (note, not a task — factor reuse in wave 16; LM 41cc0ad6; dsed bisection replaced by 08045525) (2)(3)(4) not reached.
 
 ### Handover (wave 14, 2026-12-16)
 - Landed: 6c2d55d3 (item 0), c3622f16 (CI sensitivity), 71377563 (review HIGH esdirk43 trigger).
@@ -2187,7 +2187,7 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   still needs a plain step's dx. Run reaches 1 ms, KCL at sw < 1e-9 V on every row (test
   test_newton_requested_lm_scale.py; fails before). Readings trbdf2/esdirk43/pwl: 0 moved; LM test
   files 178 pass. Not checked: the task's 8 other LM-aborting references.
-- [ ] (4) dsed sub-horizon bisection (judge floor `.scratch/w13/item1_landed.patch` + a bisection placing
+- (note, not a task — replaced by 08045525 (a right-limit check, no bisection); `test_dsed_sub_horizon_conduction.py` passes) (4) dsed sub-horizon bisection (judge floor `.scratch/w13/item1_landed.patch` + a bisection placing
   a diode's own turn-off inside the first horizon): NOT REACHED in wave 17.
 
 ### Handover (wave 17, 2026-12-17)
