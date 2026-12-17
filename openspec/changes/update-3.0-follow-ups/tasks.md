@@ -2127,3 +2127,21 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   7.01349), flux residual 3.9e-7 V; cl_buck_pi unchanged 4.82646. esdirk43: 22 readings in 3
   references moved (cl_buck_aggressive TOWARD; half_bridge_transformer_dc D1 loss 0.04194 AWAY by
   1e-5 W; diode_half_wave_rl_load avg v(n_l) 1e-7 V AWAY at noise); trbdf2 0 moved.
+- [x] (2) factor reuse (`diag/speed/1_factor_reuse.md`): `NewtonWorkspace::factorize_or_reuse` keeps the
+  factor when J's values are memcmp-equal to the last factorised ones (same solver, forgotten on
+  every new analysis); new counter `newton.factor_skips`. Shockley buck pwl 1 ms: 32646 iterations
+  -> 19570 factorisations + 13076 skips (40 %); trbdf2 25734 -> 21374 + 4349. Readings: 0 moved and
+  0 md5 digests differ on trbdf2 and pwl (113 each). Golden `mosl1_trbdf2`: only
+  `.newton.factorizations` / `.stats.n_factorizations` 22655 -> 21158 recorded again. The
+  sensitivity audit's short-probe count now adds the skips (its second factorisation repeats).
+  Fuzz 0..60: 0 failures except the bit-identity golden, which no fuzzed run can match.
+- [ ] (priority, review) loop-record floor of 6c2d55d3 per loop: NOT landed. Patch
+  `.scratch/w16/prio_loop_own_floor.patch` (16 ulp of the largest |v| of the loop's own nodes,
+  |i| of a cut set's inductors) + test `.scratch/w16/test_loop_record_own_round_off.py` (delta
+  1e-12..1 V, alone / beside the 1 kV closure, trbdf2 + pwl): before 5 fail (delta 1e-5..1e-1 beside
+  1 kV, trbdf2), after 52/52 pass. It re-breaks `test_trbdf2_clamp_start_files_no_round_off_record`:
+  there the loop's nodes sit at 0 and 2.38e-23 V (the step's x: V(n) 2.38e-23 V, I(D) 1.88e-4 A),
+  so a volts-only loop-own floor (8e-38 V) cannot hide it; the old floor hid it only through
+  I(D)'s 1.9e-4 A (units mixed). Needs a volts floor from the loop's own closing current
+  (|i_D| * h / C or |i| / G_nn of the loop's nodes), i.e. h or the matrix passed to
+  `ReinitTracker::record` at its four call sites. Owner/coordinator decision.

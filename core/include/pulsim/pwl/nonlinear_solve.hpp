@@ -24,6 +24,8 @@
 // and many simulation steps re-use that base. Only the small
 // nonlinear delta changes per iteration.
 
+#include <cstring>
+
 #include "pulsim/numeric/dense.hpp"
 #include "pulsim/numeric/types.hpp"
 #include "pulsim/pwl/device_pool.hpp"
@@ -87,6 +89,7 @@ struct NewtonWorkspace {
     std::uint64_t iterations     = 0;   // Newton iterations
     std::uint64_t analyses       = 0;   // symbolic analyses (plain path)
     std::uint64_t factorizations = 0;   // numeric factorisations (plain path)
+    std::uint64_t factor_skips   = 0;   // factorisations skipped: same bits as the last one
     std::uint64_t lm_attempts    = 0;   // LM factorisation attempts
     std::uint64_t lm_floor_accepts = 0; // LM solves accepted at their floor (see NewtonCounters)
     std::vector<std::uint16_t> iterations_per_solve;   // per call
@@ -98,6 +101,7 @@ struct NewtonWorkspace {
         c.iterations = iterations;
         c.analyses = analyses;
         c.factorizations = factorizations;
+        c.factor_skips = factor_skips;
         c.lm_attempts = lm_attempts;
         c.lm_floor_accepts = lm_floor_accepts;
         c.iterations_per_solve = std::move(iterations_per_solve);
@@ -121,6 +125,26 @@ struct NewtonWorkspace {
     Real ro_x0_inf = 0;  // roundoff acceptance: |x_0|_inf of the call
     Vector ro_cand;      // roundoff acceptance: the last iterate that passed it in the loop
     std::unique_ptr<sparse::DirectSolver> solver;   // analysed for J
+
+    /// Factorise `A` with `solver`, or keep its factor when A's values are bit for bit the
+    /// last factorised ones (memcmp: -0.0 vs +0.0 refactors). The factor is a function of the
+    /// values and the analysis only, so the solve is unchanged. The shockley buck's OFF diode
+    /// underflows to exactly G_min and J repeats while the switch is ON.
+    [[nodiscard]] bool factorize_or_reuse(const sparse::Matrix& A) {
+        const auto nnz = static_cast<std::size_t>(A.nonZeros());
+        if (fact_ok_ && fact_solver_ == solver.get() && fact_vals_.size() == nnz
+            && std::memcmp(fact_vals_.data(), A.valuePtr(), nnz * sizeof(Real)) == 0) {
+            ++factor_skips;
+            return true;
+        }
+        ++factorizations;
+        fact_ok_ = solver->factorize(A);
+        fact_solver_ = solver.get();
+        if (fact_ok_) fact_vals_.assign(A.valuePtr(), A.valuePtr() + nnz);
+        return fact_ok_;
+    }
+    /// A new solver (analysis) was made: its factor is not the remembered one.
+    void forget_factor() { fact_ok_ = false; }
     std::vector<Real> ls, ns;            // operands scattered on J
 
     /// Write `J = L + N` (bit-equal to `L; += N` in Eigen) and return
@@ -160,6 +184,9 @@ struct NewtonWorkspace {
 
 private:
     bool valid_ = false;
+    bool fact_ok_ = false;
+    const sparse::DirectSolver* fact_solver_ = nullptr;
+    std::vector<Real> fact_vals_;
     std::vector<Index> l_outer_, l_inner_, n_outer_, n_inner_, l2j_, n2j_;
 
     static bool same_pattern_(const sparse::Matrix& A,
@@ -412,6 +439,7 @@ inline bool newton_direct_form_iterate(
         sparse::compress_in_place(J_nl);
         if (!w.combine(*L, J_nl) || !w.solver) {
             w.solver = sparse::make_default_solver(n, w.backend);
+            w.forget_factor();
             ++w.analyses;
             if (!w.solver->analyze(w.J)) break;
         }
@@ -419,8 +447,7 @@ inline bool newton_direct_form_iterate(
         if (tie != nullptr) {
             for (const Index t : tie->nodes) w.J.coeffRef(t, t) += tie->G;
         }
-        ++w.factorizations;
-        if (!w.solver->factorize(w.J)) break;
+        if (!w.factorize_or_reuse(w.J)) break;
         w.f = seg.J * x + seg.b_constant + b_extra + f_nl;   // the residual at x_k
         rhs = J_nl * x - f_nl - seg.b_constant - b_extra;
         xn.setZero(static_cast<Index>(n));
@@ -934,6 +961,7 @@ inline void solve_with_newton_in_place(
             // pattern, reused while the pattern holds (stage A1).
             if (!reuse_analysis || !w.solver) {
                 w.solver = sparse::make_default_solver(n, w.backend);
+                w.forget_factor();
                 ++w.analyses;
                 const bool analyzed = w.solver->analyze(J_combined);
                 if (!analyzed && enable_lm) {
@@ -954,8 +982,7 @@ inline void solve_with_newton_in_place(
                 }
             }
             auto& solver = w.solver;
-            ++w.factorizations;
-            if (!solver->factorize(J_combined)) {
+            if (!w.factorize_or_reuse(J_combined)) {
                 // Auto-LM promotion (GUI integration findings T1.2):
                 // numerically singular Jacobian usually means a
                 // multi-stage switched topology hit a mask combo

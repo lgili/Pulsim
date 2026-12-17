@@ -422,7 +422,9 @@ def test_off_switch_is_bit_identical():
     # 557 and nothing else (b825a0f7: at a diode turn-off the right-limit row of a lone
     # inductor fed only by OFF leaks reads the slow manifold when the leak mode is a jump;
     # the rows, the stats and every other digest are bit-identical).
-    # mosl1_trbdf2 is unchanged: still the base engine's digests.
+    # mosl1_trbdf2 is the base engine's digests but for two counters (wave 16, factor reuse):
+    # `.newton.factorizations` and `.stats.n_factorizations` 22655 -> 21158, the other 1497
+    # Jacobians being bit for bit the last factorised one (`.newton.factor_skips`, a new key).
     sys.path[:0] = [str(ROOT / "benchmarks" / "tools"), str(ROOT / "benchmarks")]
     import json  # noqa: PLC0415
 

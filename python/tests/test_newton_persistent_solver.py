@@ -27,8 +27,20 @@ def test_newton_counters_one_analysis_per_run():
     assert trace.size == nw.solves
     assert int(trace.sum()) == nw.iterations
     assert nw.analyses == 1                       # one pattern for the run
-    assert nw.factorizations == nw.iterations     # one refactor per iteration
+    # one factorisation per iteration, unless J is the last factorised one bit for bit
+    assert nw.factorizations + nw.factor_skips == nw.iterations
     assert nw.lm_attempts == 0
+
+
+def test_identical_jacobian_is_not_refactored():
+    # 24 V: the OFF diode's I_S*exp(v/V_T) underflows to exactly 0 below v ~ -19.3 V, so J is
+    # J_lin + G_min bit for bit while Q1 is ON and its factor is kept
+    b, fn = _shockley_buck()
+    res = p.simulate(b, switch_fn=fn, t_end=1e-3, dt=1e-7, engine="pwl")
+    nw = res.newton
+    assert nw.factorizations + nw.factor_skips == nw.iterations
+    assert nw.factor_skips >= 0.2 * nw.iterations
+    assert nw.analyses == 1
 
 
 def test_newton_counters_zero_without_newton():

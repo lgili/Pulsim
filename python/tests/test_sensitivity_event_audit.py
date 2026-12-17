@@ -441,4 +441,6 @@ def test_opt_in_edge_limits_cost_only_the_plain_runs_short_probes(eng):
     assert r.gate_edge_right_limits == 0 and k >= 1
     assert r0.stats.n_accept == r.stats.n_accept and r0.stats.n_reject == r.stats.n_reject
     assert r0.stats.n_solves - r.stats.n_solves == k
-    assert r0.stats.n_factorizations - r.stats.n_factorizations == 2 * k
+    # a factorisation of the bits last factorised is kept (factor_skips): counted with them
+    nf = [q.stats.n_factorizations + q.newton.factor_skips for q in (r0, r)]
+    assert nf[0] - nf[1] == 2 * k

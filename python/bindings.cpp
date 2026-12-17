@@ -3676,6 +3676,9 @@ void init_module(py::module_& m) {
         .def_readonly("analyses", &solver::NewtonCounters::analyses)
         .def_readonly("factorizations",
                       &solver::NewtonCounters::factorizations)
+        .def_readonly("factor_skips", &solver::NewtonCounters::factor_skips,
+            "Newton factorisations skipped because the Jacobian was bit for bit "
+            "the last factorised one (its factor is reused; results unchanged).")
         .def_readonly("partial_refactors",
                       &solver::NewtonCounters::partial_refactors)
         .def_readonly("lm_attempts", &solver::NewtonCounters::lm_attempts)

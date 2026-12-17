@@ -3014,6 +3014,11 @@ class NewtonCounters:
         Iterations of each Newton call, in call order (uint16).
         """
     @property
+    def factor_skips(self) -> int:
+        """
+        Newton factorisations skipped because the Jacobian was bit for bit the last factorised one (its factor is reused; results unchanged).
+        """
+    @property
     def lm_attempts(self) -> int:
         ...
     @property
