@@ -2215,3 +2215,14 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   bridges 3 fail -> pass; dsed/exact/lcp/release-f files 825 pass. Fuzz 0..60 on the boost test:
   0 failures. dsed readings: 1 moved (active_clamp_forward avg v(sec_p) -0.0686883 ->
   -0.0686885, rel 3e-6; not graded).
+- [x] (A, review 2026-12-17f) pwl booked a capacitor-loop closure of <= 1e-8 V twice (ratio 2.0000
+  at 1 uF, 1 mF, 1 F; p3.py). Confirmed by print (C3-S2-C4, 1e-8 V): the record's charge 5e-15 C
+  is right, and the step's own sample reads -2.41e-5 A at 1.001e-6 s (it carries another 5e-15
+  C); at 3e-8 V that sample reads 7.5e-15 A (R4's). consistent_start's jump test has an absolute
+  floor 1e-8·(1 + |v|): under it the restart takes no jump and the step integrates the closure,
+  while the step-commit record (pwl `reinit.record(..., charges=true)`) booked it too. Fix: that
+  record books charges only when the restart took the jump (ip_jump). Ratio 2.0 -> 1.0 for
+  delta 1e-10..1e-8 at all three C. test_loop_record_own_round_off.py: abs= set to C*16 ulp*delta
+  (the default 1e-12 made every case vacuous). Charge/impulse files (2379) pass; pwl readings 0
+  moved; fuzz 0..60: 0 failures. dsed reads 0.0 for delta 1e-10 / 1e-9 in the same script (not
+  traced).

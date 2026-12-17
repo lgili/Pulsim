@@ -48,5 +48,8 @@ def test_loop_books_its_charge_whatever_closes_beside_it(e, beside, engine):
         r = p.simulate(b, t_end=3e-6, engine=engine, switch_fn=fn, **kw)
     # the closed form: what left C3 went through S2 (R4 drains 3e-12 of it over 2 us)
     q = 1e-6 * (delta - float(np.asarray(r.v("x"))[-1]))
-    assert q == pytest.approx(5e-7 * delta, rel=1e-5)
-    assert r.integral("i(S2)") == pytest.approx(q, rel=1e-9)
+    # abs: the loop's own round-off charge, C3 * 16 ulp * delta (approx's default abs 1e-12
+    # passed every charge under 1e-12 C, a pwl double booking at delta <= 1e-8 V included)
+    tol = 1e-6 * 16 * np.finfo(float).eps * delta
+    assert q == pytest.approx(5e-7 * delta, rel=1e-5, abs=tol)
+    assert r.integral("i(S2)") == pytest.approx(q, rel=1e-9, abs=tol)

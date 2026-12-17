@@ -9767,7 +9767,10 @@ inline SimulationResult run_transient(
                               sampled
                                   ? static_cast<long>(result.times.size()) - 1
                                   : -1L,
-                              opts.on_impulse_error, "pwl", result, true, true, t - t_in);
+                              // charges only for a jump the restart took (ip_jump): under its
+                              // 1e-8·(1 + |v|) floor the step's own samples carry the closure
+                              // (a 1e-8 V C-S-C closure was booked twice, ratio 2.0)
+                              opts.on_impulse_error, "pwl", result, true, ip_jump, t - t_in);
                 for (const IdealJump& ij : ideal_pending) {
                     record_ideal_fast(ij, sampled
                                               ? static_cast<long>(result.times.size()) - 1 : -1L, r0);
