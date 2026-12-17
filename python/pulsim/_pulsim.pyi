@@ -241,6 +241,10 @@ class SimulationResult:
         """
         Adapter use only: fill an empty result from arrays (times, states, the per-sample mask, re-initialisation dicts).
         """
+    def _set_interval_means(self, t0: typing.Annotated[numpy.typing.ArrayLike, numpy.float64], t1: typing.Annotated[numpy.typing.ArrayLike, numpy.float64], states: typing.Annotated[numpy.typing.ArrayLike, numpy.float64]) -> None:
+        """
+        Adapter use only: the interval means (see interval_means).
+        """
     def _set_device_losses(self, records: collections.abc.Sequence[DeviceLossRecord], heat_injected: float, heat_pending: float) -> None:
         """
         The exact engine's loss records (dsed loss port).

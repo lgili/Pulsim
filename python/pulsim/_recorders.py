@@ -1596,9 +1596,17 @@ def result_avg(self, probe: str, t0=None, t1=None) -> float:
     the trapezoid of the STORED samples (linear between them, from the
     right limit where one is stored) divided by ``t1 - t0``, windows
     clipped exactly. Time-weighted on any grid, unlike ``.mean()``; exact
-    for the fixed engine's rule, O(h^2) otherwise (``engine='exact'``
-    without ``dt`` stores one sample per 10 us). For the exact average of
-    the trajectory use an in-loop ``Recorder(windows=...)``. A device
+    for the fixed engine's rule. Where the result stores interval means
+    (``res.interval_means``) a reading affine in the state (``v()``, ``i()``
+    of R, L, a PWL switch / diode, a voltage source) takes them instead of
+    the line: ``engine='exact'`` its closed-form mean of every interval,
+    ``integrator='esdirk43'`` its stage quadrature (O(h^4) per step), a
+    decimated ``trbdf2`` run the full run's. An in-loop
+    ``Recorder(windows=...)`` integrates the exact trajectory on
+    ``engine='exact'``, but on ``trbdf2`` / ``esdirk43`` the line between
+    steps (it read 23.825 V where this reads 23.9994 V on a switched node
+    stepped long by esdirk43). ``p()`` and nonlinear devices keep the
+    line (O(h^2)). A device
     current ``i(X)`` also takes the impulse charge the re-initialisation
     records put through ``X`` (``ReinitRecord.charges``, instants
     ``t0 <= t < t1``): a capacitor loop dumped through it inside a step. A
