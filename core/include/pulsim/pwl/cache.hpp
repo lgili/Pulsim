@@ -2102,6 +2102,14 @@ public:
     /// segment's at the cache dt), read-only like `resident_factor`; its dt
     /// in `dt_out`. nullptr when none is (add-parameter-sensitivities 6.3:
     /// an interpolated landing made no solve of its own).
+    /// A factor of `mask`'s matrix at `dt` that no cache entry holds (nullptr when singular):
+    /// a sensitivity stage at a dt the engine solved but no longer keeps resident.
+    [[nodiscard]] std::unique_ptr<sparse::DirectSolver> standalone_factor(
+        const topology::SwitchStateMask& mask, Real dt) {
+        auto r = try_make_segment(mask, dt);
+        return r ? std::move(r->solver) : nullptr;
+    }
+
     [[nodiscard]] const sparse::DirectSolver* any_resident_factor(
         const topology::SwitchStateMask& mask, Real& dt_out) const {
         if (const auto it = event_entries_.find(mask);

@@ -7192,6 +7192,22 @@ inline SimulationResult run_transient_trbdf2(
                                 sens.refuse_step(t + dt_land, "an interpolated diode "
                                                  "landing with no factor of its mode");
                             }
+                            // the bracket's A end is a trapezoidal solve from (t, x) over ta - t
+                            // (loc_trial): carried by its own stage (on a factor at ta - t, the
+                            // resident one or a standalone one: the cache is left as it is), then
+                            // only the sub-floor rest by the explicit carry, whose O(dt²) over the
+                            // whole 1.09 us landing read dc/dRL 1.55e-6 off at rtol 1e-9 (a sine
+                            // rectifier's turn-off, 21 of 61 round-off draws, all CI off macOS)
+                            if (ta > t) {
+                                std::unique_ptr<sparse::DirectSolver> own;
+                                const sparse::DirectSolver* fa = f_dt == ta - t ? f
+                                    : (own = cache.standalone_factor(mask_step, ta - t)).get();
+                                if (fa != nullptr) {
+                                    sens.stage(0, step::psi_trapezoidal(ta - t), mask_step, x_ta,
+                                               ta, *fa, nullptr);
+                                    sens.commit(ta, false);
+                                }
+                            }
                             sens.carry(t + dt_land, mask_step, x_trial, *f, Real{2} / f_dt);
                         } else {
                             sens_stage(0, step::psi_trapezoidal(dt_land), mask_step, dt_land,

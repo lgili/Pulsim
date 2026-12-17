@@ -2049,3 +2049,13 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   the largest entry of either state. Fuzz 0..60: clamp parity 16 -> 0 fails,
   `test_trbdf2_ideal_diode_onto_capacitor.py` 0 -> 0; readings trbdf2 / esdirk43 / pwl: 0 moved.
   Test `test_trbdf2_clamp_start_files_no_round_off_record` (the seed-2 draw).
+- [x] (CI) `test_trbdf2_sine_rectifier_turnoffs_commit_at_their_landing[1e-09-conductance]` failing on
+  every Linux / Windows job: the pair in the assertion is (dc/dRL, closed form), not two instants;
+  event times agree to 1e-16 s on every draw. Reproduced by the fuzz on 21 of 61 seeds (seed 3 gives
+  Linux's 0.0161092940886). Cause (printed): on those draws the turn-off lands by interpolation
+  (bracket at its 1.15e-10 s floor but 1.086e-6 s after the step's start) and `sens.carry` moved
+  dq/dp by explicit Euler over the whole 1.086 us: +9.9e-8 at the landing row. The bracket's A end is
+  a trapezoidal solve from (t, x), so the sensitivity now takes that stage (resident factor at ta - t,
+  or a standalone one from `PwlSegmentCache::standalone_factor`, cache untouched) and carries only the
+  sub-floor rest. Fuzz 0..60: 21 -> 0 (both params); sensitivity suites 285 pass. Runs only under
+  sensitivities: readings not swept. Test `test_trbdf2_sine_rectifier_interpolated_turnoff_keeps_its_stage`.

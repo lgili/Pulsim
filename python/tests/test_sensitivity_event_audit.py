@@ -273,6 +273,26 @@ def test_trbdf2_sine_rectifier_turnoffs_commit_at_their_landing(rtol, form, monk
     assert s == pytest.approx(truth, rel=1e-6), (s, truth)
 
 
+
+def test_trbdf2_sine_rectifier_interpolated_turnoff_keeps_its_stage(monkeypatch):
+    """A round-off draw of R2, C, RL (ulps 5, -7, -5: what Linux / Windows rounding gave)
+    lands the turn-off by interpolation 1.09 us after the step's start; the sensitivity was
+    carried over that whole length by explicit Euler and read 1.55e-6 off. The bracket's
+    solved end is now carried by its trapezoidal stage, the sub-floor rest only by Euler."""
+    ulps = iter((5, -7, -5))
+    for meth in ("add_resistor", "add_capacitor"):
+        f = getattr(p.CircuitBuilder, meth)
+        monkeypatch.setattr(p.CircuitBuilder, meth, lambda self, n, a, b_, v, *r, _f=f, **k:
+                            _f(self, n, a, b_, v * (1.0 + next(ulps) * 2.2e-16), *r, **k))
+    f_d = p.CircuitBuilder.add_diode
+    monkeypatch.setattr(p.CircuitBuilder, "add_diode",
+                        lambda self, *a, **k: f_d(self, *a, **{"form": "conductance", **k}))
+    monkeypatch.setitem(ENGINES, "trbdf2", ("trbdf2", dict(rtol=1e-9, atol=1e-12)))
+    r = _run("diode_on_off_sine", "linear", "trbdf2")
+    s = float(r.sens("c", "RL.R")[-1])
+    truth = _truth("diode_on_off_sine", "linear", float(r.sensitivity.times[-1]), "RL.R")
+    assert s == pytest.approx(truth, rel=1e-6), (s, truth)
+
 # The event AT t_end (DECISIONS 16, the reviewer's finding): an event within
 # the time resolution of the run's end, its jump never applied, read the left
 # limit (dv/dD 0.000 against 7.38; dv/dR -6.7e-4 against +4.4e-3). The pwl
