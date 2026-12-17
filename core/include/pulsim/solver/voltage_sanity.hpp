@@ -55,6 +55,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <vector>
 #include <format>
 #include <string>
 
@@ -190,6 +191,33 @@ inline constexpr Real kAbortStateFactor = 10;
             peak = i;
     }
     if (peak == kInvalidIndex) return {};
+    // The hint's claim, checked on the circuit: the node is held only through switches,
+    // diodes and inductors (its group under resistors, capacitors and sources has no
+    // ground). A capacitor node beyond the bound (a boost's output precharged to 300 V,
+    // aborted by a Newton budget) is not that and gets the plain message.
+    {
+        using K = pwl::DevicePool::StoredKind;
+        const Index nn = graph.num_nodes();
+        std::vector<Index> up(static_cast<std::size_t>(nn) + 1);
+        for (Index i = 0; i <= nn; ++i) up[static_cast<std::size_t>(i)] = i;
+        auto root = [&](Index i) {
+            Index r = i < 0 || i >= nn ? nn : i;
+            while (up[static_cast<std::size_t>(r)] != r) r = up[static_cast<std::size_t>(r)];
+            return r;
+        };
+        for (Index b = 0; b < graph.num_branches(); ++b) {
+            const auto& br = graph.branch(b);
+            if (br.kind == topology::BranchKind::Switch) continue;
+            if (pool.is_registered(b)) {
+                const K k = pool.kind_of(b);
+                if (k == K::Inductor || k == K::SaturableInductor || k == K::Diode || k == K::NonlinearDiode
+                    || k == K::ShockleyDiode || k == K::LauritzenDiode || k == K::Switch)
+                    continue;
+            }
+            up[static_cast<std::size_t>(root(br.from))] = root(br.to);
+        }
+        if (root(peak) == root(-1)) return {};
+    }
     auto high = [&](Index node) { return node >= 0 && node < n && !(std::abs(x[node]) <= bound); };
     std::string devs;
     for (Index b = 0; b < graph.num_branches(); ++b) {
@@ -201,9 +229,11 @@ inline constexpr Real kAbortStateFactor = 10;
     }
     return std::format(
         " The step started from {} at {:.3e} V, {:.0f} × the {:.4g} V the circuit's "
-        "sources reach: an inductor current lost its path when {} opened, and the node "
-        "is held only by off-conductances, where no solver tolerance can be met. "
-        "This is the circuit as drawn, not a solver defect: give that current a path "
+        "sources reach, and the node reaches ground only through switches, diodes and "
+        "inductors: an inductor current that lost its path when {} opened leaves it on "
+        "their off-conductances, where a solve's common mode is its round-off divided by "
+        "them (a shorter run may finish, but its values there are not trustworthy). "
+        "Most likely the circuit as drawn: give that current a path "
         "(a body / freewheel diode, the switch's output capacitance, or a snubber "
         "across {}).",
         pwl::row_label(graph, pool, peak), std::abs(x[peak]), std::abs(x[peak]) / scale,

@@ -171,3 +171,26 @@ def test_a_row_inside_tol_res_does_not_decline_the_roundoff_acceptance(integrato
             r = p.simulate(b, 9.59e-6, engine="trbdf2", switch_fn=sfn,
                            initial_state=case._dc_start(b, sfn), **kw)
         assert abs(np.asarray(r.i("Lleak_prim"))[-1]) > 1.0
+
+
+@pytest.mark.parametrize("integrator", [None, "esdirk43"])
+def test_a_budget_abort_on_a_capacitor_node_gets_no_lost_path_hint(integrator):
+    # A 12 V boost with its output capacitor precharged to 300 V (25x the source),
+    # aborted by max_newton_iterations=2: the high node is a capacitor node held to
+    # ground by C and R, and the cause is the Newton budget, so the "inductor current
+    # lost its path" hint must not appear (it did on both integrators before).
+    b = p.CircuitBuilder()
+    b.add_voltage_source("Vin", "in", "0", 12.0)
+    b.add_inductor("L", "in", "sw", 100e-6)
+    b.add_switch("S", "sw", "0", g_on=1e3, g_off=1e-9)
+    b.add_shockley_diode("D", "sw", "o")
+    b.add_capacitor("C", "o", "0", 10e-6, 300.0)
+    b.add_resistor("R", "o", "0", 1e3)
+    sf = p.make_pwm_switch_fn(frequency=100e3, duty=0.9, switch_idx=b.switch_index_of("S"),
+                              num_switches=b.graph.num_switches)
+    kw = {"integrator": integrator} if integrator else {}
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        with pytest.raises(p.SimulationAborted) as ei:
+            p.simulate(b, 1e-4, engine="trbdf2", switch_fn=sf, max_newton_iterations=2, **kw)
+    assert "lost its path" not in str(ei.value) and "give that current a path" not in str(ei.value)
