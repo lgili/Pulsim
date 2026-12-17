@@ -184,7 +184,10 @@ struct WeakGroupCM {
             std::vector<char> seen(static_cast<Size>(nn) + 1, 0);
             // ground first, then a root per source tree inside a floating block (a 0 V sense
             // source between n and its 1 MOhm return read 697 uA off it): the root keeps
-            // its block's residual
+            // its tree's residual, so it is the tree's node with the largest self-conductance,
+            // the one its other branches hold (the first-listed end was the 1 MOhm return's
+            // node m when the source was written m -> n: 40 uA off; the least |r| is decided
+            // at round-off on femtosecond probes)
             auto grow = [&](Index root) {
                 seen[static_cast<Size>(root)] = 1;
                 order.push_back(root);
@@ -204,7 +207,20 @@ struct WeakGroupCM {
             grow(nn);
             for (const auto& sr : srcs) {
                 for (const Index e : {sr.a, sr.b}) {
-                    if (e >= 0 && sr.iv >= 0 && !seen[static_cast<Size>(e)]) grow(e);
+                    if (e < 0 || sr.iv < 0 || seen[static_cast<Size>(e)]) continue;
+                    const Size q0 = order.size();
+                    grow(e);
+                    Index best = e;
+                    for (Size q = q0; q < order.size(); ++q)
+                        if (std::abs(J.coeff(order[q], order[q])) > std::abs(J.coeff(best, best)))
+                            best = order[q];
+                    if (best == e) continue;
+                    for (Size q = q0; q < order.size(); ++q) {
+                        seen[static_cast<Size>(order[q])] = 0;
+                        par_src[static_cast<Size>(order[q])] = -1;
+                    }
+                    order.resize(q0);
+                    grow(best);
                 }
             }
             for (Size q = order.size(); q-- > 1;) {

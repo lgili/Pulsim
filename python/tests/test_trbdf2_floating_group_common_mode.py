@@ -38,6 +38,9 @@ def _bridges(n=10, goff=1e-9, via_source=False):
     if via_source == "inside":   # a 0 V sense source inside the floating group, then Rg
         b.add_voltage_source("Vm", "n", "m", 0.0)
         b.add_resistor("Rg", "m", "gnd", RG)
+    elif via_source == "inside_rev":   # the same source written m -> n
+        b.add_voltage_source("Vm", "m", "n", 0.0)
+        b.add_resistor("Rg", "m", "gnd", RG)
     elif via_source == "series_L":   # Rg, then the source, then an inductor to ground
         b.add_resistor("Rg", "n", "m", RG)
         b.add_voltage_source("Vm", "m", "k", 0.0)
@@ -74,7 +77,7 @@ def test_the_bus_common_mode_meets_the_cut_set_kcl(integrator, tight):
 
 
 @pytest.mark.parametrize("integrator", ["trbdf2", "esdirk43"])
-@pytest.mark.parametrize("ret", ["ground", "inside", "series_L"])
+@pytest.mark.parametrize("ret", ["ground", "inside", "inside_rev", "series_L"])
 @pytest.mark.parametrize("tight", [True, False])
 def test_the_shift_keeps_source_currents_consistent(tight, ret, integrator):
     """The shift moves the group's voltage and its cut branches' currents; the voltage
@@ -85,7 +88,9 @@ def test_the_shift_keeps_source_currents_consistent(tight, ret, integrator):
     unknowns (measured 5e-20 A); asserted at the cross-platform band, 1e-6 of each current's
     peak, 5e5 below the breach. A source in a block the shift moves (`inside`: n -> m, 0 V;
     `series_L`: its other end on an inductor to ground) was not updated: 697 uA / 3.05 mA
-    and 3.5 uA / 21.5 uA off (trbdf2 / esdirk43); now <= 2.3e-17 A."""
+    and 3.5 uA / 21.5 uA off (trbdf2 / esdirk43); now <= 2.3e-17 A. Written m -> n
+    (`inside_rev`) the walk's root was m, so Rg's change stayed there: 40 uA / 455 uA off;
+    the root is now the tree's most-held node."""
     kw = dict(rtol=1e-7, atol=1e-10) if tight else {}
     if integrator == "esdirk43":
         kw["integrator"] = integrator
@@ -93,7 +98,7 @@ def test_the_shift_keeps_source_currents_consistent(tight, ret, integrator):
         warnings.simplefilter("ignore")
         r = p.simulate(_bridges(via_source=ret), t_end=2e-2, engine="trbdf2", **kw)
     vm = np.asarray(r.v("m"))
-    ir = vm / RG if ret == "inside" else (np.asarray(r.v("n")) - vm) / RG
+    ir = vm / RG if ret in ("inside", "inside_rev") else (np.asarray(r.v("n")) - vm) / RG
     iv = np.asarray(r.i("Vm"))
     sg = np.sign(np.median(iv[np.abs(ir) > 1e-6] / ir[np.abs(ir) > 1e-6]))
     assert np.abs(sg * iv - ir).max() < 1e-6 * np.abs(ir).max()
