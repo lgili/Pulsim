@@ -182,22 +182,34 @@ struct WeakGroupCM {
             par_src.assign(static_cast<Size>(nn) + 1, -1);
             order.clear();
             std::vector<char> seen(static_cast<Size>(nn) + 1, 0);
-            seen[static_cast<Size>(nn)] = 1;
-            order.push_back(nn);
-            for (Size q = 0; q < order.size(); ++q) {
-                const Index u = order[q];
-                for (Index k = 0; k < static_cast<Index>(srcs.size()); ++k) {
-                    const auto& sr = srcs[static_cast<Size>(k)];
-                    const Index a = sr.a >= 0 ? sr.a : nn, b = sr.b >= 0 ? sr.b : nn;
-                    const Index w = a == u ? b : b == u ? a : Index{-1};
-                    if (w < 0 || seen[static_cast<Size>(w)] || sr.iv < 0) continue;
-                    seen[static_cast<Size>(w)] = 1;
-                    par_src[static_cast<Size>(w)] = k;
-                    order.push_back(w);
+            // ground first, then a root per source tree inside a floating block (a 0 V sense
+            // source between n and its 1 MOhm return read 697 uA off it): the root keeps
+            // its block's residual
+            auto grow = [&](Index root) {
+                seen[static_cast<Size>(root)] = 1;
+                order.push_back(root);
+                for (Size q = order.size() - 1; q < order.size(); ++q) {
+                    const Index u = order[q];
+                    for (Index k = 0; k < static_cast<Index>(srcs.size()); ++k) {
+                        const auto& sr = srcs[static_cast<Size>(k)];
+                        const Index a = sr.a >= 0 ? sr.a : nn, b = sr.b >= 0 ? sr.b : nn;
+                        const Index w = a == u ? b : b == u ? a : Index{-1};
+                        if (w < 0 || seen[static_cast<Size>(w)] || sr.iv < 0) continue;
+                        seen[static_cast<Size>(w)] = 1;
+                        par_src[static_cast<Size>(w)] = k;
+                        order.push_back(w);
+                    }
+                }
+            };
+            grow(nn);
+            for (const auto& sr : srcs) {
+                for (const Index e : {sr.a, sr.b}) {
+                    if (e >= 0 && sr.iv >= 0 && !seen[static_cast<Size>(e)]) grow(e);
                 }
             }
             for (Size q = order.size(); q-- > 1;) {
                 const Index w = order[q];
+                if (par_src[static_cast<Size>(w)] < 0) continue;   // a root
                 const auto& sr = srcs[static_cast<Size>(par_src[static_cast<Size>(w)])];
                 const Real jw = J.coeff(w, sr.iv);
                 if (jw == Real{0}) continue;
