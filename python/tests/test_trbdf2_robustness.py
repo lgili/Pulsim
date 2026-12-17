@@ -634,6 +634,9 @@ def test_a_tolerance_below_round_off_is_refused_as_a_grind():
                        rtol=1e-11, atol=1e-14)
     msg = str(ei.value)
     assert "controller is grinding" in msg and "unresolved fast mode" in msg
+    # the hint names the capacitance-free nodes and the two cures
+    assert "Node(s) mid_a, mid_b" in msg and "tau = L*g_off" in msg
+    assert "Coss" in msg and "engine='pwl'" in msg
     t = np.asarray(ei.value.partial.times)
     assert len(t) < 10_000_000                  # stopped by the window, not max_steps
     assert t[-1] - t[-200_000] < 1e-4 * 4e-4    # the window it refused advanced < 1e-4 span

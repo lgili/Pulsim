@@ -4300,7 +4300,12 @@ private:
                         // by the inductors, not a wrong entry: the forward's D_fw at gate-off
                         // (1e-6 S x 18.11 V = 1.81e-5 A) was repaired 94 times and its cut
                         // booked 7.3e-5 J per period to SW; the bridges' -1.08e-6 A is several times
-                        // their g_off x vscale and stays repaired
+                        // their g_off x vscale and stays repaired. vscale (the largest node
+                        // voltage, port_scale) stands in for the diode's own reverse voltage, of
+                        // which it is an upper bound up to 2x (a difference of two nodes): the
+                        // skip admits at most the leakage the circuit's voltages can drive
+                        // through g_off, and a wrong entry carries a current set by the
+                        // inductors, not by g_off (review 2026-12-17h, item D)
                         if (dd.g_on * law_signal_(dd, true, t, x) <= dd.g_off * sc.vscale)
                             continue;
                         const Real viol = dd.g_on * law_signal_(dd, true, t, x) * zs;

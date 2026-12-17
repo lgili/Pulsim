@@ -154,11 +154,13 @@ def test_flyback_non_floating_controls_remain_clean(kw):
 def test_flyback_trbdf2_keeps_secondary_common_mode(tie):
     res, msgs = _run(5e-4, tie=tie, engine="trbdf2")
     view = p.with_event_limits(res)
-    # 1e-6 V, or at a probe-sized step h one rounding of the secondary's branch row
-    # (a KVL in volts whose largest term is (2 L_s / h)·i_s): eps·(2 L_s/h)·max|i(Dout)|,
-    # 5.8e-5 V at 5e-15 s. Measured 1.9e-6 V (auto) / 9.5e-7 V (1 MOhm) on turn-off rows
-    # at 5e-15 s, the same for both ties (so not a KCL residual over G_tie); 5.8e-11 V
-    # before every probe-sized solve was refined (2026-12-17), by luck of the pivots.
+    # 1e-6 V, or at a probe-sized step h eps·(2 L_s/h)·max|i(Dout)| (5.8e-5 V at 5e-15 s):
+    # an envelope, not a derivation. What it covers is the weak-tie island's common-mode
+    # round-off on turn-off rows at 5e-15 s, which the full refinement of a weakly held
+    # mask (sw_pri held by 1e-9 S leaks) enlarges: measured 2026-12-17 by tie 1 kOhm
+    # 1.4e-17 V, 1 MOhm 9.5e-7 V, 1 GOhm (auto) 1.9e-6 V, 1 TOhm 6e-8 V; 5.8e-11 V
+    # (auto) with only the trapezoidal solves refined. Not monotone in the tie, so no
+    # r/G_tie bound is claimed (review 2026-12-17h, item C: open).
     t = np.asarray(res.times)
     sg = np.abs(np.asarray(res.v("sec_gnd")))[1:]
     h = np.diff(t)
