@@ -120,3 +120,30 @@ def test_rms_reads_the_quadratic_through_the_interval_mean(engine):
         e2 = tau / (2 * T) * (1 - math.exp(-2 * T / tau))
         exact = math.sqrt(e2 if C else 1 - 2 * e1 + e2) / R
         assert r.rms("i(R1)") == pytest.approx(exact, rel=tol)
+
+
+@pytest.mark.parametrize("engine", ["esdirk43", "dsed"])
+def test_loss_summary_closes_the_energy_balance_on_the_interval_means(engine):
+    # wave 28: the summary's switch / diode / resistor integrals read each
+    # one-stamp step as the quadratic through its mean. Source energy =
+    # dissipated + the inductor's stored change over the run: the lines left
+    # +8.1e-7 (esdirk43) / -3.0e-6 (dsed) of the source energy, the quadratic
+    # -1.5e-9 / -2.8e-11
+    b = p.CircuitBuilder()
+    b.add_voltage_source("V", "in", "gnd", 12.0)
+    b.add_switch("S", "in", "a", 1e2, 1e-7)
+    b.add_diode("D", "gnd", "a", 1e2, 1e-7)
+    b.add_inductor("L1", "a", "o", 1e-4)
+    b.add_resistor("RL", "o", "gnd", 2.0)
+    fn = p.make_pwm_switch_fn(frequency=20e3, duty=0.4, switch_idx=0,
+                              num_switches=b.graph.num_switches)
+    kw = (dict(engine="dsed") if engine == "dsed" else
+          dict(engine="trbdf2", integrator="esdirk43", rtol=1e-3))
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(b, 1e-3, switch_fn=fn, **kw)
+        s = {e["name"]: e for e in p.device_loss_summary(b, r)}
+    i = np.asarray(r.i("L1"))
+    src = -12.0 * r.integral("i(V)")
+    out = sum(float(s[k]["E_total"]) for k in ("S", "D", "RL")) + 0.5e-4 * (i[-1] ** 2 - i[0] ** 2)
+    assert abs(src - out) < 1e-7 * src

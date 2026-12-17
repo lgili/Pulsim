@@ -309,8 +309,10 @@ def _conduction_stats(v: np.ndarray,
     vs = v if v_start is None else np.asarray(v_start, dtype=float)
     gs = g_arr if g_start is None else _arr(g_start, v)
     I2 = None
+    Q = None
     if branch is not None:
-        times, i, i_s, E, I2 = branch
+        times, i, i_s, E, I2, *rest = branch
+        Q = rest[0] if rest else None
     else:
         i_s = i if i_start is None else i_start
         E = _branch_energy(times, v, g_arr, vs, gs)
@@ -318,7 +320,8 @@ def _conduction_stats(v: np.ndarray,
     if T <= 0:
         T = 1.0
     if times.size > 1:
-        Q = _views.pl_integral(times, i, i_s)
+        if Q is None:
+            Q = _views.pl_integral(times, i, i_s)
         i_avg, P_avg, E_total = Q / T, E / T, E
     else:
         p = v * i
@@ -487,6 +490,32 @@ def _diode_integral_starts(builder, result, trace, bid: int, nodes, bit: int,
     return v_s, c_s, _probes.law_current(builder, trace.name, bid, states_s, times, c_s, result=result)
 
 
+def _quad_sq(a: np.ndarray, c: np.ndarray, m: np.ndarray) -> np.ndarray:
+    """Mean of q² over [0, 1] for the quadratic q with q(0) = a, q(1) = c
+    and mean m: q = a + b s + d s², b = 6m - 4a - 2c, d = 3a + 3c - 6m."""
+    b, d = 6.0 * m - 4.0 * a - 2.0 * c, 3.0 * a + 3.0 * c - 6.0 * m
+    return a * a + a * b + (2.0 * a * d + b * b) / 3.0 + 0.5 * b * d + 0.2 * d * d
+
+
+def _row_means(result, times: np.ndarray, w: int) -> "Optional[np.ndarray]":
+    """Per sample ``k`` the mean state over the step ``(t[k-1], t[k]]``
+    from ``result.interval_means`` (NaN rows where none), or None."""
+    im = getattr(result, "interval_means", None)
+    if im is None or times.size < 2:
+        return None
+    t0, t1 = np.asarray(im["t0"], dtype=float), np.asarray(im["t1"], dtype=float)
+    ms = np.asarray(im["states"], dtype=float)
+    if ms.ndim != 2 or ms.shape[1] != w:
+        return None
+    r = np.searchsorted(times, t1)
+    ok = (r > 0) & (r < times.size)
+    r, t0, t1, ms = r[ok], t0[ok], t1[ok], ms[ok]
+    ok = (times[r] == t1) & (times[r - 1] == t0)
+    out = np.full((times.size, w), np.nan)
+    out[r[ok][::-1]] = ms[ok][::-1]   # a row stored twice keeps its first mean
+    return out
+
+
 def _window_conductance(win: "_views.TimeWindow", v: np.ndarray,
                         g: np.ndarray, v_start: np.ndarray,
                         g_start: np.ndarray,
@@ -494,7 +523,8 @@ def _window_conductance(win: "_views.TimeWindow", v: np.ndarray,
                         v_off_start: "Optional[np.ndarray]" = None,
                         *, i: np.ndarray, i_start: np.ndarray,
                         flip: "Optional[np.ndarray]" = None,
-                        at_end: "Optional[np.ndarray]" = None):
+                        at_end: "Optional[np.ndarray]" = None,
+                        v_mean: "Optional[np.ndarray]" = None):
     """``(times, i, i_start, E, I2)`` of a conductance branch (``i = g·v``,
     whole-run per-sample arrays) restricted to ``win``: the window's
     times, the branch current at each windowed sample and step start,
@@ -542,7 +572,14 @@ def _window_conductance(win: "_views.TimeWindow", v: np.ndarray,
     from its own end values: the rectangle of the end power and ``i²``, an
     O(h²) error per edge where the trapezoid's half step of the other
     state is O(h) (a switch's ``i_rms`` +1.54e-3 / +7.0e-4 at dt = 5e-8 /
-    2.5e-8 against the exact engine)."""
+    2.5e-8 against the exact engine).
+
+    ``v_mean`` (per sample ``k``, NaN where none): the mean of ``v`` over
+    the step, from the result's interval means (:func:`_row_means`). On
+    the whole run a one-stamp step that has one reads ``v`` and ``i`` as
+    the quadratic through its two ends and that mean (as ``res.rms``:
+    O(h^4) where the line is O(h^2)); the tuple then carries a sixth
+    entry, ``∫ i dt``."""
     v = np.asarray(v, dtype=float)
     g = np.asarray(g, dtype=float)
     vs = np.asarray(v_start, dtype=float)
@@ -565,9 +602,23 @@ def _window_conductance(win: "_views.TimeWindow", v: np.ndarray,
     if flip is not None:
         same &= ~flip
     if win.whole:
-        return (win.times, i, i_s,
-                _branch_energy(win.times, v, g, vs, gs, same=same[1:]),
-                _branch_i2(win.times, i, i_s, i * i, i_s * i_s, same[1:]))
+        out = (win.times, i, i_s,
+               _branch_energy(win.times, v, g, vs, gs, same=same[1:]),
+               _branch_i2(win.times, i, i_s, i * i, i_s * i_s, same[1:]))
+        if v_mean is None or win.times.size < 2:
+            return out
+        use = same[1:] & np.isfinite(v_mean[1:])
+        if at_end is not None:
+            use &= ~at_end[1:]
+        h, gk = np.diff(win.times)[use], g[1:][use]
+        a, c, m = vs[:-1][use], v[1:][use], v_mean[1:][use]
+        ia, ic = i_s[:-1][use], i[1:][use]
+        im = gk * m   # i = g·v on a one-stamp step
+        dE = float(np.dot(h * gk, _quad_sq(a, c, m) - (a * a + a * c + c * c) / 3.0))
+        dI2 = float(np.dot(h, _quad_sq(ia, ic, im) - (ia * ia + ia * ic + ic * ic) / 3.0))
+        dQ = float(np.dot(h, im - 0.5 * (ia + ic)))
+        return (*out[:3], out[3] + dE, out[4] + dI2,
+                _views.pl_integral(win.times, i, i_s) + dQ)
     t = win.times
     i_w, i_s_w = win.cont(i, i_s)
     if t.size < 2:
@@ -2434,6 +2485,9 @@ def device_loss_summary(
     # rule's quadrature starts where stored (the same arrays otherwise);
     # edges and peaks keep the state values above
     states_q, masks_q = _views.quadrature_overlay(result, states_s, masks_s)
+    # the interval means (esdirk43, exact) per step: the conductance
+    # branches read each one-stamp step as the quadratic through it
+    states_m = _row_means(result, np.asarray(times, dtype=float), states.shape[1])
     # The fixed engine's steps that start from a sample solved under another
     # mask (no right limit stored there): its trapezoidal rule takes such a
     # step half under each mask, so every current in it jumps at the step's
@@ -2645,7 +2699,8 @@ def device_loss_summary(
             br = _window_conductance(
                 win, v_R, g_R, v_R_s, g_R, i=i_R,
                 i_start=_probes.law_current(builder, name, bid, states_q, times),
-                flip=flip, at_end=at_end)
+                flip=flip, at_end=at_end,
+                v_mean=None if states_m is None else _branch_v(states_m, nodes))
             stats = _conduction_stats(v_R, g_R, times, v_R_s, g_R, branch=br)
             if states_q is not states_s:   # the peak: state values only
                 stats.update(_peak_at(br[0], *win.cont(i_R, _probes.law_current(
@@ -2871,8 +2926,10 @@ def device_loss_summary(
                               if V_f_d else (None, None))
                 br = _window_conductance(win, v_D, g_D, v_q,
                                          g_D_s, o_D, o_D_s, i=d_trace.current,
-                                         i_start=i_q, at_end=at_end)
-            _, i_D, i_D_s, _, _ = br
+                                         i_start=i_q, at_end=at_end,
+                                         v_mean=None if states_m is None
+                                         else _branch_v(states_m, (from_id, to_id)))
+            i_D, i_D_s = br[1], br[2]
             stats = _conduction_stats(v_D, g_D, times, v_q,
                                       g_D_s, branch=br)
             if states_q is not states_s:   # the peak: state values only
@@ -3045,8 +3102,10 @@ def device_loss_summary(
                                        closed, c_q_eff, at_end=at_end)
             else:
                 br = _window_conductance(win, v_SW, g_SW, v_q, g_q,
-                                         i=i_SW, i_start=i_q, at_end=at_end)
-            _, i_w, i_s_w, _, _ = br
+                                         i=i_SW, i_start=i_q, at_end=at_end,
+                                         v_mean=None if states_m is None
+                                         else _branch_v(states_m, nodes))
+            i_w, i_s_w = br[1], br[2]
             stats = _conduction_stats(v_SW, g_SW, times, v_q, g_q,
                                       branch=br)
             if i_q is not i_SW_s:   # the peak: state values only
