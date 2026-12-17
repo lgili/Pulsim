@@ -4855,6 +4855,30 @@ inline SimulationResult run_transient_trbdf2(
                 ed_mean += E::b(s + 1) * ed_y[static_cast<std::size_t>(s)];
             return true;
         };
+        // The last stored row starts the step [t0, t0 + h]: at t0 or a sliver after it
+        // (<= 1e-6 h: 0, its share of the mean is below 1e-6), or a gate edge's post-edge
+        // probe row up to 1e-3 h after it (returns that sliver s; ed_mean_cut takes it out).
+        // -1 otherwise. Wave 29: the step after each turn-on edge starts at the edge but its
+        // row interval at the probe row ~1 ps later, so it stored no mean (chopper snubber
+        // avg i(Rsn) 7.8e-5 A for -4.9e-7).
+        auto ed_row_sliver = [&](Real t0, Real h, Size w) -> Real {
+            const Size nr = result.times.size();
+            if (nr == 0 || result.times[nr - 1] < t0
+                || static_cast<Size>(result.states.cols()) != w) return Real{-1};
+            const Real s = result.times[nr - 1] - t0;
+            if (s <= Real{1e-6} * h) return Real{0};
+            const bool probe = !result.probe_rows.empty() && result.probe_rows.back() == nr - 1;
+            return probe && s <= Real{1e-3} * h ? s : Real{-1};
+        };
+        // ed_mean over [t0, t0 + h] -> over [t0 + s, t0 + h]: the sliver held at the probe
+        // row (consistent in the step's mode), an O(s^2) error
+        auto ed_mean_cut = [&](Real s, Real h) {
+            if (s <= Real{0}) return;
+            const Size nr = result.times.size();
+            const Index w = ed_mean.size();
+            ed_mean = (h * ed_mean - s * Eigen::Map<const Vector>(
+                result.states.data() + (nr - 1) * static_cast<Size>(w), w)) / (h - s);
+        };
         std::vector<pwl::HistoryEntry> ed_hist;
         bool ed_land = false;   // the pending landing was an ESDIRK step
         bool ed_forced = false;  // this SDIRK step was forced by kE (slots of another mode)
@@ -6313,6 +6337,7 @@ inline SimulationResult run_transient_trbdf2(
         auto tb_after = [&]<bool kE = false>() PULSIM_STEP_PHASE {
             (void)ed_stages; (void)ed_slots; (void)ed_loss_accept; (void)ed_hist;   // captured outside kE (MSVC)
             (void)ed_land; (void)ed_ia; (void)ed_ib; (void)ed_it; (void)ed_thp; (void)ed_mean_of;
+            (void)ed_row_sliver; (void)ed_mean_cut;
 
             // ---- diode crossing detection on the accepted step ----
             commutated = false;
@@ -7410,11 +7435,11 @@ inline SimulationResult run_transient_trbdf2(
                     Real land_mean_t0 = t;
                     if constexpr (kE) {
                         const Size nr = result.times.size();
+                        const Real s_row = ed_row_sliver(t, dt_land, static_cast<Size>(x_trial.size()));
                         if (ed_land && ed_tag_t == t && ed_tag_h == dt_land && ed_tag_out == &x_trial
-                            && nr > 0 && result.times[nr - 1] >= t
-                            && result.times[nr - 1] - t <= Real{1e-6} * dt_land
-                            && static_cast<Size>(result.states.cols()) == static_cast<Size>(x_trial.size())) {
+                            && s_row >= Real{0}) {
                             land_mean = ed_mean_of(x_trial);
+                            ed_mean_cut(s_row, dt_land);
                             land_mean_t0 = result.times[nr - 1];
                         }
                     }
@@ -7664,7 +7689,7 @@ inline SimulationResult run_transient_trbdf2(
         // commit: the accepted step (history, state, record, proposal, post-edge restart)
         auto tb_commit = [&]<bool kE = false>() PULSIM_STEP_PHASE {
             (void)ed_hist; (void)ed_loss_accept;   // captured outside kE (MSVC)
-            (void)ed_tag_t; (void)ed_tag_h; (void)ed_tag_out; (void)ed_mean; (void)ed_mean_of;
+            (void)ed_tag_t; (void)ed_tag_h; (void)ed_tag_out; (void)ed_mean; (void)ed_mean_of; (void)ed_row_sliver; (void)ed_mean_cut;
 
             if (!commutated) {
                 // ---- accept ----
@@ -7733,22 +7758,23 @@ inline SimulationResult run_transient_trbdf2(
                     // C·Δv = ∫i_C, L·Δi = ∫v_L hold on it as the method integrates them.
                     // Kept for the line from the last stored row only when that row
                     // starts this step: at t, or a probe row a sliver after it
-                    // (t_row - t ≤ 1e-6 h: its share of the mean is below 1e-6). x0 is
+                    // (ed_row_sliver; a post-edge probe's sliver is cut out). x0 is
                     // that row (its right limit where one is stored): the record's state
                     // there, consistent in the step's mode where x may not be (a gate
                     // edge's pre-edge solve; the run's first step from the zero vector)
                     const Size nr = result.times.size();
-                    const Size w = static_cast<Size>(x.size());
-                    const bool row_at = nr > 0 && result.times[nr - 1] >= t
-                        && result.times[nr - 1] - t <= Real{1e-6} * h
-                        && static_cast<Size>(result.states.cols()) == w;
+                    const Real s_row = ed_row_sliver(t, h, static_cast<Size>(x.size()));
+                    const bool row_at = s_row >= Real{0};
                     if (row_at && !sdirk && ed_tag_t == t && ed_tag_h == h && ed_tag_out == &x_1) {
                         ed_mean_ok = ed_mean_of(x_1);
                     } else if (sdirk && row_at) {   // no weight on the start
                         ed_mean = (Real{1} - gs) * x_g + gs * x_1;
                         ed_mean_ok = true;
                     }
-                    if (ed_mean_ok) ed_mean_t0 = result.times[nr - 1];
+                    if (ed_mean_ok) {
+                        ed_mean_cut(s_row, h);
+                        ed_mean_t0 = result.times[nr - 1];
+                    }
                 }
                 x = x_1;
                 if (cm_on && !cm_u) [[unlikely]] island_cm(x, mask_step, hg);   // cm_u: at its solve

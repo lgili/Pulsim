@@ -153,3 +153,42 @@ def test_loss_summary_closes_the_energy_balance_on_the_interval_means(engine, V_
     out = sum(float(s[k]["E_total"]) for k in ("S", "D", "RL")) + 0.5e-4 * (i[-1] ** 2 - i[0] ** 2)
     assert abs(src - out) < 1e-7 * src
     assert s["D"]["i_avg"] == pytest.approx(r.avg("i(D)"), rel=1e-6)
+
+
+def _chopper():
+    # chopper_with_rc_snubber: the RC snubber (tau 1 us) across the switch node
+    b = p.CircuitBuilder()
+    b.add_voltage_source("Vcc", "vcc", "gnd", 20.0)
+    b.add_switch("S1", "vcc", "sw", 200.0, 1e-6)
+    b.add_diode("Dfw", "gnd", "sw", 200.0, 1e-6)
+    b.add_inductor("L1", "sw", "out", 1e-3)
+    b.add_resistor("Rload", "out", "gnd", 10.0)
+    b.add_resistor("Rsn", "sw", "nsn", 10.0)
+    b.add_capacitor("Csn", "nsn", "vcc", 100e-9)
+    return b
+
+
+def test_esdirk43_step_from_a_gate_edge_probe_row_carries_its_mean():
+    # The step after a turn-on edge starts at the edge, but its row interval at
+    # the post-edge probe row a picosecond later: it stored no mean and read
+    # the chord over 5e-7 s of a 1 us RC decay (2 % per step, 7 steps). Oracle:
+    # the snubber's charge, ∫ i(Rsn) dt = Csn Δv(Csn), on the run's own rows.
+    b = _chopper()
+    fn = p.make_pwm_switch_fn(frequency=5e3, duty=0.5, switch_idx=0,
+                              num_switches=b.graph.num_switches)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(b, 1.5e-3, engine="trbdf2", integrator="esdirk43", switch_fn=fn)
+    t = np.asarray(r.times)
+    pr = np.flatnonzero(np.asarray(r.probe_rows, dtype=bool))
+    im = r.interval_means
+    cov = set(zip(np.asarray(im["t0"]).tolist(), np.asarray(im["t1"]).tolist()))
+    long_from_probe = [k for k in pr if k + 1 < t.size and t[k + 1] - t[k] > 1e-9
+                       and (t[k], t[k + 1]) not in cov]
+    assert len(pr) > 0 and long_from_probe == []
+    vc = np.asarray(r.v("nsn")) - np.asarray(r.v("vcc"))
+    q = 100e-9 * (vc[-1] - vc[0])
+    # measured: off by 9e-12 C (the edges' ~1 ps probe slivers keep their line);
+    # without the probe rows' means 1.17e-7 C (avg i(Rsn) 7.8e-5 A for -4.9e-7)
+    assert r.integral("i(Rsn)") == pytest.approx(q, abs=1e-4 * 100e-9 * 20.0), (r.integral("i(Rsn)"), q)
+
