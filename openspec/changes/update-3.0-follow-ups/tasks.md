@@ -2115,3 +2115,15 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   (= dsed 4.82645) -> 4.82371, v(n_l) the same 2.75e-3 V (a closed loop: the duty sequence changed);
   half_bridge_transformer_dc D1 loss 0.04193 -> 0.04194 (dsed 0.04165). Next: print i_s on cl_buck_pi.
 - Not reached: factor reuse, requested LM, dsed sub-horizon bisection.
+
+## Wave 16 (2026-12-17, fix/loop-charges-all-engines)
+- [x] (1) esdirk43 short steps after a turn-off: the wave-15 commutation trigger alone was WRONG on
+  cl_buck_pi (flux oracle: avg v_L -2.74e-3 V against L*i(T)/T = -8.7e-14 V; before 7.3e-6 V). The
+  guess (controller sees other steps) is refuted: states, v(out), i(L1) unchanged; the patch REMOVED
+  short steps at a DCM cut-off (i_s ~ 9e-9 A, leftover 1e-5 A) whose right limit (v(sw) = 0 with
+  1e-5 A in g_off) a 0.5 us chord joined to 5 V. Landed: trigger = leftover ratio OR commutation,
+  the ratio judged on the peak of the conduction being ended (the run's peak was the start-up
+  16.8 A on cl_buck_aggressive_pi). cl_buck_aggressive_pi avg v(sw) 6.97512 -> 7.01349 (dsed
+  7.01349), flux residual 3.9e-7 V; cl_buck_pi unchanged 4.82646. esdirk43: 22 readings in 3
+  references moved (cl_buck_aggressive TOWARD; half_bridge_transformer_dc D1 loss 0.04194 AWAY by
+  1e-5 W; diode_half_wave_rl_load avg v(n_l) 1e-7 V AWAY at noise); trbdf2 0 moved.

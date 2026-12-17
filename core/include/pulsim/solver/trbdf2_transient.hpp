@@ -3793,7 +3793,7 @@ inline SimulationResult run_transient_trbdf2(
             return false;   // no record rather than a wrong one
         }
     };
-    // each inductor entry's peak |i| over the stored rows (record_post_event's esdirk43 cap)
+    // each inductor entry's peak |i| over the rows since record_post_event's last esdirk43 cap
     std::vector<Real> ind_peak(entries.size(), Real{0});
     Size ind_peak_rows = 0;
     auto record_post_event = [&]() {
@@ -3841,12 +3841,19 @@ inline SimulationResult run_transient_trbdf2(
                 // v(d) against a 7.25 V excess: start the steps short, as TR-BDF2's
                 // estimate makes it (the controller grows them once the mode has decayed)
                 // Only for a material residual, judged on the inductors the turn-off left
-                // decaying (those the two BE solves still move; all when a solve failed), each
-                // against its own peak current: the RCD's Lp keeps 2.3e-5 A of ~1 A (2e-5); a VSI
-                // phase current crossing zero inside a dead band leaves the locator's 8e-7 A of
-                // 13 A (6e-8), and short steps there resolved it into 5..7 kV where dsed reads
-                // 557 V (the documented workaround). An idle inductor elsewhere (0 A, not moved)
-                // decided this when the test took the smallest current of every inductor.
+                // decaying (those the two BE solves still move; all when a solve failed): either
+                // a leftover above 1e-6 of the peak of the conduction it ends (the rows since the
+                // last turn-off judged here), or a commutation (below).
+                // A VSI phase current crossing zero inside a dead band leaves the locator's
+                // 8e-7 A of 13 A (6e-8), cut off into g_off, and short steps there resolved it
+                // into 5..7 kV where dsed reads 557 V (the documented workaround). The ratio
+                // alone missed the RCD at Lp = 20 uH (2.9e-7) and the DCM buck (~7e-7), both
+                // commutations. The commutation test alone missed cl_buck_pi's DCM turn-off: a
+                // cut-off (i_s ~ 0) leaving 1e-5 A of 2.4 A, whose right limit (v(sw) = 0 with
+                // 1e-5 A in g_off) the 0.5 us chord joined to v(sw) = 5 V: avg vL -2.74e-3 V
+                // against L*di/T = -8.7e-14 V (7.3e-6 V with the short steps). Judged on the
+                // run's peak, cl_buck_aggressive_pi's start-up 16.8 A hid the same 1.2e-5 A
+                // leftover of a 2.85 A pulse (7e-7): avg vL -7.5e-4 V, 3.9e-7 V on the pulse's.
                 if (opts.integrator == 1) {
                     for (; ind_peak_rows < result.states.size(); ++ind_peak_rows) {
                         const Vector& xs = result.states[ind_peak_rows];
@@ -3867,8 +3874,22 @@ inline SimulationResult run_transient_trbdf2(
                             continue;   // held: not the turn-off's leftover
                         const Real ii = std::abs(x_sig[v]);
                         material = ii > Real{1e-6} * std::max(ind_peak[i], ii);
+                        // A fast mode seen by BE at d and 2d, i(d) = i_s + A/(1 + d/tau), gives
+                        // rho = (i1 - i2)/(i0 - i1) = 1/(1 + 2d/tau) and A = (i0 - i1)(1 + rho)/
+                        // (1 - rho). The current it leaves, i_s = i0 - A, above the solver's
+                        // tolerance is a commutation (the current goes on in another path).
+                        // Measured i_s: RCD flyback -5.8e-5 (Lp 20 uH), -2.1e-6 A (2 mH); DCM
+                        // buck -2e-6..-4.9e-6 A; the VSI's dead band ~1e-9 A (8x under)
+                        const Real d1 = x_sig[v] - x_rec[v], d2 = x_rec[v] - x_rec2[v];
+                        const Real rho = d1 != Real{0} ? d2 / d1 : Real{-1};
+                        if (!material && solved && rho > Real{0} && rho < Real{1}) {
+                            const Real i_s = x_sig[v] - d1 * (Real{1} + rho) / (Real{1} - rho);
+                            material = std::abs(i_s) > opts.atol + opts.rtol * ii;
+                        }
                     }
                     if (material) h = std::min(h, Real{10} * dt_rec);
+                    // the next turn-off is judged on its own conduction's peak
+                    std::fill(ind_peak.begin(), ind_peak.end(), Real{0});
                 }
                 sdirk_event = false;   // TR-BDF2 steps, no record
                 return;
