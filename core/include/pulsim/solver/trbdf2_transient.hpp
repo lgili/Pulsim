@@ -116,6 +116,7 @@
 #include "pulsim/solver/step/island_cm.hpp"
 #include "pulsim/solver/step/integrators.hpp"
 #include "pulsim/solver/step/outer_loop.hpp"
+#include "pulsim/solver/voltage_sanity.hpp"
 #include "pulsim/solver/step/refine.hpp"
 #include "pulsim/solver/step/sensitivity.hpp"
 #include "pulsim/solver/step/source_accumulator.hpp"
@@ -5002,7 +5003,8 @@ inline SimulationResult run_transient_trbdf2(
                     throw std::runtime_error(
                         "run_transient_trbdf2: Newton failed at t = "
                         + std::format("{:.9g}", t) + " with h already at h_min (integrator "
-                          "'esdirk43') — " + newton_last_error.str(graph, pool));
+                          "'esdirk43') — " + newton_last_error.str(graph, pool)
+                        + describe_implausible_state(graph, pool, x, kAbortStateFactor));
                 }
                 newton_below_floor = h <= h_lo * Real{1.0001};
                 h = std::max(h * Real{0.25}, h_min);
@@ -5514,7 +5516,8 @@ inline SimulationResult run_transient_trbdf2(
                         + newton_last_error.str(graph, pool)
                         + " Newton did not converge even at the "
                           "smallest step; cross-check this circuit on "
-                          "engine='pwl' with an explicit dt.");
+                          "engine='pwl' with an explicit dt."
+                        + describe_implausible_state(graph, pool, x, kAbortStateFactor));
                 }
                 newton_below_floor = h <= h_lo * Real{1.0001};
                 // Newton lost inside the interpolation test's reject chain (a jump
@@ -7232,7 +7235,8 @@ inline SimulationResult run_transient_trbdf2(
                                 "the diode-event landing at t = "
                                 + std::format("{:.9g}", t + dt_land)
                                 + " with h already at h_min — "
-                                + newton_last_error.str(graph, pool));
+                                + newton_last_error.str(graph, pool)
+                                + describe_implausible_state(graph, pool, x, kAbortStateFactor));
                         }
                         h = std::max(Real{0.5} * dt_land, h_min);
                         return step::Verdict::Reject;

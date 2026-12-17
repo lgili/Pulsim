@@ -147,6 +147,70 @@ struct ImplausibleVoltage {
     return v_max;
 }
 
+/// A dependent source defeats the source bound (see find_implausible_voltage).
+[[nodiscard]] inline bool has_dependent_source(const topology::Graph& graph,
+                                               const pwl::DevicePool& pool) {
+    using SK = pwl::DevicePool::StoredKind;
+    for (Index b = 0; b < graph.num_branches(); ++b) {
+        if (graph.branch(b).kind != topology::BranchKind::Source || !pool.is_registered(b))
+            continue;
+        const SK k = pool.kind_of(b);
+        if (k == SK::VCVS || k == SK::VCCS || k == SK::CCCS || k == SK::CCVS
+            || k == SK::Gyrator) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/// The bar for describe_implausible_state at an abort: lower than the result
+/// check's 100 because it only adds a hint to a run that already failed, and a
+/// resonant tank's own voltages stay a few × its source (an LLC's Cr at Q ~ 1-3);
+/// ll11's fuzz draws started their failed step from 3e4 V (75 ×) as well as 7e6 V.
+inline constexpr Real kAbortStateFactor = 10;
+
+/// For an abort: when the state the failed step started from already holds a
+/// node beyond `factor` × the sources' reach, the failure is the circuit's, not
+/// the solver's — an inductor current interrupted with no path left the node on
+/// the switches' off-conductance (ll11: S_lo opened on 4.7 A with no body diode,
+/// res at 6.8e6 V, sources 400 V; a solve's common mode there is round-off / g_off,
+/// past any absolute Newton tolerance). Names the node and the switching devices
+/// at the nodes beyond the bound. Empty when the state is plausible.
+[[nodiscard]] inline std::string describe_implausible_state(
+    const topology::Graph& graph, const pwl::DevicePool& pool, const Vector& x,
+    Real factor = Real{100}) {
+    if (has_dependent_source(graph, pool)) return {};
+    const Real scale = max_source_magnitude(graph, pool);
+    if (!(scale > Real{0})) return {};
+    const Real bound = factor * scale;
+    const Index n = std::min<Index>(graph.num_nodes(), static_cast<Index>(x.size()));
+    Index peak = kInvalidIndex;
+    for (Index i = 0; i < n; ++i) {
+        if (!(std::abs(x[i]) <= bound) && (peak == kInvalidIndex || !(std::abs(x[i]) <= std::abs(x[peak]))))
+            peak = i;
+    }
+    if (peak == kInvalidIndex) return {};
+    auto high = [&](Index node) { return node >= 0 && node < n && !(std::abs(x[node]) <= bound); };
+    std::string devs;
+    for (Index b = 0; b < graph.num_branches(); ++b) {
+        const auto& br = graph.branch(b);
+        const bool sw = br.kind == topology::BranchKind::Switch
+            || (pool.is_registered(b) && pool.kind_of(b) == pwl::DevicePool::StoredKind::Diode);
+        if (sw && (high(br.from) || high(br.to)))
+            devs += std::format("{}'{}'", devs.empty() ? "" : ", ", graph.branch_name(b));
+    }
+    return std::format(
+        " The step started from {} at {:.3e} V, {:.0f} × the {:.4g} V the circuit's "
+        "sources reach: an inductor current lost its path when {} opened, and the node "
+        "is held only by off-conductances, where no solver tolerance can be met. "
+        "This is the circuit as drawn, not a solver defect: give that current a path "
+        "(a body / freewheel diode, the switch's output capacitance, or a snubber "
+        "across {}).",
+        pwl::row_label(graph, pool, peak), std::abs(x[peak]), std::abs(x[peak]) / scale,
+        scale, devs.empty() ? std::string("a switching device") : devs,
+        devs.empty() ? std::string("the switching device") : devs);
+}
+
 /// Scan a finished run for a node voltage the circuit's sources
 /// cannot account for. Returns `node == kInvalidIndex` when the
 /// trace is plausible, which is the overwhelmingly common case.
@@ -169,17 +233,7 @@ struct ImplausibleVoltage {
     // would trip it. Folding the gain in instead would define the
     // bound in terms of the thing being checked. Neither is honest,
     // so the check declines to have an opinion.
-    for (Index b = 0; b < graph.num_branches(); ++b) {
-        if (graph.branch(b).kind == topology::BranchKind::Source &&
-            pool.is_registered(b) &&
-            (pool.kind_of(b) == pwl::DevicePool::StoredKind::VCVS ||
-             pool.kind_of(b) == pwl::DevicePool::StoredKind::VCCS ||
-             pool.kind_of(b) == pwl::DevicePool::StoredKind::CCCS ||
-             pool.kind_of(b) == pwl::DevicePool::StoredKind::CCVS ||
-             pool.kind_of(b) == pwl::DevicePool::StoredKind::Gyrator)) {
-            return out;
-        }
-    }
+    if (has_dependent_source(graph, pool)) return out;
 
     const Real scale = max_source_magnitude(graph, pool);
     if (!(scale > Real{0})) {

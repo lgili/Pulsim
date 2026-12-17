@@ -162,3 +162,12 @@ def test_a_row_inside_tol_res_does_not_decline_the_roundoff_acceptance(integrato
     except p.SimulationAborted as e:
         t_abort = float(re.search(r"at t = ([0-9.eE+-]+)", str(e)).group(1))
         assert t_abort > 9e-6, str(e)[:200]
+        # the abort is the circuit's: it names the opened switch and the cure
+        assert "'S_lo'" in str(e) and "give that current a path" in str(e), str(e)[-600:]
+        # oracle for that claim, independent of the message: the tank carries
+        # amperes into the opening (the run up to just before it is clean)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            r = p.simulate(b, 9.59e-6, engine="trbdf2", switch_fn=sfn,
+                           initial_state=case._dc_start(b, sfn), **kw)
+        assert abs(np.asarray(r.i("Lleak_prim"))[-1]) > 1.0
