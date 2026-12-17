@@ -1992,7 +1992,11 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   item 3's coupled-winding oracle and small AWAY loss readings are open.
 
 ## Wave 13 (2026-12-16, fix/loop-charges-all-engines)
-- [x] (1) dsed sub-horizon conduction (wave 11 item 2, `dsed-short-conduction-judge.md`): the
+- [ ] (1) dsed sub-horizon conduction (wave 11 item 2, `dsed-short-conduction-judge.md`): REVERTED
+  after the full suite (ten paralleled bridges, 3 tests: Db5a ON carrying -1.08e-6 A at 13.27 ms,
+  DiodeModeInconsistentError; the d0-clear diode is skipped at both horizons and nothing locates
+  its turn-off; the diagnosis's bisection over (0, 1e2·h_e] in first_departure_ is the missing
+  half). Patch `.scratch/w13/item1_landed.patch`. The forward grading below holds for it: the
   wave-11 patch landed as tried (`judge_` seeds `judge_clear_` for ON diodes at d0 = min(h_e,
   cap)). Boost: 0 -> 10 conductions (95.9 ps vs 100 ps closed form). Oracle for the forward's
   32 moved readings: `E_total` leaves the impulse out, so the energy balance (Vin energy - stored
@@ -2005,3 +2009,33 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   conduction carries it and D_rect's own opening cut is its impulse (0.062 W, 100). Open: the
   0.15 W rest. dsed readings: 32 moved, all forward_converter. Script `.scratch/w13/fwd_bal.py`.
   `test_dsed_sub_horizon_conduction.py` (xfail removed + forward split test).
+- [x] (A, coordinator) 73751ef7 over-recorded: a located V_th = V_f landing (clamp, zero-threshold
+  diode across C) sits at its offset (2.4e-10 / 1.1e-9 V) and the probe moves the whole loop
+  voltage to 0 (41 records of 1e-17..1e-15 C). A re-entry move is now a jump only when it is
+  under half the loop's voltage (bridge: 1.58e-5 of 20 V keeps its record). trbdf2/esdirk43: 0
+  readings moved. Fuzz 0..60: 16 seeds fail `test_trbdf2_closed_form_and_pwl_parity[clamp]` on a
+  t = 0 capacitor_loop record with empty charges (start path, not project_diode_entry; open,
+  not mine). Commit 5ef26d39.
+- [x] (B, coordinator) 09447045's esdirk43 step cap broke the VSI dead-band workaround (5.2..7.5
+  kV vs dsed 557 V): the VSI's residual is the locator's 8e-7 A of 13 A. The cap now needs the
+  smallest inductor current at the right limit above 1e-6 of the largest (RCD 1e-4..1.5e-3).
+  esdirk43: 27 readings moved in 4 refs (18 toward, 9 away; half_bridge_transformer_dc avg
+  v(sec_p) -12.30 -> -12.01 vs dsed -12.29: part of 09447045's gain given back, coupled winding,
+  no flux oracle run). Fuzz 0..60 clean. Commit 5d77dc82.
+- [ ] (2) impulse 3.1 source zero-time charge: WIP, not landed, `.scratch/w13/item2_wip.patch`.
+  C++ (`loop_charges` keeps voltage-source charges; `list_source_charges` lists the source on
+  pwl / dsed / trbdf2 / both run_transient sites) + Python `_held_factor_term` (slope at the
+  record's instant; held = v() of source-held nodes from the right limit, else left = right).
+  The diag test passes on all three engines (∫i(V) -1.005e-5 C, ∫v(a)i(V) -1.005e-4 J), but 16
+  tests fail with it: the two S + V = 1e-5 pins (expected), plus test_switch_state_record
+  expression probes, test_trbdf2_diode_loop_at_start x3, gated_capacitor_loop x2,
+  source_across_capacitor_start x4, source_edge_across_capacitor, bridge_reentry, exact_route
+  ten bridges: not triaged (each likely an expectation that the source reads regular part only).
+- [ ] (3)(4)(5) not reached.
+
+### Handover (wave 13, 2026-12-16)
+- Landed: 5ef26d39 (A), 5d77dc82 (B); a27428ea (dsed sub-horizon) reverted by the next commit.
+- Full suite at 5d77dc82 (before the revert): 3 failed (the ten-bridge tests, from a27428ea). Build at HEAD
+  (`_pulsim` only). Before-sweeps: `.scratch/w13/{ds1,trbdf20,esdirk43A,esdirk43B,pwl0}.jsonl`
+  (pwl0 / trbdf20 are HEAD-equivalent for pwl / trbdf2).
+- Next: item 2 from the WIP patch (triage the 16 tests), then factor reuse, LM, esdirk43 Hermite.
