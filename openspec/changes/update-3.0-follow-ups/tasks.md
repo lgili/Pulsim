@@ -2074,3 +2074,24 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   relative). MEDIUM active_clamp_forward T1.s avg vL - dλ/T: 0.122 before and after (unchanged: not
   this trigger; Lo -0.045). Comment of 5ef26d39 corrected (less than the loop capacitors' averaged
   voltage, sources left out).
+- [ ] (1) impulse 3.1 source zero-time charge: PARKED, `.scratch/w14/item1_wip.patch` (wave 13's WIP
+  plus two fixes it lacked: trbdf2 `record_source_share` now books the source's loop_charges under the
+  share's mode instead of 0 (start + source edge), and pwl's non-structural jump record lists the
+  source when no switch touches the capacitor (a pulse edge into C || R). With them the pulse edge reads
+  -1.004e-5 C on trbdf2 and pwl alike (oracle -1e-5 impulse - 4.0e-8 regular). Triage of the 16 (wave
+  13 list): all expectations that predate the booking, none double counting where checked: the S + V
+  pins (-> S + V = 0), gated loop and bridge re-entry (the record now also lists V with -q: KCL at the
+  source node), source_across_capacitor_start x4 and the gate-edge case (trbdf2 read the regular part
+  only: fixed by the share booking above), diode_loop_at_start into/out_of_diode (sum V's charges over
+  records: -(C·10 + 5e-6) / -(1e-5 - 5e-6)), bridge `v(a)*i(V)` now refused (v(a) floats with the
+  common mode: the refusal is the rule), switch_state_record expression probe no longer raises (not
+  examined). Not yet: test edits, rebuild + rerun with the two new fixes, sweeps, dsed.
+- [ ] (2)(3)(4) not reached.
+
+### Handover (wave 14, 2026-12-16)
+- Landed: 6c2d55d3 (item 0), c3622f16 (CI sensitivity), 71377563 (review HIGH esdirk43 trigger).
+- Full suite at 71377563: 10176 passed, 0 failed. Build at HEAD (`_pulsim` only). Before-sweeps for
+  the next item: `.scratch/w14/{i0_trbdf2,i0_pwl,es_trig}.jsonl` (HEAD-equivalent), dsed `.scratch/w13/ds1`.
+- Next: apply `.scratch/w14/item1_wip.patch`, rebuild, rewrite the 16 expectations as charge balances,
+  then factor reuse, requested LM, dsed sub-horizon bisection. Open: esdirk43 RCD at Lp = 20 uH (cap
+  materiality), active_clamp_forward T1.s 0.122 V.
