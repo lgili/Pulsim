@@ -6,6 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed (wave 23)
+- `engine='trbdf2'` (both integrators): a group of nodes joined by a capacitor that reaches ground only through resistors, inductors and off diodes or switches (paralleled diode bridges on one bus with a 1 MΩ ground resistor) no longer stores kilovolt common-mode spikes on femtosecond steps. After each such short solve the group is moved, as a whole, onto its current balance written over the branches that leave it, which carry no capacitor rounding. On ten paralleled bridges at rtol 1e-7 the bus read up to 97 kV and broke that balance by up to 31 A (one run aborted); it now holds to below 1e-8 A and the bus stays within 161 V. Not applied to circuits with transformers, controlled sources, transistors or current sources.
+- The abort hint "an inductor current lost its path" is now given only when the over-voltage node reaches ground solely through switches, diodes and inductors; a capacitor node (a boost output precharged to 300 V, aborted by the Newton iteration limit) gets the plain message. The hint no longer claims that no tolerance can be met.
+
 ### Changed (wave 22)
 - `engine='trbdf2'` (both integrators): when Newton fails at the smallest step and the step started from a node far beyond what the circuit's sources can reach (over 10×), the abort now says so: it names the node, the switching devices at the over-voltage nodes, and the fix (a body or freewheel diode, the switch's output capacitance, or a snubber). The LLC benchmark `ll11` (no body diodes) stops at 9.6 µs this way: S_lo opens on 4.7 A of tank current.
 

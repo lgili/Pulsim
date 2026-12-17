@@ -2448,3 +2448,43 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   dsed untouched). Wall time not re-measured: the default path is unchanged (the new code runs
   only on h_min aborts, and the floor-reject count is the same arithmetic moved into the
   controller).
+
+## Wave 23 (2026-12-17, fix/loop-charges-all-engines)
+- [x] (1a) Ten paralleled bridges, kV bus rows at rtol 1e-7: cured (13865e3a). Mechanism confirmed
+  by the cut-set oracle sum(i_L) = v(n)/Rg: before, breaches of 0.19 A / 4.8e-5 A / 31 A and one
+  grinding abort over the four runs (trbdf2 / esdirk43 x tight / default). New
+  `step/weak_group_cm.hpp`: blocks = nodes joined by capacitors, sources and ON switches /
+  diodes; floating blocks (some holding a capacitor) take one exact Newton step on their summed
+  KCL written over cut branches (resistors, OFF leaks, inductor current unknowns, the inductor
+  response read from the solved matrix row), after every probe-sized linear solve. Off for runs
+  with any other device kind, couplings, branch-form diodes, b_extra_fn, device losses, or an
+  island correction. After: breach <= 7.4e-9 A on every row, test fuzz 61/61 on the KCL. Not
+  cured: on esdirk43 at default rtol, 21 of 61 ulp draws turn ~10 diodes off together with
+  ~2e-4 A left in their inductors; those nodes kick to ~1e5 V for a few 2e-13 s steps and the
+  bus common mode then reads 200-860 V (KCL-consistent: an event-location defect).
+- [ ] (1b) Right-limit source current after closing onto a capacitor: not reached.
+- [ ] (1c) VSI dead band / flyback 1 GOhm tie: not reached; flyback unchanged (coupled windings
+  are outside the new rule; re-measured max|sg| 1.91e-6 V, as before).
+- [ ] (2) Light-load bridge R 3e5: still 8 of 10 on trbdf2. Tried and reverted: rejecting a step
+  whose parabola through (t, t+gamma h, t+h) of an OFF diode's signal peaks forward, retaking it to
+  end at the peak. It found the bump but the retaken window still missed (a row with both diodes
+  forward by 1.2 / 2.1 mV and no turn-on): the cascade at the retaken end needs study.
+- [ ] (3) DCM buck event rows, (4) ll16 damped Newton: not reached.
+- [x] (A, review) Lost-path abort hint gated on the node's structure (43efa854).
+- [ ] (B, C, D review items): not reached. B note: a star tied by 10 MOhm with no capacitor in its
+  floating block is outside the new rule (it requires a floating capacitor); the rule's KCL
+  correction itself is valid for any floating block, so widening the gate is the next step.
+
+- [ ] Two capacitor islands joined by an inductor: refused by the new rule (shifted, the 2 mF
+  Ci lost 5 mV of 100 V over 4 us on 10 of 61 ulp draws; cause not found). test_mode_lcp's
+  refused-island test now grades 'beside' on its cut-set KCL (36.6 -> 1.3 V).
+
+### Handover (wave 23, 2026-12-17)
+- Landed: 13865e3a (item 1a), 43efa854 (review A), plus this docs commit.
+- Wall time (median of 5, rule off -> on): active_clamp_forward 1.004, cl_boost_pi 1.006,
+  half_bridge_transformer_dc 0.996, synchronous_flyback 0.998, vsi 1.002; identical step counts.
+- Readings vs base_832ecd52: trbdf2 and esdirk43 0 moved in 113 references (before the
+  two-island refusal, which only removes shifts).
+- Checks: full pytest 10291 passed / 2 failed (the two refused-island tests, then rewritten and
+  fixed with the refusal; their file + the changed test files: 141 passed); ctest 1161/1161
+  (before the refusal). Fuzz 61/61 on all changed tests.
