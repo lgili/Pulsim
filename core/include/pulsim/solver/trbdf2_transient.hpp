@@ -257,21 +257,9 @@ struct TrBdf2Options {
     /// only). C++-only, off: it lets the bridge rectifier take steps that
     /// chatter a diode 4334 times in 2 ms (DECISIONS item 10).
     bool filter_error_estimate = false;
-    /// One step of iterative refinement on a linear solve at a probe-sized
-    /// step (h <= span·1e-6), kept only if it lowers the solution's
-    /// componentwise backward error (step/refine.hpp). At such a step a
-    /// node's KCL otherwise holds only to eps·(2L/h)·|i_L| (the inductor row
-    /// taken as the node's pivot). Always refined, above a backward error of
-    /// 64 eps (step::kRefineOmegaFloor): every trapezoidal probe / landing
-    /// solve of a linear run (the post-edge samples and landings it stores),
-    /// and every probe-sized solve of a branch-form run. This option adds the
-    /// other probe-sized solves of a conductance-form run (the two TR-BDF2 or
-    /// the ESDIRK stage solves, the backward-Euler post-event solves), above
-    /// 1e-9 (step::kRefineOmegaLoss): measured 2026-12-03 the stage solves'
-    /// backward error never
-    /// exceeded 3.4e-9 on the benchmark circuits, and checking them cost
-    /// +16..21 % on the five circuits whose steps are nearly all probe-sized
-    /// (CHANGELOG).
+    /// No effect since 2026-12-17: every probe-sized linear solve (h <= span·1e-6)
+    /// is now refined to a componentwise backward error of 64 eps (see the
+    /// refine_probe comment in the run). Kept so callers that set it still build.
     bool refine_probe_solves = false;
     /// One SDIRK(2,2) step, its estimate filtered, after a turn-off of a
     /// diode with g_off > 0 on a linear circuit (add-branch-form-ideal-switch
@@ -403,9 +391,8 @@ struct TrBdf2Stats {
     /// Newton solves before the first accepted step that failed from the
     /// start state and converged from the step's linear solve.
     Size n_newton_start_retries = 0;
-    /// Probe-sized solves whose one refinement step was kept / discarded
-    /// because it did not lower the backward error (the trapezoidal ones by
-    /// default, the rest under refine_probe_solves).
+    /// Probe-sized solves whose first refinement step was kept / discarded
+    /// because it did not lower the backward error.
     Size n_probe_refine_applied = 0;
     Size n_probe_refine_rejected = 0;
     /// Accepted SDIRK(2,2) restart steps (see TrBdf2Options).
@@ -1090,48 +1077,41 @@ inline SimulationResult run_transient_trbdf2(
             sens.stage(s, psi, m, X, tx, cache.resident_factor(m, fdt), nullptr);
         }
     };
-    // A branch-form switch / diode run refines each solve at a probe-sized
-    // step (h <= span_ref·1e-6, the probe ladder's cap) once, on linear circuits:
-    // there the inductor row carries 2L/h (1e12 at 2e-15 s) and a unit entry
-    // on its nodes, so partial pivoting takes that row as the pivot of a node
-    // column (|1| > the node row's 0.1 S) and the node's KCL comes back as a
-    // difference of 2L/h·i_L terms: 3.4e-6 A on a 0.59 A inductor (measured;
-    // row-equilibrated or refined: 4e-17 A). One step of refinement on the
-    // resident factor restores the node rows. A conductance-form run refines
-    // its trapezoidal probe / landing solves (h_refine_trap; above 64 eps, few
-    // per edge, so cheap where nearly every step is probe-sized): the post-edge
-    // samples and landings it stores carried the loss (3.1e-5 A on a 20 mH
-    // bridge; a 67 V common-mode error on a dead-time leg held by 2e-6 S),
-    // while its stage solves read at most 3.4e-9 of backward error, and
-    // checking them cost +16..21 % where nearly every step is probe-sized:
-    // those only under opts.refine_probe_solves. A step is kept only if it
-    // lowers the backward error.
-    const Real h_refine = (pool.num_branch_switches() > 0 || opts.refine_probe_solves)
-                          && !nl_effective
-        ? span_ref * Real{1e-6} : Real{-1};   // -1: never
-    const Real h_refine_trap = nl_effective ? Real{-1} : span_ref * Real{1e-6};
+    // Every probe-sized linear solve (h <= span_ref·1e-6, the probe ladder's cap)
+    // is refined on the resident factor until its componentwise backward error
+    // reaches 64 eps or stops falling (at most kRefineSteps steps). At such a step
+    // the inductor row carries 2L/h (1e12 at 2e-15 s) and a unit entry on its
+    // nodes, so partial pivoting takes it as a node column's pivot and the node's
+    // KCL comes back as a difference of 2L/h·i_L terms (3.4e-6 A on a 0.59 A
+    // inductor, measured; refined: 4e-17 A). Every solve, not only the
+    // trapezoidal ones, and to 64 eps, not 1e-9: a node group held only by its
+    // inductors' h/(2L) (a VSI star with a leg in its dead band) turns a KCL
+    // residual r into a common-mode error r·2L/(3h); a stage solve at 4e-13 s
+    // with a backward error of 1e-9 (|r| ~ 1e-9·13 A) read the star at 1e5 V,
+    // one refinement step from 1e-11 still left 1.25e-12 (1.3e4 V at 2.6e-15 s).
+    // A step is kept only if it lowers the backward error.
+    const Real h_refine = nl_effective ? Real{-1} : span_ref * Real{1e-6};   // -1: never
     // only a probe-sized linear solve takes the out-of-line path below: every
     // other linear solve keeps the inline one
     const bool nl_path = static_cast<bool>(nl_effective);
     Size n_refine_applied = 0, n_refine_rejected = 0;
     step::RefineWork refine_work;   // sized on the first probe solve, reused
     Vector refine_b;
-    // a branch-form run refines every pivot loss above rounding (its 2026-12-01
-    // bits); a conductance-form run's non-trapezoidal solves (the option) only a
-    // loss above 1e-9; trapezoidal ones always above 64 eps (refine_probe)
-    const Real refine_floor = pool.num_branch_switches() > 0
-        ? step::kRefineOmegaFloor : step::kRefineOmegaLoss;
+    constexpr int kRefineSteps = 4;   // 2.6e-15 s VSI star: 1e-11 -> 1.25e-12 -> eps in 3
     auto refine_probe = [&](const topology::SwitchStateMask& m, Real dt,
-                            const Vector& b_ex, Vector& xs, Real floor) PULSIM_STEP_DRIVER {
+                            const Vector& b_ex, Vector& xs) PULSIM_STEP_DRIVER {
         const Vector* bc = nullptr;
         const sparse::DirectSolver* f = nullptr;
         const sparse::Matrix* J = cache.resident_event_matrix(m, dt, &bc, &f);
         if (J == nullptr || f == nullptr) return;
         refine_b = -(*bc + b_ex);
-        const auto res = step::refine_once_checked(*J, refine_b, *f, xs, refine_work,
-                                                    floor);
-        if (res == step::Refined::Applied) ++n_refine_applied;
+        auto res = step::refine_once_checked(*J, refine_b, *f, xs, refine_work);
         if (res == step::Refined::Rejected) ++n_refine_rejected;
+        if (res != step::Refined::Applied) return;
+        ++n_refine_applied;
+        for (int k = 1; k < kRefineSteps && res == step::Refined::Applied; ++k) {
+            res = step::refine_once_checked(*J, refine_b, *f, xs, refine_work);
+        }
     };
     // Returns false when Newton did not converge. The caller
     // REJECTS the step and shrinks h — which is a thing only a
@@ -1141,14 +1121,13 @@ inline SimulationResult run_transient_trbdf2(
     // fixed engine cannot take even split into 64 sub-steps).
     auto solve_dispatch = [&](const topology::SwitchStateMask& m,
                                Real dt_use, const Vector& b_ex,
-                               Vector& out_x, bool trap) -> bool {
-        return step::dispatch_solve(nl_path || dt_use <= (trap ? h_refine_trap : h_refine),
+                               Vector& out_x, bool /*trap*/) -> bool {
+        return step::dispatch_solve(nl_path || dt_use <= h_refine,
             [&] { cache.solve_at(m, dt_use, b_ex, out_x); },   // solve-point
             [&]() PULSIM_STEP_DRIVER -> bool {   // out of line: the default path keeps its layout
         if (!nl_effective) {   // a probe-sized linear solve
             cache.solve_at(m, dt_use, b_ex, out_x);   // solve-point
-            refine_probe(m, dt_use, b_ex, out_x,
-                         trap ? step::kRefineOmegaFloor : refine_floor);
+            refine_probe(m, dt_use, b_ex, out_x);
             return true;
         }
         if (!nl_seg_valid || nl_seg_dt != dt_use

@@ -182,22 +182,6 @@ def _vsi_warned(carrier, integrator=None):
 
 
 @pytest.mark.parametrize("carrier", ["sawtooth", "triangle"])
-def test_a_dead_band_zero_crossing_names_the_engine_not_the_circuit(carrier):
-    """Known limitation (docs/known-limitations.md, 'A phase current crossing zero inside
-    a dead band'): a phase current crossing zero while its leg is off makes trbdf2 store
-    star voltages near 87 kV (dsed: 557 V at most). When it does, the implausible-voltage
-    warning says the rows can be the engine's error and names the workarounds instead of
-    blaming a missing snubber. Measured: 38 .. 25 469 such rows on the nominal draw and
-    fuzz seeds 1..6."""
-    r, vmax, w = _vsi_warned(carrier)
-    if vmax <= 1e3:
-        pytest.skip(f"this round-off draw stores no such row ({vmax:.4g} V)")
-    hits = [m for m in w if "reached" in m and "engine's error" in m]
-    assert hits and "Nothing in the solver is wrong" not in hits[0], w
-    assert "integrator='esdirk43'" in hits[0]
-
-
-@pytest.mark.parametrize("carrier", ["sawtooth", "triangle"])
 def test_the_dead_band_workaround_esdirk43_stays_below_the_bus(carrier):
     """The documented workaround: on integrator='esdirk43' no node of the same VSI goes
     above the bus plus the diode drop by more than the load's own ring (dsed: 557.1 V on
@@ -205,3 +189,23 @@ def test_the_dead_band_workaround_esdirk43_stays_below_the_bus(carrier):
     the 87 kV class is a factor 125 above it."""
     _, vmax, _ = _vsi_warned(carrier, "esdirk43")
     assert vmax < 700.0, vmax
+
+
+@pytest.mark.parametrize("integrator", [None, "esdirk43"])
+@pytest.mark.parametrize("carrier", ["sawtooth", "triangle"])
+def test_a_dead_band_zero_crossing_keeps_the_star_at_the_pole_mean(carrier, integrator):
+    """Equal L and R per phase: KCL at the star gives sum(i_L) = 0, so sum(v_L) = 0 and
+    v(n) = (v(ua) + v(ub) + v(uc)) / 3 exactly. trbdf2 stored the star at 1e4..1.9e5 V
+    when a phase current crossed zero inside its dead band: a probe-sized stage solve
+    (h 2.6e-15..4e-13 s) left a KCL residual r of 1e-9..1e-5 A, which the star, held
+    only by its inductors' h/(2L), turns into r·2L/(3h). Measured with every probe-sized
+    solve refined to 64 eps: |sum i_L| <= 4.0e-11 A, |v(n) - mean| <= 1.02 V on both
+    carriers and integrators, nominal draw (before: 1.4e-4 A, 1.9e5 V, 53 / 30 233 rows
+    > 10 V off). Bound: at most 4 rows 10 V off. Two FUZZ_SEED draws of 0..60 (34, 44)
+    still store 2 rows (1.2e6 V on seed 34, at a 6.9e-14 s step after a gate edge, its
+    refinement rejected: h/(2L) = 7e-12 S is below eps of the legs' conductances, so the
+    solve cannot fix the star's common mode; docs/known-limitations.md)."""
+    r, _, _ = _vsi_warned(carrier, integrator)
+    mean_u = sum(np.asarray(r.v(x)) for x in ("ua", "ub", "uc")) / 3.0
+    off = np.abs(np.asarray(r.v("n")) - mean_u) > 10.0
+    assert int(off.sum()) <= 4, (int(off.sum()), float(np.max(np.abs(np.asarray(r.v("n"))))))

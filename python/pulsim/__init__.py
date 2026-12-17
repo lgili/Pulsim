@@ -6053,12 +6053,10 @@ def _auto_check_voltage_sanity(res, builder, factor, dt=None):
         if nb and cut >= 0:   # the engine's own decision can be the cause (known-limitations)
             msg = msg[:cut] + (
                 f" On engine='trbdf2' these rows can be the engine's error instead: the run "
-                f"broke {nb} diode chatter(s) by deciding a diode from a step's end, and where "
-                "that decision was wrong (a phase current crossing zero in a dead band: the "
-                "diode turned back on, carried the reverse current for one step, and the "
-                "opposite diode took it) the OFF devices' g_off carry that current, so the "
-                "stored node voltages near that instant are wrong while the inductor currents "
-                "stay close. Check that instant on engine='dsed' or with "
+                f"broke {nb} diode chatter(s) by deciding a diode from a step's end, and a "
+                "node held only by inductors (a load star) can store a step's round-off "
+                "times 2L/h at the femtosecond steps around such a decision, while the "
+                "inductor currents stay close. Check that instant on engine='dsed' or with "
                 "integrator='esdirk43' (docs/known-limitations.md, 'A phase current "
                 "crossing zero inside a dead band').")
         _planning.emit("implausible_voltage", "simulate(): " + msg, stacklevel=4)
