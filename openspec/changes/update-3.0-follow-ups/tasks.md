@@ -2179,3 +2179,11 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
 - [x] (5) pwl start source share (strict xfail): the same fault as (2), the start's ideal fast
   record without charges; cured by 712785b1. i(V) -5.05e-6 -> -1.505e-5 C (closed form); xfail
   and the pwl skip in the start comparison removed. Fuzz 0..60: 0 failures.
+- [x] (3) requested LM aborted trbdf2 on the Shockley buck at 15 us. Confirmed by print: at h_min
+  the scale (max |x|, |b|) is 8e10, the residual floors at 0.30 A; requested LM switched to plain
+  finishing steps only under the absolute tol_res 1e-9, so it stayed damped (λ 3..150 on the
+  source's zero diagonal) and threw. Promoted LM / plain Newton converges on the same step through
+  the scale-relative exit. Fix: the switch uses tol_res·scale (the plain exit's scale); convergence
+  still needs a plain step's dx. Run reaches 1 ms, KCL at sw < 1e-9 V on every row (test
+  test_newton_requested_lm_scale.py; fails before). Readings trbdf2/esdirk43/pwl: 0 moved; LM test
+  files 178 pass. Not checked: the task's 8 other LM-aborting references.

@@ -845,8 +845,16 @@ inline void solve_with_newton_in_place(
         // row, zero on the diagonal, read 1.9992 V for 2 V at ||dx|| < 1e-4),
         // and LM's L2 objective trades volt rows against ampere rows. The
         // plain step's dx is the error the convergence test reads.
+        // The residual's tolerance is the plain exit's scale-relative one (below): at h_min the
+        // shockley buck's Vin row reads |b| = 8e10 (2L/h) and its residual floor 0.30 A, so the
+        // absolute tol_res was never met, the damped steps stalled (λ·I on the source's zero
+        // diagonal) and trbdf2 aborted at 15 us, where the plain run converges on the same step.
+        const Real res_scale = !lm_requested ? Real{1} : std::max({
+            Real{1}, x.size() == 0 ? Real{0} : x.cwiseAbs().maxCoeff(),
+            seg.b_constant.size() == 0 ? Real{0} : seg.b_constant.cwiseAbs().maxCoeff(),
+            b_extra.size() == 0 ? Real{0} : b_extra.cwiseAbs().maxCoeff()});
         const bool lm_now = enable_lm
-            && !(lm_requested && !lm_finish_failed && baseline_norm < tol_res);
+            && !(lm_requested && !lm_finish_failed && baseline_norm < tol_res * res_scale);
         if (lm_now) {
             // LM inner loop. Acceptance uses the L2 norm of f
             // (the natural LM objective ||f||₂²) since the
