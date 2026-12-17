@@ -438,6 +438,9 @@ struct NewtonCounters {
     /// under tol_dx: at the LM floor (no improving step) or after a stalled run
     /// of requested LM's plain finishing steps. simulate() warns when > 0.
     std::uint64_t lm_floor_accepts  = 0;
+    /// Requested-LM solves that spent their budget damped and that a plain Newton
+    /// retake from the solve's start finished instead.
+    std::uint64_t lm_plain_retakes  = 0;
     /// Iterations of each Newton call, in call order (saturates at 65535).
     std::vector<std::uint16_t> iterations_per_solve;
 };

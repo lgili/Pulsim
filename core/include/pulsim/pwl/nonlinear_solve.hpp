@@ -92,6 +92,7 @@ struct NewtonWorkspace {
     std::uint64_t factor_skips   = 0;   // factorisations skipped: same bits as the last one
     std::uint64_t lm_attempts    = 0;   // LM factorisation attempts
     std::uint64_t lm_floor_accepts = 0; // LM solves accepted at their floor (see NewtonCounters)
+    std::uint64_t lm_plain_retakes = 0; // requested-LM solves a plain retake finished
     std::vector<std::uint16_t> iterations_per_solve;   // per call
 
     /// Move the counters out, for `SimulationResult::newton`.
@@ -104,6 +105,7 @@ struct NewtonWorkspace {
         c.factor_skips = factor_skips;
         c.lm_attempts = lm_attempts;
         c.lm_floor_accepts = lm_floor_accepts;
+        c.lm_plain_retakes = lm_plain_retakes;
         c.iterations_per_solve = std::move(iterations_per_solve);
         return c;
     }
@@ -1206,6 +1208,11 @@ inline void solve_with_newton_in_place(
     // state it started at, as at its floor; a retake that fails keeps the LM failure.
     if (lm_requested) {
         Vector x_lm = x;
+        // the round-off acceptance below judges LM's own last iterate: the retake runs on
+        // the same workspace, so its fields are restored if the retake fails (it would
+        // otherwise judge the retake's residual and commit the retake's iterate, w.ro_x)
+        Vector ro_f = w.ro_f, ro_x = w.ro_x, ro_scale = w.ro_scale, ro_cand = w.ro_cand;
+        const Real ro_x0_inf = w.ro_x0_inf;
         x = x_in;
         NewtonFailure f2;
         bool ok = false;
@@ -1216,8 +1223,16 @@ inline void solve_with_newton_in_place(
         } catch (const std::exception&) {
             ok = false;
         }
-        if (ok) return;
+        if (ok) {
+            ++w.lm_plain_retakes;
+            return;
+        }
         x = std::move(x_lm);
+        w.ro_f = std::move(ro_f);
+        w.ro_x = std::move(ro_x);
+        w.ro_scale = std::move(ro_scale);
+        w.ro_cand = std::move(ro_cand);
+        w.ro_x0_inf = ro_x0_inf;
     }
     NewtonFailure nf;   // the failure, its round-off note filled below
     nf.kind = NewtonFailure::Kind::NotConverged;

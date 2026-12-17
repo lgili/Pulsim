@@ -3689,6 +3689,11 @@ void init_module(py::module_& m) {
             "from the solve's start also failed. simulate() warns when > 0. "
             "No known circuit reaches it since the retake was added (0 on the 113 "
             "pwl references with LM); kept so such a solve is never accepted silently.")
+        .def_readonly("lm_plain_retakes", &solver::NewtonCounters::lm_plain_retakes,
+            "Requested-LM (enable_newton_lm) solves that spent their iteration "
+            "budget damped and that a plain Newton retake from the solve's start "
+            "finished instead (ll16_ac_dc_flyback: the damped solve left 5.5e5 A "
+            "at the drain). 0: LM finished every solve it was asked for.")
         .def_property_readonly("iterations_per_solve",
             [](const solver::NewtonCounters& c) {
                 return py::array_t<std::uint16_t>(

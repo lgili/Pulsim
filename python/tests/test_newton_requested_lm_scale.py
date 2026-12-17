@@ -38,8 +38,10 @@ def test_requested_lm_that_spends_its_budget_is_retaken_plain():
     """ll16 (closed-loop flyback) with requested LM aborted at 4.75e-5 s (trbdf2) and 2.08e-5 s
     (esdirk43): 50 damped iterations left 5.5e5 A at the drain where the plain run converges
     on the same step. A budget spent damped is now retaken plain from the solve's start
-    state, as LM's floor is. Oracle: the run without LM; the average output voltage agrees
-    within 1e-6 relative (measured: identical rows)."""
+    state, as LM's floor is, and counted (newton.lm_plain_retakes; lm_floor_accepts stays 0).
+    Oracle: the run without LM; the average output voltage agrees within 1e-6 relative
+    (measured: averages agree to 7 digits; the rows differ by up to 8e-8 V on different time
+    grids)."""
     import pytest  # noqa: PLC0415
     sys.path[:0] = [str(ROOT / "benchmarks"), str(ROOT / "benchmarks/tools")]
     import v1_reader  # noqa: PLC0415
@@ -52,4 +54,6 @@ def test_requested_lm_that_spends_its_budget_is_retaken_plain():
                 r = case.run("trbdf2", enable_newton_lm=lm, **kw)
             t = np.asarray(r.times)
             avg.append(np.trapezoid(np.asarray(r.v("vout")), t) / (t[-1] - t[0]))
+            if lm:
+                assert r.newton.lm_plain_retakes > 0 and r.newton.lm_floor_accepts == 0, kw
         assert avg[1] == pytest.approx(avg[0], rel=1e-6), (kw, avg)
