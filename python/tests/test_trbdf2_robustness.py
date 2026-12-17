@@ -619,10 +619,13 @@ def test_example_flyback_completes_at_the_exact_output():
 
 
 def test_a_tolerance_below_round_off_is_refused_as_a_grind():
-    """rtol = 1e-11 on examples/phase_shift_full_bridge.yaml: the estimate's
+    """rtol = 1e-12 on examples/phase_shift_full_bridge.yaml: the estimate's
     own round-off stays above the target at every step size, so the steps
-    fall to 1.7e-13 s and stay there. Refused by name after one
-    200,000-step window (t = 383 us measured), not run to max_steps."""
+    fall to ~2e-14 s and stay there. Refused by name after one
+    200,000-step window (t = 20 us measured), not run to max_steps.
+    (rtol = 1e-11 ground at 383 us until wave 24; it completes now, avg v(vout)
+    24.17872 V against 24.17867 V at the default, since a cascade flip the probe's
+    backward-Euler twin does not propose is held.)"""
     lc = p.load_yaml_file(str(_EXAMPLES / "phase_shift_full_bridge.yaml"))
     si, n = lc.builder.switch_index_of, len(lc.switch_names)
     fn = p.make_phase_shift_full_bridge_fn(
@@ -631,7 +634,7 @@ def test_a_tolerance_below_round_off_is_refused_as_a_grind():
         warnings.simplefilter("ignore")
         with pytest.raises(p.SimulationAborted) as ei:
             p.simulate(lc, engine="trbdf2", switch_fn=fn, t_end=4e-4, dt=1.2e-6,
-                       rtol=1e-11, atol=1e-14)
+                       rtol=1e-12, atol=1e-15)
     msg = str(ei.value)
     assert "controller is grinding" in msg and "unresolved fast mode" in msg
     # the hint names the capacitance-free nodes and the two cures

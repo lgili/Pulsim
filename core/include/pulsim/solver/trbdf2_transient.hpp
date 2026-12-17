@@ -1651,6 +1651,45 @@ inline SimulationResult run_transient_trbdf2(
         }
         return false;
     };
+    // decide_probe's twin check (below): pn_bound[d] = inf for each flip xp proposes that the
+    // backward-Euler twin of the same probe does not. Linear circuits only (decide_probe's).
+    Vector be_x, be_b, be_d, be_x0;
+    Size n_be_held = 0;   // flips the twin held (a landing reads its signals off the right limit then)
+    auto be_twin_flips = [&](const Vector& xp, const SwitchStateMask& m) {
+        // twin = xp − M⁻¹·(the slots' share of b_extra): two back-substitutions on the
+        // probe's resident factor (as predicate_noise's), no solve counted, nothing moved
+        history.snapshot_into(be_keep);
+        be_zero = be_keep;
+        for (auto& e : be_zero) {
+            (e.kind == pwl::DevicePool::StoredKind::Capacitor ? e.i_prev : e.v_prev) = Real{0};
+        }
+        history.compute_b_extra(last_probe_dt, be_b);
+        history.restore(be_zero);
+        history.compute_b_extra(last_probe_dt, be_d);
+        history.restore(be_keep);
+        be_d -= be_b;   // −(the slots' share)
+        bool ok = true;
+        try {
+            cache.solve_at(m, last_probe_dt, be_d, be_x);
+            be_d.setZero(static_cast<Index>(state_size));
+            cache.solve_at(m, last_probe_dt, be_d, be_x0);
+            be_x += xp - be_x0;
+            ok = be_x.allFinite();
+        } catch (const std::runtime_error&) {
+            ok = false;   // no twin: decide on the probe, as before
+        }
+        if (!ok) return;
+        const auto ents = diodes.entries();
+        for (Size d = 0; d < ents.size(); ++d) {
+            const auto& e = ents[d];
+            const auto p = e.params();
+            if (models::SwitchedDiode::decide(e.is_on, e.law_voltage(xp, e.is_on), p) != e.is_on
+                && models::SwitchedDiode::decide(e.is_on, e.law_voltage(be_x, e.is_on), p) == e.is_on) {
+                pn_bound[d] = std::numeric_limits<Real>::infinity();
+                ++n_be_held;
+            }
+        }
+    };
     // decide_diodes for the probe xp just solved by probe_solve(m, t0, ·).
     // A probe whose flip is inside its own round-off is no answer, and
     // holding the bit commits a step under it: the SEPIC's turn-off at
@@ -1687,6 +1726,14 @@ inline SimulationResult run_transient_trbdf2(
             if (!proposes_flip(xp)) return false;
         }
         // pn_bound is fresh for (xp, m, last_probe_dt).
+        // The probe is a trapezoid from the committed slots, the PRE-event derivatives. Across
+        // a mode faster than the probe it reflects them: a DCM buck's D1 turn-off (L into two
+        // OFF leaks, tau = L·g_off = 3e-13 s, probe 9.7e-13 s) read v(sw) = 24.78 V, i.e.
+        // v_o + (v_o − v_left)·a/(g + a) with a = dt/2L, above the 24 V rail, and turned Q1's
+        // body diode on for one zero-time round. A flip its backward-Euler twin (the same
+        // factor and sources, the slots zeroed: Euler over dt/2, monotone in every mode) does
+        // not propose is held; at a probe far shorter than the modes both read the instant.
+        be_twin_flips(xp, m);
         const bool flipped = diodes.update_from_state(xp, pn_bound);
         if (proposes_flip(xp)) ++n_noise_held;
         return flipped;
@@ -7339,6 +7386,7 @@ inline SimulationResult run_transient_trbdf2(
                     drop_superseded_event_sample(t);
                     const std::vector<bool> bits_land =
                         diodes.snapshot_on_bits();
+                    const Size be_held0 = n_be_held;
                     bool flipped = false;
                     if (pair_e != Size(-1)) {   // located on the pair's sum: both turn on here
                         std::vector<bool> b2 = bits_land;
@@ -7483,11 +7531,6 @@ inline SimulationResult run_transient_trbdf2(
                             {t,
                              diodes.entries()[cross_idx].branch_id,
                              diodes.entries()[cross_idx].is_on});
-                        // probes R2: the landing (under the step's mask)
-                        // and the cascade's settled probe.
-                        if (hooks != nullptr && hooks->has_event()) {
-                            hooks->event(t, x, mask_step, ev_row(x_trial, gates_decided, last_probe_dt), gates_decided);
-                        }
                         if (lt) lt->event(t, x, mask_step, x_trial, gates_decided);
                     }
                     newton_at_start = false;   // a committed step
@@ -7506,7 +7549,45 @@ inline SimulationResult run_transient_trbdf2(
                     result.record_switch_state(mask_step);
                     if (net_flip) {
                         project_diode_entry(gates_decided);
-                        record_right_limit(gates_decided, x_sig, true);
+                        const bool rl_solved = record_right_limit(gates_decided, x_sig, true);
+                        // A flip the twin held leaves the probe's reflected reading in x_sig (that
+                        // body diode forward by 0.78 V): the next step's crossing test starts there
+                        // and located a 'turn-on' 0.29 us later, landed by a trapezoid at 40.14 V.
+                        // Its signals start from the right limit instead.
+                        const Size wr = static_cast<Size>(x.size());
+                        if (rl_solved && n_be_held != be_held0 && result.right_limit_states.size() >= wr) {
+                            x_sig = Eigen::Map<const Vector>(
+                                result.right_limit_states.data() + result.right_limit_states.size() - wr,
+                                static_cast<Index>(wr));
+                        }
+                        // probes R2: the landing (under the step's mask) and the right limit just
+                        // recorded, else the cascade's settled probe. The probe is h_p past t: a
+                        // DCM turn-off's 3e-13 s leak mode half-run (v(sw) 6.3 V, the trapezoid's
+                        // reflection up to 2·v_o) where the right limit reads v(sw) = v(vout).
+                        // Only where the two differ past the tolerance (elsewhere the probe is that
+                        // instant to round-off, and stays the row: a back-substituted row carries the
+                        // solves' own round-off, 1e-3 of a 1e-16 A KCL at a sine's zero).
+                        if (hooks != nullptr && hooks->has_event()) {
+                            const Size w = static_cast<Size>(x.size());
+                            const Vector& xp_row = ev_row(x_trial, gates_decided, last_probe_dt);
+                            bool rl_row = rl_solved && result.right_limit_states.size() >= w;
+                            if (rl_row) {
+                                const Real* xr = result.right_limit_states.data() + result.right_limit_states.size() - w;
+                                rl_row = false;
+                                for (Size i = 0; i < w && !rl_row; ++i) {
+                                    rl_row = !(std::abs(xr[i] - xp_row[static_cast<Index>(i)])
+                                               <= opts.atol + opts.rtol * std::max(std::abs(xr[i]),
+                                                                                   std::abs(xp_row[static_cast<Index>(i)])));
+                                }
+                            }
+                            if (rl_row) {
+                                hooks->event(t, x, mask_step, Eigen::Map<const Vector>(
+                                    result.right_limit_states.data() + result.right_limit_states.size() - w,
+                                    static_cast<Index>(w)), gates_decided);
+                            } else {
+                                hooks->event(t, x, mask_step, xp_row, gates_decided);
+                            }
+                        }
                     }
                     device_state_once(t, x);   // #31: the landing committed them
                     if (hooks) hooks->accepted(t_hook0, t, x, mask_step);

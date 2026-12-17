@@ -5,10 +5,11 @@ mode of tau = L*(g_Q + g_D) = 3e-13 s that ends, on the slow manifold, at v(sw) 
 (Σ di/dt = 0 at a one-inductor node). pwl kept i(L) pinned at its leak value and solved
 v(sw) = 0 V at every turn-off (-14.68 V off v(vout)); the exact engine reads 0.0000 V.
 pwl's row now publishes the leak current at the new voltages (KCL holds).
-trbdf2 / esdirk43: the right-limit rows (result.right_limit_states, with_event_limits) read the
-slow manifold now (test_leak_mode_right_limit_resolution.py); the recorder's event row there is
-still the cascade's settled trapezoidal probe, part-way through the mode (6.3 V, and 24.0019 V
-above the 24 V rail at RL = 100 Ohm), xfail below."""
+trbdf2 / esdirk43: the recorder's event row was the cascade's trapezoidal probe, part-way through
+the mode or past it (the probe's reflection of the pre-event inductor voltage: v(sw) 24.78 V on a
+24 V rail, which turned Q1's body diode on for a zero-time round; rows -18.4 .. +4.6 V off v(vout)).
+It is the recorded right limit now, and a flip the probe's backward-Euler twin does not propose is
+held, so the body diode never conducts (no reverse current exists to turn it on)."""
 import warnings
 
 import numpy as np
@@ -17,26 +18,22 @@ import pytest
 import pulsim as p
 
 
-def _buck():   # 24 V, 100 uH, 47 uF, 30 ohm, 100 kHz D = 0.5: DCM
+def _buck(rl=30.0):   # 24 V, 100 uH, 47 uF, RL, 100 kHz D = 0.5: DCM
     b = p.CircuitBuilder()
     b.add_voltage_source("Vin", "vin", "gnd", 24.0)
     b.add_mosfet("Q1", "vin", "sw")
     b.add_diode("D1", "gnd", "sw", 1e3, 1e-9)
     b.add_inductor("L", "sw", "vout", 100e-6)
     b.add_capacitor("C", "vout", "gnd", 47e-6)
-    b.add_resistor("RL", "vout", "gnd", 30.0)
+    b.add_resistor("RL", "vout", "gnd", rl)
     return b, p.make_pwm_switch_fn(100e3, 0.5, b.switch_index_of("Q1"), b.graph.num_switches)
 
 
-_TR = pytest.mark.xfail(strict=False, reason="trbdf2's recorder event row is the settled "
-                        "trapezoidal probe inside the 3e-13 s mode (update-3.0-follow-ups, wave 10)")
-
-
-@pytest.mark.parametrize("kw", [dict(engine="pwl", dt=1e-6),
-                                pytest.param(dict(engine="trbdf2"), marks=_TR),
-                                pytest.param(dict(engine="trbdf2", integrator="esdirk43"), marks=_TR)])
-def test_dcm_turn_off_right_limit_is_vout(kw):
-    b, fn = _buck()
+@pytest.mark.parametrize("rl", [30.0, 100.0])
+@pytest.mark.parametrize("kw", [dict(engine="pwl", dt=1e-6), dict(engine="trbdf2"),
+                                dict(engine="trbdf2", integrator="esdirk43")])
+def test_dcm_turn_off_right_limit_is_vout(kw, rl):
+    b, fn = _buck(rl)
     col = {n: k for k, n in enumerate(b.state_var_names())}
     d, q = b.switch_index_of("D1"), b.switch_index_of("Q1")
     with warnings.catch_warnings():
@@ -48,3 +45,7 @@ def test_dcm_turn_off_right_limit_is_vout(kw):
     assert off.size > 40
     gap = ev.right_states[off, col["V(sw)"]] - ev.right_states[off, col["V(vout)"]]
     assert np.max(np.abs(gap)) < 1e-3 * 24.0, (gap.min(), gap.max())
+    # Q1's body diode (every switch but Q1 and D1) never turns on: nothing drives sw above the rail
+    body = [k for k in range(b.graph.num_switches) if k not in (d, q)]
+    assert not np.any(ev.right_masks[:, body] & ~ev.left_masks[:, body])
+    assert np.max(ev.right_states[:, col["V(sw)"]]) < 24.0 + 1e-6 * 24.0

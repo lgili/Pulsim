@@ -422,6 +422,10 @@ def test_off_switch_is_bit_identical():
     # 557 and nothing else (b825a0f7: at a diode turn-off the right-limit row of a lone
     # inductor fed only by OFF leaks reads the slow manifold when the leak mode is a jump;
     # the rows, the stats and every other digest are bit-identical).
+    # wave 24: buck_trbdf2 recorded again (83 digests, from its 5th diode event on): that event,
+    # Q1's body diode switched off at a D1 turn-off, came from a cascade probe's trapezoidal
+    # reflection of the pre-event inductor voltage (v(sw) above the rail); a flip the probe's
+    # backward-Euler twin does not propose is held now, so 31 -> 30 diode events, all D1's.
     # mosl1_trbdf2 is the base engine's digests but for two counters (wave 16, factor reuse):
     # `.newton.factorizations` and `.stats.n_factorizations` 22655 -> 21158, the other 1497
     # Jacobians being bit for bit the last factorised one (`.newton.factor_skips`, a new key).
