@@ -2634,3 +2634,27 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   trbdf2 0 moved (ll11 errors on both), esdirk43 36 readings in 16 refs (landing means; most move
   toward dsed: llc i(Lr) 0.0523808 -> 0.0523697, dsed 0.0523696), dsed 196 in 76 refs (chord ->
   closed form: sine-source averages 3e-6 -> 1e-15). Stubs --check not run.
+
+### Handover (wave 28, 2026-12-17)
+- [x] 1 cost of the dsed means (f22cf4b2): computed on the first read of res.interval_means; simulate()
+  keeps the adapter, the native times, the result's own reduced rows, a flag per interval, the step
+  mask / signature at each change and the pre-event rows. Wall (medians of 5, one build with a
+  temporary off switch, off / unread / read): boost_pfc 0.576 / 0.577 / 0.724 s, long_run_drift_buck
+  0.269 / 0.271 / 0.370, cl_boost_pi 0.177 / 0.177 / 0.193, active_clamp_forward 0.260 / 0.260 /
+  0.326. Heap per result over off: unread +1.1 / +3.1 / +1.0 / +0.3 MB, read +22 / +21 / +20 / +15 MB.
+- [ ] 2 partial: rms (2f222c19) and the loss summary (8bc3650a) read each interval with a mean as the
+  quadratic through its ends and mean (error O(h^3), zero mean: a square's mean O(h^4)); RC rms
+  esdirk43 +4.5e-3 -> +3.2e-6, dsed +9.5e-6 -> +6.6e-11; switched RL energy balance 8.1e-7 -> 1.5e-9
+  (esdirk43), 3.0e-6 -> 2.8e-11 (dsed). Summary: whole-run conductance branches only (switch,
+  diode without V_f, resistor); windows, V_f diodes, ideal / Newton / inductor entries keep the line.
+  test_switch_state_record's dsed summary pin back to 1e-9 (coordinator item a).
+- Coordinator item b: res.avg docstring says a window bound inside an interval with a mean is
+  interpolated (store_every 100: 6e-2; dsed 7e-6..2.3e-4); the exact partial dsed interval NOT done.
+- [ ] 3 (in-loop Recorder vs res.avg), 4 (13.20), 5 (ten bridges): NOT reached.
+- NOT run: the disk fell to 213 MB free during the related-files pytest (other lines' use; my scratch
+  1 MB), below the 1000 MB floor: no final build after f22cf4b2's last C++ edit (the built .so is that
+  commit's code; the measurement build had a temporary getenv line, since removed), no full ctest,
+  full pytest, readings sweep, final cost ratio. Passed: test_dsed_interval_means, test_interval_means
+  (fuzz 61/61 each), the snubbed-diode test (fuzz 61/61), 1058 tests in the recorder / esdirk / exact
+  / dsed files before item 2's summary change. Stubs --check not run (docstring of interval_means
+  changed in the .pyi by hand).

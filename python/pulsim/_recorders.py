@@ -1638,7 +1638,10 @@ def result_avg(self, probe: str, t0=None, t1=None) -> float:
     ``engine='exact'``, but on ``trbdf2`` / ``esdirk43`` the line between
     steps (it read 23.825 V where this reads 23.9994 V on a switched node
     stepped long by esdirk43). ``p()`` and nonlinear devices keep the
-    line (O(h^2)). A device
+    line (O(h^2)). A window bound inside an interval that has a mean
+    (a decimated run's merged interval, an exact-engine interval) cuts
+    that interval's pieces: interpolated, not its exact part (store_every
+    = 100 read up to 6e-2 off at such a bound; dsed 7e-6 to 2.3e-4). A device
     current ``i(X)`` also takes the impulse charge the re-initialisation
     records put through ``X`` (``ReinitRecord.charges``, instants
     ``t0 <= t < t1``): a capacitor loop dumped through it inside a step. A
@@ -1653,7 +1656,9 @@ def result_avg(self, probe: str, t0=None, t1=None) -> float:
 
 def result_rms(self, probe: str, t0=None, t1=None) -> float:
     """RMS of ``probe`` over [t0, t1]: exact for the line between stored
-    samples (``h(a^2 + ab + b^2)/3`` per step; see :meth:`avg`), except a
+    samples (``h(a^2 + ab + b^2)/3`` per step; see :meth:`avg`); where
+    the result stores an interval's mean, an affine reading is the
+    quadratic through its two ends and that mean (O(h^4)); except a
     ``pwl`` step that flips a switch / diode mask without the restart
     rule: the trapezoidal rule's jump at its midpoint, ``h(a^2 + c^2)/2``.
     A record's impulse charge (see :meth:`avg`) is not in it: the RMS of an

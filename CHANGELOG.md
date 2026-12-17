@@ -6,6 +6,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed (wave 28)
+- `engine='exact'`: the interval means are computed on the first read of `res.interval_means` (`res.avg` / `res.integral` / `res.rms`), not inside `simulate()`: its wall time is back to the run without them (it was 1.25-1.50x on four references); an unread result holds about 0.3-3 MB more, a read one the means as before.
+- `res.rms` (esdirk43, exact): an affine reading on an interval with a mean is the quadratic through its two ends and that mean, O(h^4) where the line was O(h^2): closed-form RMS of an RC step esdirk43 (24 rows) +4.5e-3 -> +3.2e-6, dsed +9.5e-6 -> +6.6e-11.
+- `device_loss_summary` (esdirk43, exact): switch, conductance-form diode (no V_f) and resistor entries read each one-stamp step through its interval mean on the whole run (E_total, P_avg, i_rms, i_avg); a switched RL energy balance closes to 1.5e-9 (esdirk43) / 3e-11 (dsed) of the source energy, from 8.1e-7 / 3.0e-6. Windowed summaries keep the line.
+
 ### Fixed (wave 27)
 - `engine='exact'`: `res.avg` / `res.integral` (and `time_average`) now take each stored interval's exact mean (the mode's closed form from the row before; Gauss-Legendre for the sources' share) instead of the line between rows, stored in `result.interval_means` (one full row + 2 doubles per stored row: about twice the stored states). A 1.6 GHz ring past the output rule's sample cap read 2590.35 V for 24 V (now 23.999999976, flux oracle 23.999999976); smooth circuits move by a few 1e-6 toward their closed form (RL step 4.9e-6 off, now 1e-15). Readings affine in the state only; `res.rms`, `p()` and the loss summary keep the line. Tier-4 (Krylov) modes keep the line.
 - `engine='trbdf2'` (both integrators), `store_every > 1`: each kept interval now stores its mean over the full run's steps (esdirk43's stage means, else the full run's line), so `res.avg` / `res.integral` read the undecimated run (a switched node read 17.06 V on esdirk43 and 23.81 V on trbdf2 at `store_every=10` for 23.9994 / 23.9984 V).
