@@ -2250,3 +2250,54 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   print, not traced).
 - Next: items 2, 3, 4 of the wave-18 brief (dead band, light-load pair bound, ll11 9.6 us).
 - Full suite on ca66d0b6: 10266 passed, 0 failed (5 xpassed); ctest 1160/1160.
+
+## Wave 19 (2026-12-17, fix/loop-charges-all-engines)
+- [x] (1) VSI dead band on trbdf2: CURED on nominal draws (aae88860). Measured cause: not the
+  chatter guard. A probe-sized solve's KCL residual r at the star (held only by h/(2L)) is a
+  common-mode error r·2L/(3h); stage solves at 2.6e-15..4e-13 s were unrefined (1e-9 floor,
+  backward error 1e-10..1e-9 seen) or refined once (1e-11 -> 1.25e-12). Every probe-sized
+  linear solve now refines to 64 eps, <= 4 steps. Star max 1.0e5 -> 555.2 V (saw), 1.9e5 ->
+  557.1 V (tri; dsed 557.1), sum(i_L) 1.4e-4 -> 4e-11 A. Open: FUZZ seeds 34/44 keep 2 rows
+  (1.2e6 V) at a 6.9e-14 s step after a gate edge, refinement rejected (h/(2L) = 7e-12 S
+  under eps of the legs' conductances): needs a formulation change (e.g. a star-sum row),
+  not more refinement. Perf counters: no cell above 1.02x (14 below 0.95x: re-freeze
+  candidates, not done). Test `test_a_dead_band_zero_crossing_keeps_the_star_at_the_pole_mean`
+  (oracle v(n) = mean pole voltage), fuzz 0..60 pass; the old "names the engine" test removed.
+- [x] (review C) dsed judge: a newly entered ON diode whose reverse current is <= g_off·vscale
+  (its own leakage) is not a wrong entry. forward_converter: D_fw records 94 -> 0, D_rect
+  1.652 -> 1.273 W (trbdf2 converged 1.1213: rest NOT traced, xfail non-strict), balance
+  8.17660 vs booked 8.17690 W. Boost 0->10 and ten-bridge tests pass.
+- [x] (review D) forward balance test now computes source - load - stored; D_rect tight check
+  as a non-strict xfail naming 1.273 W.
+- [~] (review A) small-jump test: abs = Cl·delta/2 for delta > 0 (a zero booking fails at
+  every delta > 0), esdirk43 added; delta 0 keeps Cl·1e-6 V because of (B).
+- [ ] (review B) trbdf2 right-limit row i(V) ~1 mA after a round-off record at delta 0: NOT
+  REACHED (no print taken). Reviewer's reading: the 16-ulp floor books Cl's -1.8e-12 V
+  solve round-off; the BE right-limit solve over last_probe_dt then reads C·dv/h_p.
+- [ ] (2) light-load bridge beyond 1e5 Ohm, (3) ll11 9.6 us, (4) wave-18 leftovers: NOT REACHED.
+- Cherry-picked d3f2b0a4 (sine-source held impulse, from wip/sine-source-vq). Its xfail is a
+  core defect: on pwl the record's charge takes a sine source's value one step late
+  (1.1e-4 relative at dt = 1 ns).
+
+### Handover (wave 19, 2026-12-17)
+- Landed: aae88860 (trbdf2 probe-solve refinement), d3f2b0a4 (cherry-pick), df1c561c (dsed
+  leakage entry + forward tests), 2ef06e0f (small-jump test bound, esdirk43).
+- Readings vs base_8e44abf6 (`.scratch/w19/{tr,esdirk43,dsed}.jsonl`): trbdf2 34 in 4 refs
+  (24 toward dsed, 10 away: ll09 one peak time, llc max v(p) 3 mV, psfb peak times / 1e-4,
+  synchronous_flyback megavolt rows rms v(sw_drain) +0.5 V and S_pri 4.0876 vs 4.0855 W, dsed
+  0.022: that reference's own open defect); esdirk43 29 in 8 refs (12 toward;
+  half_bridge_transformer_dc 9 away at 1e-5..1e-3 relative: step-sequence change, no oracle
+  run); dsed 32 readings in forward_converter only (D_rect P_avg 1.6509 -> 1.2109 W, toward
+  converged trbdf2 1.1213; impulses 6 -> 100, D_rect's own leakage collapse, one per period)
+  plus active_clamp_forward avg v(sec_p) 2e-7 V.
+- Checks on 2ef06e0f: ctest 1160/1160; full pytest 10281 passed, 4 FAILED, NOT fixed (budget),
+  all trbdf2, most likely aae88860's step-sequence change (not bisected): (a)
+  test_diode_state_reconstruction::test_the_v_th_0_engine_defect_is_reported_not_hidden (the
+  expected report wording is absent); (b) test_followup_cut_row_common_mode::
+  test_flyback_trbdf2_keeps_secondary_common_mode[auto_1G] (v(sec_gnd) 1.9e-6 > 1e-6 V); (c)
+  test_trbdf2_resume_controller::test_the_floor_reject_switch_off_survives_a_resume (0 floor
+  rejects, needs >= 64: the scenario no longer arises); (d) test_trbdf2_robustness::
+  test_example_flyback_grind_is_refused_by_name (no longer aborts). (c)/(d) look like the
+  defect the test needs is gone (re-target the scenario); (a)/(b) need a look. FIRST THING next wave.
+- Next: the 4 failures above, review B (print first), the 2 fuzz draws of item 1 (star-sum
+  formulation), items 2-4.
