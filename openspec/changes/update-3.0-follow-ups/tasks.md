@@ -2566,3 +2566,36 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   f6f532bd, whose test was then fuzzed alone); ruff clean; no raw __attribute__ added.
 - Readings vs base_832ecd52: trbdf2 the same 4 active_clamp_forward readings as wave 24 (same
   values), esdirk43 0 moved; ll11 aborts as in the base. Cost not measured.
+
+### Handover (wave 26, 2026-12-17)
+- Landed: 331fc962 (A, esdirk43 interval means), 8951a6f0 (review item 1, source tree root),
+  edbe835e (review item 2, hint), 2873cdeb (review item 3, LM retake), plus this docs commit.
+- A (esdirk43 readings): the chord between long steps was the cause (confirmed: summing the
+  steps' stage-quadrature means gives 23.99962 where the chord gives 23.8252). Each accepted
+  ESDIRK step (b over the stored start row, Y1..Y4, x1) and SDIRK restart step ((1 - gs, gs)
+  over x_g, x1) stores its mean state in result.interval_mean_* (exported as
+  res.interval_means, matched to rows by time); record_result's flips path inserts a midpoint
+  row per covered interval so the line integrates to the mean (integral / avg only; rms keeps
+  the line; affine readings only: v(), i() of R, L, PWL diode, switch, V sources). opencap avg
+  v(d) 23.8250 -> 23.999384 (oracle 23.999384); ACF secondary residual 0.12199 -> -0.00148 V,
+  primary 0.1925 -> 0.0029 V (trbdf2: 0.00096 / 0.0013). Uncovered: ESDIRK landings and rows
+  whose start is not the step's (7494 of 8294 ACF intervals covered). Memory: (n + 2) doubles
+  per covered row. Test: test_interval_means.py (fails without the export: 7e-3 rel).
+- [ ] B (dsed exact integrals): NOT reached (budget). lr_spike avg v(d) still 2590.35 V vs 24;
+  rows hit the 4096-per-step output cap on a 1.6 GHz ring (n_output_capped 10). The consumer
+  is ready: a dsed run that fills result.interval_mean_t0/t1/states with exact interval means
+  (tier 1: Re V(h·φ1(λh)z + h²·φ2(λh)w)/h at each ped_push_sample whose previous row is on the
+  same flow; recovered by the bindings like the rows) is read by res.avg with no Python change.
+- Review items: 1 (root = the tree's node of largest self-conductance; insrev 40 / 455 uA ->
+  4.4e-19 A, ins5 / ins2 esdirk43 0.6 mA -> 1.2e-16 A); 2 (resistor joins when G >= 1e3 x max
+  switch / diode g_off; devices named only in the peak's group; ll11 1 GOhm still hinted);
+  3 (ro_f / ro_x / ro_scale / ro_cand / ro_x0_inf restored after a failed retake: reasoned from
+  code, no circuit reaches it; lm_plain_retakes counted, ll16 asserts > 0).
+- Fuzz 0..60: test_interval_means 61/61, floating-group 61/61, LM 61/61, hint tests 61/61;
+  in that file two pwl tests this wave did not touch fail under fuzz (the file fails 48 of 61
+  seeds, 22 with test_roundoff_stall_completes_and_is_reported deselected; a pwl dt = 1e-13
+  run reads newton_roundoff_accepts 0).
+- NOT run: the final full build was stopped (df / fell to 878 MB from other lines' use, below
+  the 1000 MB floor), so no full ctest, full pytest, readings sweep or cost ratio after these
+  commits. The extension was built after the last code change; gate_core at c5d51877 was green.
+  Stubs --check not run (binding surface changed: interval_means, lm_plain_retakes).

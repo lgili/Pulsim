@@ -6,6 +6,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed (wave 26)
+- `engine='trbdf2', integrator='esdirk43'`: `res.avg` / `res.integral` (and `time_average(res, probe)`) now take each accepted step's own stage quadrature instead of the straight line between its long steps: the run stores the step means in the new `result.interval_means` (about (n + 2) / n of the stored states' memory). A switched node's average read 23.825 V for 23.9994 V (the flux oracle; now equal to 1e-13), and active_clamp_forward's transformer secondary volt-second residual falls from 0.122 V to 0.0015 V (primary 0.19 V to 0.003 V). Readings affine in the state only; `res.rms` and the loss summary still use the line. Plain trbdf2 is unchanged.
+- `engine='trbdf2'` (both integrators): a voltage source inside a floating group read its current off when written the other way round (m -> n before a 1 MΩ return: 40 µA / 455 µA off on trbdf2 / esdirk43); now ≤ 4.4e-19 A either way.
+- The abort hint "an inductor current lost its path" no longer fires when the high node is held by a resistor that dominates the circuit's off-conductances (a 1 A source into 1 kΩ at 1000 V), and names only devices at the stranded node's own group.
+- `enable_newton_lm=True`: after a failed plain retake the round-off acceptance judges LM's own iterate again (it could judge and commit the retake's). New counter `result.newton.lm_plain_retakes`.
+
 ### Fixed (wave 25)
 - The abort hint "an inductor current lost its path" is now judged on the step-start state: a branch that drops more than the bound no longer counts as a path (a 1 GΩ bleed from an LLC's mid node silenced it), capacitors and voltage sources always do (a boost started with 5 A in its inductor, its switch node one diode drop above a 300 V output, got the hint), inductors and current sources never do; open MOSFETs and IGBTs are named too.
 - `engine='trbdf2'` (both integrators): the floating-group common-mode correction now also updates voltage sources inside a group it moves (a 0 V sense source before a 1 MΩ return read 697 µA / 3.05 mA off the resistor's 161 µA on trbdf2 / esdirk43; a source between the return and an inductor to ground 3.5 / 21.5 µA); now ≤ 2.3e-17 A.
