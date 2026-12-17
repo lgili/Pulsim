@@ -456,6 +456,31 @@ def test_refine_probe_solves_option(on):
     assert st["n_probe_refine_applied"] > 0
 
 
+def test_stage_solves_are_refined_only_where_a_node_group_is_weakly_held():
+    """A probe-sized stage solve is refined only under a mask whose floating node
+    group is held to ground by inductors and OFF leaks below 1e-7 S: the VSI star
+    (test_spwm_triangle_carrier), the flyback example's switch node and the
+    phase-shift full bridge (test_trbdf2_robustness, 1e-9 S leaks) keep their
+    cures. synchronous_flyback's switch node is
+    held by a 1e-6 S leak: refining its stage solves (32 730 refinements, every
+    unknown moved <= 6e-9 relative) cost +38 % wall time. Its trapezoidal probe /
+    landing solves are still refined: 116 measured 2026-12-17. Bound 2000: 16x
+    below the refine-everything count, 17x above the measured one."""
+    import sys
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[2]
+    sys.path[:0] = [str(root / "benchmarks" / "tools")]
+    import v1_reader
+    c = v1_reader.load(root / "benchmarks/circuits/switching/isolated/synchronous_flyback.yaml")
+    b, sfn, obs = c.build()
+    kw = {"switch_fn": sfn} if sfn is not None else {}
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(b, c.t_end, engine="trbdf2", t_start=c.t_start, **kw)
+    n = r._trbdf2_stats["n_probe_refine_applied"]
+    assert 0 < n <= 2000, n
+
+
 def test_newton_branch_form_probe_rows_keep_kcl():
     """The probe-row pivot loss does not reach a Newton run: _kcl_circuit in
     branch form plus a Shockley diode on its own node (so every solve is a

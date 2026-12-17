@@ -540,6 +540,9 @@ above. `TrBdf2Options::refine_probe_solves` (low-level
 nearly all probe-sized (`synchronous_flyback`, `flyback_converter`,
 `forward_converter`, `ll09_half_bridge_inverter_leg`,
 `half_bridge_transformer_dc`) checking every stage solve costs +16 to +21 %.
+The exception (since wave 21): under a switch state that leaves a node group held to
+ground only by inductors and OFF leaks below 1e-7 S (a VSI star, a switch node with
+1e-9 S leaks), every probe-sized solve is refined to 64 eps, up to 4 steps.
 Newton runs are not touched (their own iteration corrects the node rows; a
 run whose Newton tolerance is the limit, `ll13_active_clamp_forward`, reads
 2.8e-5 A of 132 A on those rows with or without this change).

@@ -6,6 +6,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed (wave 21)
+- `engine='trbdf2'`: the wave-19 refinement of every probe-sized stage solve is narrowed to the switch states that need it: those leaving a node group held to ground only by inductors and OFF leaks below 1e-7 S (the VSI star, a switch node with 1e-9 S leaks as in `examples/flyback.yaml` and the phase-shift bridge). Elsewhere only the trapezoidal probe / landing solves are refined, as before wave 19. `synchronous_flyback` refinements 32 730 → 116 and `half_bridge_transformer_dc` 16 515 → 302 (their stage refinements had moved no unknown by more than 6e-9 relative); the VSI star, the flyback example and the bridge's grind refusal keep their results.
+
 ### Measured (wave 20)
 - `engine='trbdf2'`: since every probe-sized linear solve is refined to 64 eps (wave 19), `examples/flyback.yaml` runs to its end (mean output within 1.3e-9 of `engine='exact'`) instead of being refused as a grind; a tolerance below the circuit's round-off (`rtol=1e-11` on the phase-shift bridge) is still refused by name. The refinement costs +28 % (`half_bridge_transformer_dc`) and +38 % (`synchronous_flyback`) wall time on circuits whose steps are mostly probe-sized, +3 % or less elsewhere; not yet narrowed.
 

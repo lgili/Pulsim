@@ -112,6 +112,7 @@
 #include "pulsim/solver/result.hpp"
 #include "pulsim/solver/step/controllers.hpp"
 #include "pulsim/solver/step/esdirk43.hpp"
+#include "pulsim/solver/step/inductor_held.hpp"
 #include "pulsim/solver/step/island_cm.hpp"
 #include "pulsim/solver/step/integrators.hpp"
 #include "pulsim/solver/step/outer_loop.hpp"
@@ -1077,14 +1078,22 @@ inline SimulationResult run_transient_trbdf2(
             sens.stage(s, psi, m, X, tx, cache.resident_factor(m, fdt), nullptr);
         }
     };
-    // Every probe-sized linear solve (h <= span_ref·1e-6, the probe ladder's cap)
-    // is refined on the resident factor until its componentwise backward error
-    // reaches 64 eps or stops falling (at most kRefineSteps steps). At such a step
+    // A probe-sized linear solve (h <= span_ref·1e-6, the probe ladder's cap) is
+    // refined on the resident factor until its componentwise backward error
+    // reaches 64 eps or stops falling (at most kRefineSteps steps) when its mask
+    // leaves a node group held to ground by OFF leaks below step::kWeakHold and
+    // inductors only (step/inductor_held.hpp) or the run has a
+    // branch-form switch; any other solve refines its trapezoidal probe /
+    // landing solves once (the post-edge samples and landings it stores) and not
+    // its stage solves: measured 2026-12-17 on synchronous_flyback, 32 730 such
+    // stage refinements changed no unknown by more than 6e-9 relative, and cost
+    // +38 % wall time (half_bridge_transformer_dc +28 %: only the source
+    // current's 2C/h round-off moved). At such a step
     // the inductor row carries 2L/h (1e12 at 2e-15 s) and a unit entry on its
     // nodes, so partial pivoting takes it as a node column's pivot and the node's
     // KCL comes back as a difference of 2L/h·i_L terms (3.4e-6 A on a 0.59 A
-    // inductor, measured; refined: 4e-17 A). Every solve, not only the
-    // trapezoidal ones, and to 64 eps, not 1e-9: a node group held only by its
+    // inductor, measured; refined: 4e-17 A). Under such a mask every solve, not
+    // only the trapezoidal ones, and to 64 eps, not 1e-9: a node group held only by its
     // inductors' h/(2L) (a VSI star with a leg in its dead band) turns a KCL
     // residual r into a common-mode error r·2L/(3h); a stage solve at 4e-13 s
     // with a backward error of 1e-9 (|r| ~ 1e-9·13 A) read the star at 1e5 V,
@@ -1098,8 +1107,26 @@ inline SimulationResult run_transient_trbdf2(
     step::RefineWork refine_work;   // sized on the first probe solve, reused
     Vector refine_b;
     constexpr int kRefineSteps = 4;   // 2.6e-15 s VSI star: 1e-11 -> 1.25e-12 -> eps in 3
+    const bool refine_all = pool.num_branch_switches() > 0;
+    // per mask, once; the last mask asked answers without a hash
+    std::unordered_map<topology::SwitchStateMask, bool> weak_masks;
+    const std::pair<const topology::SwitchStateMask, bool>* last_weak = nullptr;
+    auto weakly_held = [&](const topology::SwitchStateMask& m) {
+        if (refine_all) return true;
+        if (last_weak == nullptr || !(last_weak->first == m)) {
+            if (weak_masks.size() >= 256) weak_masks.clear();
+            auto it = weak_masks.find(m);
+            if (it == weak_masks.end())
+                it = weak_masks.emplace(m, step::weakest_leak_hold(graph, pool, m)
+                                               < step::kWeakHold).first;
+            last_weak = &*it;   // stable until the clear above
+        }
+        return last_weak->second;
+    };
     auto refine_probe = [&](const topology::SwitchStateMask& m, Real dt,
-                            const Vector& b_ex, Vector& xs) PULSIM_STEP_DRIVER {
+                            const Vector& b_ex, Vector& xs, bool trap) PULSIM_STEP_DRIVER {
+        const bool full = weakly_held(m);
+        if (!full && !trap) return;
         const Vector* bc = nullptr;
         const sparse::DirectSolver* f = nullptr;
         const sparse::Matrix* J = cache.resident_event_matrix(m, dt, &bc, &f);
@@ -1109,7 +1136,7 @@ inline SimulationResult run_transient_trbdf2(
         if (res == step::Refined::Rejected) ++n_refine_rejected;
         if (res != step::Refined::Applied) return;
         ++n_refine_applied;
-        for (int k = 1; k < kRefineSteps && res == step::Refined::Applied; ++k) {
+        for (int k = 1; full && k < kRefineSteps && res == step::Refined::Applied; ++k) {
             res = step::refine_once_checked(*J, refine_b, *f, xs, refine_work);
         }
     };
@@ -1121,13 +1148,13 @@ inline SimulationResult run_transient_trbdf2(
     // fixed engine cannot take even split into 64 sub-steps).
     auto solve_dispatch = [&](const topology::SwitchStateMask& m,
                                Real dt_use, const Vector& b_ex,
-                               Vector& out_x, bool /*trap*/) -> bool {
+                               Vector& out_x, bool trap) -> bool {
         return step::dispatch_solve(nl_path || dt_use <= h_refine,
             [&] { cache.solve_at(m, dt_use, b_ex, out_x); },   // solve-point
             [&]() PULSIM_STEP_DRIVER -> bool {   // out of line: the default path keeps its layout
         if (!nl_effective) {   // a probe-sized linear solve
             cache.solve_at(m, dt_use, b_ex, out_x);   // solve-point
-            refine_probe(m, dt_use, b_ex, out_x);
+            refine_probe(m, dt_use, b_ex, out_x, trap);
             return true;
         }
         if (!nl_seg_valid || nl_seg_dt != dt_use
