@@ -2342,3 +2342,53 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   PYTHONPATH=build/python: without it the subprocess tests import the stale system wheel and
   30 fail); ctest 1160/1160. Readings not re-swept (no core change since 0111c887).
 - Next: item 2 narrowing (perf), then item 3's right-limit current, items 4-6.
+
+## Wave 21 (2026-12-17, fix/loop-charges-all-engines)
+- [x] (1) Cost of aae88860 narrowed (e03c4d79). Printed on synchronous_flyback: 64 854 probe
+  solves, 32 124 already at 64 eps, 32 730 refined one step each, 1 174 moved any unknown by
+  > 1e-9 relative, largest 6e-9; hb: 16 515 refined, only i(Vin)'s 2C/h round-off moved
+  (~3e-6 A on 2.4e-5); acf: n_lo moved up to 3e-4 V (held by 2 µS of leaks; readings unmoved
+  in wave 19). Stage solves are now refined (64 eps, <= 4 steps) only under a mask leaving a
+  node group held to ground by inductors and OFF leaks < 1e-7 S (step/inductor_held.hpp;
+  cached per mask); trapezoidal solves keep one step everywhere. A first version counting
+  h/(2L) in the hold failed the VSI triangle test (8 rows > 10 V: star residual up to 1e-5 A at
+  h ~ 1e-9 s) and the PSFB grind tests (1e-9 S leaks). Wall time, medians of 7 interleaved runs
+  vs 8e44abf6: flyback +1.2 %, hb +1.3 %, acf +0.4 %, cl_boost +0.8 %, VSI -6.1 % (old HEAD
+  +37.2 / +28.8 / +3.6 / +2.0 / -6.5 %). Refinement counts back to base (116 / 302 / 438 / 0),
+  VSI 8383 (unchanged). New test fails on the old build (32 730), fuzz 0..60: 61/61.
+- [ ] (2) VSI 2 fuzz draws: NOT reached (lead: shift the weak group's common mode by
+  Σ_S r_i / Σ_{i,j∈S} J_ij after a refinement that ends above the floor; summing J over the
+  group keeps h/(2L) that the factor loses).
+- [ ] (3) Right-limit i(V) after a closure: same ill-conditioning family, not a solve defect.
+  Printed (r3c.py): v(sw) - 100 on the right-limit rows is -1.8e-12 / 0 / -4.5e-13 V (a few ulp
+  of 100 V) while i(V) reads 1.34e-3 / 1.24e-3 / -2.4e-7 A; the companion carries
+  C/(2 h_p)·v ~ 5e10 A, so even an exact-rounding solve leaves ~eps·5e10 = 1e-5 A, 1e8 x the
+  1e-13 A truth. Refinement cannot cure it; needs a current not read from that solve. NOT fixed.
+- [ ] (4) light-load bridge, (5) ll11, (6) floor-reject switch-off writer: NOT reached. For (6):
+  the PSFB at rtol 3e-10 / 1e-10 / 5e-11 gives 62 / 70 / 38 floor rejects over the run but
+  never 65 in one window (state stays 0): no Python circuit drives it.
+- Review 2026-12-17h: A (grind hint coverage) restored in
+  test_a_tolerance_below_round_off_is_refused_as_a_grind (node names, tau = L*g_off, Coss,
+  engine='pwl'); B = item 6, open; C: flyback secondary common mode is unchanged by e03c4d79
+  (sw_pri is weakly held, so it stays fully refined: 1.9e-6 V auto tie, 9.5e-7 V 1 MOhm, 5.8e-11
+  V with trapezoidal-only refinement); comment rewritten as an envelope, the r/G_tie derivation
+  does not hold (not monotone in the tie), open; D: dsed skip scale justified in the comment
+  (vscale bounds the diode's own voltage up to 2x), code unchanged; E: the refinement DOES
+  cause it: ten bridges at rtol 1e-7, base 8e44abf6 0 spikes / max|v(n)| 176 V, aae88860 and
+  e03c4d79 24 spikes / 1.9e5 V (every x node is held by 2e-9 S of leaks when its diodes are
+  OFF, so those masks stay fully refined; the componentwise backward error cannot see the
+  bus common mode, 0.19 A on rows of ~6e11 A). Open; same family as (2).
+- Readings vs base_4d081c97 (`.scratch/w21/{tr,es}.jsonl`, cmp_*.txt): trbdf2 13 in 3 refs, the
+  wave-19 moves going back (synchronous_flyback megavolt rows and S_pri 4.0855 W, dsed 0.022:
+  that reference's own defect; ll09 3 peak times; llc max v(p) 3 mV toward); esdirk43 24 in 7
+  refs (half_bridge_transformer_dc 9 toward dsed; ll09 4 peak times and chatter-gap counts
+  away; the rest <= 1e-5 relative). No oracle beyond dsed run for the peak times.
+
+### Handover (wave 21, 2026-12-17)
+- Landed: e03c4d79 (item 1), 18f76fc5 (review A, C, D), plus this docs commit.
+- Open, in order: E (ten bridges 1.9e5 V at rtol 1e-7, caused by the full refinement under
+  weakly held masks) and item 2 (VSI 2 draws) look like one cure: a weak-group common-mode
+  shift; then C, item 6 / B, items 3-5.
+- Checks on 18f76fc5 + docs: full pytest 10287 passed, 0 failed (5 xpassed; with
+  PYTHONPATH=build/python); ctest 1160/1160; fuzz 0..60 61/61 on the new refinement-count test
+  and on the restored grind-hint test.
