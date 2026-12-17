@@ -2658,3 +2658,18 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   (fuzz 61/61 each), the snubbed-diode test (fuzz 61/61), 1058 tests in the recorder / esdirk / exact
   / dsed files before item 2's summary change. Stubs --check not run (docstring of interval_means
   changed in the .pyi by hand).
+
+### Handover (wave 28b, 2026-12-17)
+- Pins: test_diode_forward_drop dsed boost_dcm / bridge re-pinned (old = the line's error): boost D
+  0.0641693 -> 0.0649744 W (pwl dt 2.5e-9 0.0649753, trbdf2 rtol 1e-7 0.0649748; balance +6.0e-5 ->
+  +4.6e-8); bridge D2/D4 5.6768e-5 -> 5.6717e-5 (pwl dt 2e-8 5.6720e-5). test_result_type exact: rms
+  compared with the in-loop recorder (pwl Richardson agrees), not the stored rows' chord.
+- V_f diodes now read their steps through the interval means too (item 2's exception removed):
+  buck V_f 0.7 balance esdirk43 -2.7e-6 -> -5.6e-9, dsed -3.5e-6 -> -2.7e-11.
+- Readings: top 10 moves per engine graded on pwl dt/20 (dt/100 where it fit): all toward pwl except
+  esdirk43 chopper_with_rc_snubber Rsn:i_avg (3.0e-5 -> 7.8e-5 A, truth -4.9e-7). Mechanism: the
+  ~21 esdirk43 steps without an interval mean (the 5e-7 s step after each turn-off, RC tau 1 us)
+  keep the chord (2 % off each); the steps with means are charge-exact (sum mismatch 5e-17 C), so
+  the chord errors no longer cancel. Fix = store a mean on those steps (C++): NOT done.
+  llc_half_bridge_zvs S_hi:P_avg is 0.80 W on esdirk43 vs 0.00147 W on pwl, before and after: an
+  esdirk43 defect independent of wave 28, not investigated.

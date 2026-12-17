@@ -596,7 +596,8 @@ def _window_conductance(win: "_views.TimeWindow", v: np.ndarray,
     if v_off is not None:
         return _window_offset_branch(win, v, g, vs, gs, v_off,
                                      v_off if v_off_start is None
-                                     else v_off_start, i, i_s)
+                                     else v_off_start, i, i_s,
+                                     v_mean=v_mean, at_end=at_end)
     same = np.ones(v.size, dtype=bool)
     same[1:] = gs[:-1] == g[1:]
     if flip is not None:
@@ -635,16 +636,32 @@ def _window_conductance(win: "_views.TimeWindow", v: np.ndarray,
     return t, i_w, i_s_w, E, _branch_i2(t, i_w, i_s_w, i2_w, i2_s_w, same_w)
 
 
-def _window_offset_branch(win, v, g, vs, gs, off, off_s, i, i_s):
-    """:func:`_window_conductance` for ``i = g·(v − off)``."""
+def _window_offset_branch(win, v, g, vs, gs, off, off_s, i, i_s,
+                          v_mean=None, at_end=None):
+    """:func:`_window_conductance` for ``i = g·(v − off)``; ``v_mean`` as
+    there: a one-stamp step with a mean reads ``i = g·(q − o)`` through
+    the quadratic ``q`` of ``v`` (``p = o·i + i²/g``)."""
     off = np.asarray(off, dtype=float)
     off_s = np.asarray(off_s, dtype=float)
     same = np.ones(v.size, dtype=bool)
     same[1:] = (gs[:-1] == g[1:]) & (off_s[:-1] == off[1:])
     if win.whole:
-        return (win.times, i, i_s,
-                _branch_energy(win.times, v, g, vs, gs, off, off_s),
-                _branch_i2(win.times, i, i_s, i * i, i_s * i_s, same[1:]))
+        out = (win.times, i, i_s,
+               _branch_energy(win.times, v, g, vs, gs, off, off_s),
+               _branch_i2(win.times, i, i_s, i * i, i_s * i_s, same[1:]))
+        if v_mean is None or win.times.size < 2:
+            return out
+        use = same[1:] & np.isfinite(v_mean[1:]) & (g[1:] != 0.0)
+        if at_end is not None:
+            use &= ~at_end[1:]
+        h, gk, o = np.diff(win.times)[use], g[1:][use], off[1:][use]
+        ia, ic = i_s[:-1][use], i[1:][use]
+        im = gk * (v_mean[1:][use] - o)
+        dI2 = _quad_sq(ia, ic, im) - (ia * ia + ia * ic + ic * ic) / 3.0
+        dQ = im - 0.5 * (ia + ic)
+        return (*out[:3], out[3] + float(np.dot(h, o * dQ + dI2 / gk)),
+                out[4] + float(np.dot(h, dI2)),
+                _views.pl_integral(win.times, i, i_s) + float(np.dot(h, dQ)))
     t = win.times
     i_w, i_s_w = win.cont(i, i_s)
     if t.size < 2:

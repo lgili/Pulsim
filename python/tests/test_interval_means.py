@@ -122,8 +122,9 @@ def test_rms_reads_the_quadratic_through_the_interval_mean(engine):
         assert r.rms("i(R1)") == pytest.approx(exact, rel=tol)
 
 
+@pytest.mark.parametrize("V_f", [0.0, 0.7])
 @pytest.mark.parametrize("engine", ["esdirk43", "dsed"])
-def test_loss_summary_closes_the_energy_balance_on_the_interval_means(engine):
+def test_loss_summary_closes_the_energy_balance_on_the_interval_means(engine, V_f):
     # wave 28: the summary's switch / diode / resistor integrals read each
     # one-stamp step as the quadratic through its mean. Source energy =
     # dissipated + the inductor's stored change over the run: the lines left
@@ -132,7 +133,11 @@ def test_loss_summary_closes_the_energy_balance_on_the_interval_means(engine):
     b = p.CircuitBuilder()
     b.add_voltage_source("V", "in", "gnd", 12.0)
     b.add_switch("S", "in", "a", 1e2, 1e-7)
-    b.add_diode("D", "gnd", "a", 1e2, 1e-7)
+    # wave 28b: a V_f diode (i = g·(v − V_f) while ON) reads its steps the
+    # same way: line -2.7e-6 (esdirk43) / -3.5e-6 (dsed), quadratic -5.6e-9 /
+    # -2.7e-11, and its i_avg equals res.avg again (line: +3.9e-5 / +9.0e-6)
+    b.add_diode("D", "gnd", "a", 1e2, 1e-7,
+                **(dict(V_f=V_f, V_th=V_f + 1e-3) if V_f else {}))
     b.add_inductor("L1", "a", "o", 1e-4)
     b.add_resistor("RL", "o", "gnd", 2.0)
     fn = p.make_pwm_switch_fn(frequency=20e3, duty=0.4, switch_idx=0,
@@ -147,3 +152,4 @@ def test_loss_summary_closes_the_energy_balance_on_the_interval_means(engine):
     src = -12.0 * r.integral("i(V)")
     out = sum(float(s[k]["E_total"]) for k in ("S", "D", "RL")) + 0.5e-4 * (i[-1] ** 2 - i[0] ** 2)
     assert abs(src - out) < 1e-7 * src
+    assert s["D"]["i_avg"] == pytest.approx(r.avg("i(D)"), rel=1e-6)
