@@ -2039,3 +2039,13 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   (`_pulsim` only). Before-sweeps: `.scratch/w13/{ds1,trbdf20,esdirk43A,esdirk43B,pwl0}.jsonl`
   (pwl0 / trbdf20 are HEAD-equivalent for pwl / trbdf2).
 - Next: item 2 from the WIP patch (triage the 16 tests), then factor reuse, LM, esdirk43 Hermite.
+
+## Wave 14 (2026-12-16, fix/loop-charges-all-engines)
+- [x] (0) Round-off records at t = 0 (wave 13 A's open item): the record was the trbdf2 commit
+  path's D4 `reinit.record` (sample 1, devices [D], charges unset), not the start probe: the
+  clamp's first step read a loop residual of 2.4e-23 V on a capacitor at 0 V (λ 2.4e-28 C), and
+  the relative test `|r| <= 1e-12·scale` has no scale there. `reinit.record` (both the single
+  and the grouped projection; pwl + trbdf2 share it) now also skips a residual under 16 ulp of
+  the largest entry of either state. Fuzz 0..60: clamp parity 16 -> 0 fails,
+  `test_trbdf2_ideal_diode_onto_capacitor.py` 0 -> 0; readings trbdf2 / esdirk43 / pwl: 0 moved.
+  Test `test_trbdf2_clamp_start_files_no_round_off_record` (the seed-2 draw).

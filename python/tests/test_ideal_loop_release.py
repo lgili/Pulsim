@@ -515,3 +515,16 @@ def test_trbdf2_lcp_resume_at_singular_loop_closing_boundary_raises_cleanly(mode
     with pytest.raises(p.SimulationAborted, match="numerically singular"):
         _sim(b2, mode, engine="trbdf2", t_start=Tb, t_end=2 * Tb, switch_fn=fn2,
              resume_from=r1.final_snapshot)
+
+
+def test_trbdf2_clamp_start_files_no_round_off_record():
+    # the round-off draw that filed a t = 0 capacitor_loop of 2.4e-28 C (loop residual
+    # 2.4e-23 V at 0 V): a residual under the solve's round-off moves nothing
+    I0, C, R = 1.0, 10e-6 * (1 - 7 * 2.2e-16), 100.0 * (1 - 3 * 2.2e-16)
+    b = p.CircuitBuilder()
+    b.add_sine_current_source("I", "n", "gnd", 0.0, I0, F)
+    b.add_diode("D", "n", "gnd", form="branch", R_on=0.0, g_off=0.0)
+    b.add_capacitor("C", "n", "gnd", C, 0.0)
+    b.add_resistor("R", "n", "gnd", R)
+    r = _sim(b, "lcp", engine="trbdf2", t_end=3 * T)
+    assert len(r.reinit_records) == 0

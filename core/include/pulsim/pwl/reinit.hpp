@@ -271,6 +271,12 @@ public:
                 bool gated_only = true, bool charges = false) {
         const auto ent = entering(structure, stamped, gated_only);
         const auto& deps = structure.check(stamped, true).dependent;
+        // The solve's own round-off: a loop residual under 16 ulp of the largest entry of
+        // either state moved nothing (the clamp's t = 0 step read 2.4e-23 V of a loop at 0 V,
+        // whose relative test below has no scale; 16 of 61 round-off draws filed a record)
+        const Real noise = Real{16} * std::numeric_limits<Real>::epsilon()
+            * std::max(x_prev.size() ? x_prev.cwiseAbs().maxCoeff() : Real{0},
+                       x.size() ? x.cwiseAbs().maxCoeff() : Real{0});
         std::vector<char> grouped(deps.size(), 0);
         for (const DependentStructure* dp : ent) {
             const auto& d = *dp;
@@ -306,7 +312,7 @@ public:
             }
             if (grp.size() > 1) {
                 record_group_(deps, grp, d, cut, stamped, x_prev, x, t_prev, sample,
-                              on_impulse_error, engine, result, charges);
+                              on_impulse_error, engine, result, charges, noise);
                 continue;
             }
             std::vector<Real> xa, xb, mm;
@@ -339,7 +345,7 @@ public:
             const Real r = kx0 - kx1;
             // Already consistent (start, resume, equal capacitors):
             // round-off is not an impulse (review M1).
-            if (std::abs(r) <= Real{1e-12} * scale) continue;
+            if (std::abs(r) <= Real{1e-12} * scale + noise) continue;
             solver::ReinitRecord rec;
             rec.t = t_prev;
             rec.kind = cut ? "cut_set" : "capacitor_loop";
@@ -403,7 +409,8 @@ private:
                        const DependentStructure& d, bool cut,
                        const topology::SwitchStateMask& stamped, const Vector& x_prev,
                        const Vector& x, Real t_prev, long sample, bool on_impulse_error,
-                       const char* engine, solver::SimulationResult& result, bool charges) {
+                       const char* engine, solver::SimulationResult& result, bool charges,
+                       Real noise) {
         std::vector<Index> st;
         for (const Size g : grp)
             for (const Index b : deps[g].states)
@@ -439,7 +446,7 @@ private:
             }
         }
         const Vector r = k * (xa - xb);
-        if (r.cwiseAbs().maxCoeff() <= Real{1e-12} * scale) return;   // consistent already
+        if (r.cwiseAbs().maxCoeff() <= Real{1e-12} * scale + noise) return;   // consistent already
         const DenseMatrix a = k * mi.asDiagonal() * k.transpose();
         const Vector lam = a.completeOrthogonalDecomposition().solve(r);   // redundant rows: least norm
         if (!lam.allFinite()) return;
