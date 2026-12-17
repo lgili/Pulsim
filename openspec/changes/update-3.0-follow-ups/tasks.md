@@ -2392,3 +2392,59 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
 - Checks on 18f76fc5 + docs: full pytest 10287 passed, 0 failed (5 xpassed; with
   PYTHONPATH=build/python); ctest 1160/1160; fuzz 0..60 61/61 on the new refinement-count test
   and on the restored grind-hint test.
+
+## Wave 22 (2026-12-17, fix/loop-charges-all-engines)
+- [ ] (1) Ten paralleled bridges at rtol 1e-7 (trbdf2): NOT cured (cap reached). Measured on
+  832ecd52 with a print in refine_probe (per refined solve: backward error before / after, the
+  correction at p and n): no refined solve produced the kV rows. Every large correction is a
+  2e-14 s trapezoidal probe moving p, n and the conducting x node together by 30-590 V (backward
+  error 2e-14..2e-12 -> 1e-16), and the solves that start at 3.9e3..5.3e3 V on the bus come out
+  of the plain LU solve already there (refinement moved them by <= 2.2 V). Oracle: the cut set
+  around {p, n, all x} closes only through the 30 inductors and Rg (1 MOhm), so
+  sum(i_L) = v(n)/Rg exactly. Rows 5644/5645 meet it (-9.76e-5 vs -9.79e-5 A); the spike row
+  5646 (h 6.2e-13 s) has v(n)/Rg = 2.97e-3 A against sum(i_L) = -1.7e-4 A (3.1 mA breach;
+  KCL-consistent v(n) ~ -170 V, stored 2965 V); row 5652/5653: 13.9 kV / 96.7 kV vs -0.56 / -2.9 kV.
+  Size check: a stage row at p carries 2C/(gamma h) ~ 1.1e10 S x 200 V ~ 2e12 A, so a
+  backward-stable solve leaves eps x 2e12 ~ 5e-4 A per row, and the bus common mode (held
+  by Rg's 1e-6 S) reads that / 1e-6 = hundreds of V per ulp. So the componentwise backward
+  error cannot see it, refinement cannot remove it (its residual has the same rounding), and
+  the refinement's effect is on the trajectory (which tiny steps are taken), not on the bad
+  values. Lead: correct the common mode of a weakly held group from the cut-set KCL computed
+  over the cut branches only (no 2C/h terms), i.e. one aggregation step after the solve;
+  the 30-inductor / Rg cut set above is the test oracle. Scripts `.scratch/w22/bridges_spike.py`,
+  `spike_kcl.py`.
+- [x] (2) ll11 aborts at 9.6 us: the circuit's answer, refusal now names it (8694f6c4). S_lo
+  opens on 4.7 A of tank current (Lleak_prim; > 1 A asserted from a clean run to 9.59 us); mid
+  and res are then held only by the two switches' 1e-8 S, the spike bound is 4.7 A / 2e-8 S =
+  2.35e8 V for L/R ~ 4e-14 s, and the failed step starts from res at 3e4 V (some fuzz draws)
+  .. 7.1e6 V. Newton's common-mode step there is round-off / 2e-8 S, past any absolute
+  tolerance. A run cut at t_end = 2e-5 does finish, but stores mid at 5.8e10 V (250x the
+  physical bound), so finishing is not the cure either. The three h_min Newton aborts now
+  append, when the step-start state holds a node beyond 10x the sources' reach
+  (kAbortStateFactor; 100 missed the 3e4 V draws), the node, the switching devices at the high
+  nodes ('S_hi', 'S_lo') and the cure (body / freewheel diode, C_oss, snubber). Fuzz 61/61.
+  Not done: an energy balance across the spike.
+- [ ] (3) Light-load bridge beyond 1e5 Ohm: measured, not cured. On this tree R 1e5 / 1 mF is
+  already 10 / 10 on both integrators (an earlier wave's pair-sum location). R 3e5 / 1 mF:
+  trbdf2 8 of 10, esdirk43 10; both misses are class A (no stored row in the forward window:
+  steps of h_max = 1e-4 s straddle a ~52 us window; nearest row pair sum -1.04 mV, both diodes
+  reverse). No noise bound is involved there, so the "bound from the loop's round-off" guess is
+  not the mechanism at 3e5. Lead: test the pair sum at the stage point, or cap h near a source
+  extremum while the loop overdrive is within one droop. 1e4 / 10 mF not re-measured.
+- [ ] (4) Right-limit row current after a source closes onto its capacitor: not reached.
+- [x] (5) Floor-reject switch-off writer tested in C++ (5fe7f663): the window count moved into
+  LteController::take_floor_reject (same rule), driven by a synthetic chain: 64 per window over
+  five windows stay on; the 65th in one window switches off, save() writes bit 2, load()
+  keeps it. Not shown failing first (the method is new); same arithmetic as the run's old locals.
+
+### Handover (wave 22, 2026-12-17)
+- Landed: 8694f6c4 (item 2), 5fe7f663 (item 5), plus this docs commit.
+- Open, in order: item 1 (cut-set common-mode correction for weakly held groups; the oracle is
+  written above), item 3 class A at R >= 3e5, item 4, and the VSI 2 draws / flyback common mode,
+  which may be the same family as item 1 (not re-measured).
+- Checks on 5fe7f663: full pytest 10287 passed, 0 failed (5 xpassed; two serial halves,
+  PYTHONPATH=build/python); ctest 1161/1161; fuzz 0..60 61/61 on the changed ll11 test.
+  Readings vs base_832ecd52: trbdf2 and esdirk43 0 readings moved in 113 references (pwl /
+  dsed untouched). Wall time not re-measured: the default path is unchanged (the new code runs
+  only on h_min aborts, and the floor-reject count is the same arithmetic moved into the
+  controller).

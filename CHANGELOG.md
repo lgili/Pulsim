@@ -6,6 +6,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed (wave 22)
+- `engine='trbdf2'` (both integrators): when Newton fails at the smallest step and the step started from a node far beyond what the circuit's sources can reach (over 10×), the abort now says so: it names the node, the switching devices at the over-voltage nodes, and the fix (a body or freewheel diode, the switch's output capacitance, or a snubber). The LLC benchmark `ll11` (no body diodes) stops at 9.6 µs this way: S_lo opens on 4.7 A of tank current.
+
+### Measured (wave 22)
+- `engine='trbdf2'`, ten paralleled diode bridges at rtol 1e-7: the rows stored at up to 1.9e5 V break the current balance around the bus by 3 mA (inductor currents vs the 1 MΩ ground resistor). That error comes from the plain solve's rounding on the bus capacitor's rows, not from the iterative refinement. Still open.
+
 ### Changed (wave 21)
 - `engine='trbdf2'`: the wave-19 refinement of every probe-sized stage solve is narrowed to the switch states that need it: those leaving a node group held to ground only by inductors and OFF leaks below 1e-7 S (the VSI star, a switch node with 1e-9 S leaks as in `examples/flyback.yaml` and the phase-shift bridge). Elsewhere only the trapezoidal probe / landing solves are refined, as before wave 19. `synchronous_flyback` refinements 32 730 → 116 and `half_bridge_transformer_dc` 16 515 → 302 (their stage refinements had moved no unknown by more than 6e-9 relative); the VSI star, the flyback example and the bridge's grind refusal keep their results.
 
