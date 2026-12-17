@@ -4069,6 +4069,21 @@ inline SimulationResult run_transient_trbdf2(
                 }
             }
         }
+        // a capacitor the mode's sources hold through the closing element is in no dependent
+        // structure (100 V onto Cl through S beside a bare Cs across S): its jump to xp is the
+        // sources' charge, booked with the loop's (none was: the restart's row read i(V)
+        // +4.78e-4 C for -1.04e-4 C), its C·dv²/2 with the loop's energy
+        for (const auto& e : history.entries()) {
+            if (e.kind != pwl::DevicePool::StoredKind::Capacitor
+                || std::find(caps.begin(), caps.end(), e.branch_id) != caps.end()) continue;
+            const Real va = entry_v(e, x), vb = entry_v(e, xp);
+            if (std::abs(vb - va) <= opts.atol + opts.rtol * std::max(std::abs(va), std::abs(vb)))
+                continue;
+            caps.push_back(e.branch_id);
+            auto& r0 = result.reinit_records[n0];
+            r0.states.emplace_back(graph.branch_name(e.branch_id));
+            r0.dW += Real{0.5} * e.C_or_L * (vb - va) * (vb - va);
+        }
         record_charges(n0, m, xp, caps);
         std::vector<pwl::HistoryEntry> hv;
         history.snapshot_into(hv);

@@ -9341,6 +9341,25 @@ inline SimulationResult run_transient(
             }
             if (rec.cause.empty() && !rec.devices.empty()) rec.cause = rec.devices.front();
             rec.sample = sample;
+            // The fast part's charges (the tracker's record holds the projected part's): a
+            // capacitor a source charges through a switch is in no dependent structure (100 V
+            // onto 1 uF through S beside a bare Cs across S), and V's 1e-4 C was booked nowhere
+            if (rec.kind == "capacitor_loop") {
+                const auto q_f = pwl::loop_charges(graph, pool, stamped_mask, [&](Index n) {
+                    Real q = 0;
+                    for (Size k = 0; k < ne; ++k) {
+                        if (ents[k].kind != pwl::DevicePool::StoredKind::Capacitor) continue;
+                        const Real dq = ents[k].C_or_L * jf[static_cast<Index>(k)];
+                        if (ents[k].from == n) q += dq;
+                        if (ents[k].to == n) q -= dq;
+                    }
+                    return q;
+                });
+                for (const auto& nm : rec.devices)
+                    for (Index b = 0; b < graph.num_branches(); ++b)
+                        if (graph.branch_name(b) == nm) rec.charges.push_back(q_f[static_cast<Size>(b)]);
+                pwl::list_source_charges(&rec, &rec + 1, graph, pool, q_f);
+            }
             // A collapse through an ideal diode the step ends OFF in (two diodes into one
             // capacitor: D2 carries C3's 2 uC at the instant, then the step's mode opens it):
             // the instant's mode is the stamped one plus each OFF diode that alone can carry a

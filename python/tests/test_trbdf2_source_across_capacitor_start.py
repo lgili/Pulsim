@@ -214,16 +214,32 @@ def test_trbdf2_mismatched_start_runs_as_its_row0_declared(case):
     for mname in measures:
         # the mismatched start adds its record's charge (a source's too, impulse 3.1) times the
         # probe's coefficient at the declared row 0: the regular parts are the declared run's
-        assert r.integral(mname) - _booked(r, mname) == pytest.approx(r2.integral(mname),
-                                                                      rel=rel), mname
+        assert r.integral(mname) - _closed(case, r, mname) == pytest.approx(
+            r2.integral(mname), rel=rel), mname
+        # and the records book that closed form (subtracting their own charge checked none)
+        q = _closed(case, r, re.sub(r"^v\([^)]*\)\*", "", mname))
+        booked = sum(c for rec in r.reinit_records if rec.t == 0.0
+                     for d, c in zip(rec.devices, rec.charges) if d == mname.split("(")[-1][:-1])
+        assert booked == pytest.approx(q, rel=1e-9, abs=1e-15), mname
 
 
-def _booked(r, mname):
-    """The start records' charge in ``mname`` (i(X) or v(..)*i(X)) times its coefficient at
+# The start's charge through each source, by charge balance on the capacitors' jumps from
+# the given ICs to row 0 (C·dv; a series chain carries one charge; a source delivers it, -)
+START_Q = {
+    "buck": {"Vin": -10e-6 * 24.0},                  # Cin 0 -> 24 V across Vin
+    "buck_redecided": {"Vin": -10e-6 * 24.0},        # Co starts at its 10 V: no jump
+    "half_bridge": {"Vdc": -100e-6 * 200.0},         # C1, C2 in series, 0 -> 200 V each
+    "series_caps": {"V": -1e-6 * 7.5},               # C1 0 -> 7.5 V (= C2 3 uF 0 -> 2.5 V)
+    "two_sources": {"V2": -1e-6 * 15.0,              # C (b-gnd) 0 -> 15 V through V2 and V1
+                    "V1": -1e-6 * 15.0 - 2e-6 * 10.0},   # plus C1 (a-gnd) 0 -> 10 V
+}
+
+
+def _closed(case, r, mname):
+    """The closed-form start charge in ``mname`` (i(X) or v(..)*i(X)) times its coefficient at
     row 0 (the declared row: a source-held voltage holds across the instant)."""
     m = re.fullmatch(r"(?:v\(([^)]*)\)\*)?i\((\w+)\)", mname)
-    q = sum(c for rec in r.reinit_records if rec.t == 0.0
-            for d, c in zip(rec.devices, rec.charges) if d == m.group(2))
+    q = START_Q[case].get(m.group(2), 0.0)
     if m.group(1) is None:
         return q
     a, *k = [s.strip() for s in m.group(1).split(",")]

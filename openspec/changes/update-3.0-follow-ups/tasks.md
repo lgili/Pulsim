@@ -2168,3 +2168,11 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   call site; only the landing sites book charges). Rule 1 taken (incident currents are cheap there).
   52-case test 5 fail -> 52 pass; fuzz 0..60 on the clamp parity / clamp start / diode-onto-capacitor
   / 52-case: 0 failures. Readings trbdf2, esdirk43, pwl: 0 moved.
+- [x] (2) 21700fbb on a 100 V bus, bare 10 nF across S, closing onto 1 uF || 100 Ohm: Cl (held by V
+  through S) is in no dependent structure. pwl: the ideal "fast" record (record_ideal_fast) had no
+  charges; it now books its fast part's loop_charges (V -1e-4 C). trbdf2: the gated loop entry
+  (project_loop_entry) returned before the source share; capacitors the probe moved past tolerance
+  are added to the loop record (states, C·dv²/2, charges). i(V) closed form -1.04e-4 C: pwl
+  -4.0e-6 -> -1.04e-4, trbdf2 +4.78e-4 -> -1.04e-4 (rel 1e-9), dsed unchanged; v(bus)*i(V) right on
+  all three. `_booked` replaced by a closed-form START_Q table (and the records' charges checked
+  against it). Readings trbdf2, esdirk43, pwl: 0 moved. Fuzz 0..60: 0 failures.
