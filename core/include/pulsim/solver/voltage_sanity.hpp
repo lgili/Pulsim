@@ -193,12 +193,22 @@ inline constexpr Real kAbortStateFactor = 10;
     if (peak == kInvalidIndex) return {};
     // The hint's claim, checked on the state: the node reaches ground only through branches
     // that block more than the bound (an open switch, diode, MOSFET or IGBT, or a resistor
-    // that drops more than the bound: a 1 GOhm from ll11's mid node is no path for the tank's
-    // amperes). Capacitors and voltage sources always join (their voltage is a state or
+    // that drops more than the bound and does not dominate the off-conductances: a 1 GOhm
+    // from ll11's mid node next to 1e-8 S switches is no path for the tank's amperes; a
+    // 1 kOhm a 1 A source drives to 1000 V holds its node, the voltage is its, not g_off's). Capacitors and voltage sources always join (their voltage is a state or
     // given: a boost's output precharged to 300 V is held, also through its conducting
     // diode); inductors and current sources never do (they force a current, not a voltage).
     using K = pwl::DevicePool::StoredKind;
+    std::vector<char> in_peak(static_cast<std::size_t>(graph.num_nodes()), 0);
     auto v = [&](Index node) { return node >= 0 && node < n ? x[node] : Real{0}; };
+    // a resistor 1e3 × the largest switch / diode off-conductance sets its node's voltage
+    Real g_off_max = Real{0};
+    for (Index b = 0; b < graph.num_branches(); ++b) {
+        if (!pool.is_registered(b)) continue;
+        const K k = pool.kind_of(b);
+        if (k == K::Switch) g_off_max = std::max(g_off_max, pool.switch_g_off(b));
+        else if (k == K::Diode) g_off_max = std::max(g_off_max, pool.diode_params(b).g_off);
+    }
     auto blocks = [&](const topology::Branch& br) { return !(std::abs(v(br.from) - v(br.to)) <= bound); };
     {
         const Index nn = graph.num_nodes();
@@ -217,6 +227,8 @@ inline constexpr Real kAbortStateFactor = 10;
                 if (k == K::Inductor || k == K::SaturableInductor || k == K::CurrentSource
                     || k == K::SineCurrentSource || k == K::PulseCurrentSource || k == K::PwlCurrentSource)
                     joins = false;
+                else if (k == K::Resistor && pool.resistor_params(b).G >= Real{1e3} * g_off_max)
+                    joins = true;
                 else if (k == K::Capacitor || k == K::NonlinearCapacitor || k == K::VoltageSource
                          || k == K::PWMVoltageSource || k == K::SineVoltageSource || k == K::PulseVoltageSource)
                     joins = true;
@@ -224,8 +236,14 @@ inline constexpr Real kAbortStateFactor = 10;
             if (joins) up[static_cast<std::size_t>(root(br.from))] = root(br.to);
         }
         if (root(peak) == root(-1)) return {};
+        for (Index i = 0; i < nn; ++i) in_peak[static_cast<std::size_t>(i)] = root(i) == root(peak);
     }
-    auto high = [&](Index node) { return node >= 0 && node < n && !(std::abs(x[node]) <= bound); };
+    // a device is named only at a high node of the peak's own group (a switch elsewhere
+    // did not strand this node)
+    auto high = [&](Index node) {
+        return node >= 0 && node < n && in_peak[static_cast<std::size_t>(node)]
+            && !(std::abs(x[node]) <= bound);
+    };
     std::string devs;
     for (Index b = 0; b < graph.num_branches(); ++b) {
         const auto& br = graph.branch(b);

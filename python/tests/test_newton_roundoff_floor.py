@@ -203,11 +203,15 @@ def test_a_budget_abort_on_a_capacitor_node_gets_no_lost_path_hint(integrator):
     assert "lost its path" not in str(ei.value) and "give that current a path" not in str(ei.value)
 
 
+@pytest.mark.parametrize("extra", [None, "isrc_R"])
 @pytest.mark.parametrize("integrator", [None, "esdirk43"])
-def test_a_budget_abort_with_a_precharged_inductor_gets_no_lost_path_hint(integrator):
+def test_a_budget_abort_with_a_precharged_inductor_gets_no_lost_path_hint(integrator, extra):
     # The boost above with 5 A in L at t = 0 and the switch never on: sw sits one diode
     # drop above the 300 V capacitor, held to ground by the conducting diode and C. The
     # hint fired there (sw at 300.8 V, 25x the source) because any diode cut the path.
+    # isrc_R: a 1 A source into 1 kOhm at a node h of its own (1000 V, the peak): the
+    # resistor holds h (1e-3 S against 1e-9 S off-paths), yet the hint fired and named
+    # S, which does not touch h.
     b = p.CircuitBuilder()
     b.add_voltage_source("Vin", "in", "0", 12.0)
     b.add_inductor("L", "in", "sw", 100e-6, 5.0)
@@ -215,6 +219,9 @@ def test_a_budget_abort_with_a_precharged_inductor_gets_no_lost_path_hint(integr
     b.add_shockley_diode("D", "sw", "o")
     b.add_capacitor("C", "o", "0", 10e-6, 300.0)
     b.add_resistor("R", "o", "0", 1e3)
+    if extra:
+        b.add_current_source("Ih", "0", "h", 1.0)
+        b.add_resistor("Rh", "h", "0", 1e3)
     kw = {"integrator": integrator} if integrator else {}
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
