@@ -30,8 +30,14 @@ def _flyback_rcd():
     return b, fn
 
 
-def test_esdirk43_rcd_flyback_volt_seconds():
+@pytest.mark.parametrize("idle", [False, True], ids=["alone", "idle_inductor"])
+def test_esdirk43_rcd_flyback_volt_seconds(idle):
+    # an idle 1 mH inductor elsewhere (0 A throughout) switched the short steps off when the
+    # trigger took the smallest current of every inductor: +10.14 V
     b, fn = _flyback_rcd()
+    if idle:
+        b.add_inductor("Lidle", "x", "gnd", 1e-3)
+        b.add_resistor("Rx2", "x", "gnd", 1e3)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         r = p.simulate(b, 1e-3, engine="trbdf2", integrator="esdirk43", switch_fn=fn)

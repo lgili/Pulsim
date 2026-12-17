@@ -3770,6 +3770,9 @@ inline SimulationResult run_transient_trbdf2(
             return false;   // no record rather than a wrong one
         }
     };
+    // each inductor entry's peak |i| over the stored rows (record_post_event's esdirk43 cap)
+    std::vector<Real> ind_peak(entries.size(), Real{0});
+    Size ind_peak_rows = 0;
     auto record_post_event = [&]() {
         // A record still pending is an earlier event's at this same t (every
         // commit drops or settles it): this event supersedes it. Kept, its
@@ -3795,8 +3798,9 @@ inline SimulationResult run_transient_trbdf2(
             settle_mode(*m_rec);
             const Real dt_rec = std::max({h_min, Real{1e-4} * h,
                                           h_probe_learned});
-            bool instant = be_solve(*m_rec, dt_rec, x_rec)
-                           && be_solve(*m_rec, Real{2} * dt_rec, x_rec2);
+            const bool solved = be_solve(*m_rec, dt_rec, x_rec)
+                                && be_solve(*m_rec, Real{2} * dt_rec, x_rec2);
+            bool instant = solved;
             for (Size i = 0; instant && i < entries.size(); ++i) {
                 const auto& e = entries[i];
                 const bool cap = e.kind == pwl::DevicePool::StoredKind::Capacitor;
@@ -3813,20 +3817,35 @@ inline SimulationResult run_transient_trbdf2(
                 // (an RCD clamp's 3.4e-5 A residual into g_off: 336 V) put 7.36 V on avg
                 // v(d) against a 7.25 V excess: start the steps short, as TR-BDF2's
                 // estimate makes it (the controller grows them once the mode has decayed)
-                // Only for a material residual (the RCD's 2.3e-5 A in Lp, 1e-4..1.5e-3 of the
-                // largest inductor current): a VSI phase current crossing zero inside a dead
-                // band leaves the locator's 8e-7 A of 13 A (6e-8), and short steps there
-                // resolved it into 5..7 kV where dsed reads 557 V (the documented workaround)
+                // Only for a material residual, judged on the inductors the turn-off left
+                // decaying (those the two BE solves still move; all when a solve failed), each
+                // against its own peak current: the RCD's Lp keeps 2.3e-5 A of ~1 A (2e-5); a VSI
+                // phase current crossing zero inside a dead band leaves the locator's 8e-7 A of
+                // 13 A (6e-8), and short steps there resolved it into 5..7 kV where dsed reads
+                // 557 V (the documented workaround). An idle inductor elsewhere (0 A, not moved)
+                // decided this when the test took the smallest current of every inductor.
                 if (opts.integrator == 1) {
-                    Real imin = std::numeric_limits<Real>::infinity(), imax = 0;
-                    for (const auto& e : entries) {
-                        if (e.kind == pwl::DevicePool::StoredKind::Capacitor) continue;
-                        const Real ii = std::abs(x_sig[e.inductor_branch_var_id]);
-                        imin = std::min(imin, ii);
-                        imax = std::max(imax, ii);
+                    for (; ind_peak_rows < result.states.size(); ++ind_peak_rows) {
+                        const Vector& xs = result.states[ind_peak_rows];
+                        if (xs.size() != x_sig.size()) continue;
+                        for (Size i = 0; i < entries.size(); ++i) {
+                            if (entries[i].kind == pwl::DevicePool::StoredKind::Capacitor) continue;
+                            ind_peak[i] = std::max(ind_peak[i],
+                                                   std::abs(xs[entries[i].inductor_branch_var_id]));
+                        }
                     }
-                    if (imax > Real{0} && imin > Real{1e-6} * imax)
-                        h = std::min(h, Real{10} * dt_rec);
+                    bool material = false;
+                    for (Size i = 0; i < entries.size() && !material; ++i) {
+                        const auto& e = entries[i];
+                        if (e.kind == pwl::DevicePool::StoredKind::Capacitor) continue;
+                        const Index v = e.inductor_branch_var_id;
+                        if (solved && std::abs(x_rec[v] - x_rec2[v]) <= opts.atol
+                                          + opts.rtol * std::max(std::abs(x_rec[v]), std::abs(x_rec2[v])))
+                            continue;   // held: not the turn-off's leftover
+                        const Real ii = std::abs(x_sig[v]);
+                        material = ii > Real{1e-6} * std::max(ind_peak[i], ii);
+                    }
+                    if (material) h = std::min(h, Real{10} * dt_rec);
                 }
                 sdirk_event = false;   // TR-BDF2 steps, no record
                 return;
@@ -3935,10 +3954,11 @@ inline SimulationResult run_transient_trbdf2(
                     r += static_cast<Real>(d->signs[j]) * (a - c);
                     scale += std::abs(a) + std::abs(c);
                 }
-                // and not the whole loop voltage: a located V_th = V_f landing (the clamp, a
-                // zero-threshold diode across C) leaves only its offset, 2.4e-10 / 1.1e-9 V, which
-                // the probe moves to 0 (scale = |r|: 41 records of 1e-17..1e-15 C); the late
-                // re-entry moves 1.58e-5 V of a 20 V loop
+                // and less than the loop capacitors' voltages, before and after averaged (scale/2:
+                // capacitors only, the loop's sources left out): a located V_th = V_f landing (the
+                // clamp, a zero-threshold diode across C) leaves only its offset, 2.4e-10 / 1.1e-9
+                // V, which the probe moves to 0 (scale = |r|: 41 records of 1e-17..1e-15 C); the
+                // late re-entry moves 1.58e-5 V of a capacitor at 10 V
                 gap = std::abs(r) > Real{1e-9} * scale && Real{2} * std::abs(r) < scale;
             }
             if (gap) caps.insert(caps.end(), d->states.begin(), d->states.end());

@@ -2059,3 +2059,18 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   or a standalone one from `PwlSegmentCache::standalone_factor`, cache untouched) and carries only the
   sub-floor rest. Fuzz 0..60: 21 -> 0 (both params); sensitivity suites 285 pass. Runs only under
   sensitivities: readings not swept. Test `test_trbdf2_sine_rectifier_interpolated_turnoff_keeps_its_stage`.
+- [x] (review HIGH, 5d77dc82) esdirk43 post-turn-off cap: the trigger took the smallest current of
+  EVERY inductor, so an idle 1 mH inductor (0 A) switched the cure off (RCD flyback avg v(d) error
+  -0.10 -> +10.14 V). It now looks only at the inductors the turn-off left decaying (those the two
+  record BE solves still move; all if a solve failed), each against its own running peak |i|: idle
+  inductor -0.0984 V vs -0.0999 V alone (the 1.5e-3 V gap is grid noise: trbdf2 itself moves 1.4e-6
+  relative with the idle inductor, 11254 vs 10867 rows, so 1e-6 relative is not reachable; the test
+  pins both against the volt-second oracle at 0.2 V, as before). Lp = 20 uH (11.92 V; HEAD 11.59 by
+  the global ratio's chance): SAME trigger, not a second cause: Lp's leftover 6.3e-5 A is 2.9e-7 of its
+  own 220 A peak, under the 1e-6 materiality; forcing the cap reads -0.086 V. A current ratio cannot
+  separate it from the VSI's locator leftover (6e-8): OPEN, needs a criterion on the leftover's cause
+  (switch leakage vs the locator's residual). VSI dead-band test green, fuzz 0..60 clean (both files).
+  esdirk43 readings: 37 moved in 5 refs (12 toward, 25 away; psfb spike peaks 3 %, the rest <1e-3
+  relative). MEDIUM active_clamp_forward T1.s avg vL - dλ/T: 0.122 before and after (unchanged: not
+  this trigger; Lo -0.045). Comment of 5ef26d39 corrected (less than the loop capacitors' averaged
+  voltage, sources left out).
