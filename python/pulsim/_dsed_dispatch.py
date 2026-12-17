@@ -602,6 +602,9 @@ def _result_from_native(native_res, t_start: float):
     res.event_times = (None if et is None
                        else np.asarray(et) + float(t_start))
     res.event_types = native_res.get("event_types")
+    im = native_res.get("interval_means")   # the uncertified intervals' exact means
+    if im is not None:
+        res._set_interval_means(im["t0"] + float(t_start), im["t1"] + float(t_start), im["states"])
     res.diagnostics = {}
     for key in ("mode_shadow", "mode_selection", "mode_guard", "gauge_nodes"):
         if key in native_res:
@@ -639,9 +642,10 @@ def _result_from_native(native_res, t_start: float):
                 f"bit in {og['n_output_capped']} interval(s) and {og['n_output_unbounded']} "
                 "step(s) had no diagonalising basis to bound: linear interpolation between "
                 "those samples is NOT within output_rtol (diagnostics['output_grid']), and "
-                "integrals taken from the stored record there (res.avg / res.integral / "
-                "with_event_limits) are chords over those gaps; in-loop recorders integrate "
-                "the exact trajectory. Pass dt for a fixed output step.",
+                "integrals taken from the stored record there (with_event_limits, rms, the "
+                "loss summary) are chords over those gaps (res.avg / res.integral of affine "
+                "readings take the exact interval means); in-loop recorders integrate the "
+                "exact trajectory. Pass dt for a fixed output step.",
                 RuntimeWarning, stacklevel=4)
     # dependent states: the impulsive re-initialisations at mode entry
     # are the result's own `reinit_records` (filled by _exact_result)

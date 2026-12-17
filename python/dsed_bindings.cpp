@@ -757,6 +757,102 @@ void reconstruct_right_limits(AdapterT& adapter, const ResultT& res,
     }
 }
 
+/// wave 27: the exact time mean of the full MNA vector over each stored interval,
+/// as d["interval_means"] = (t0, t1, states): the chord between two rows is within
+/// the output rule's tolerance at best (a few 1e-6 of an average) and nowhere near
+/// where its sample cap bit (a 1.6 GHz ring read 2590 V for 24 V). The reduced mean is the mode's closed form from the row
+/// before (exact_mean_state_into), taken only where that row's flow is the
+/// interval's (its post-event mask is the step's) and lands on the stored left
+/// limit (1e-9 of the states' scale: a kick or a corrected state is skipped).
+/// The recovery is affine in the state, so the full mean is the 3-point
+/// Gauss-Legendre mean of recover_full(t_g, x̄): exact for the state part, and for
+/// sources of degree ≤ 5 over the interval (constant, ramp); a sine's share is
+/// within (ωh)⁶/2016000 of its amplitude.
+template <class AdapterT, class ResultT>
+void interval_means_into(AdapterT& adapter, const ResultT& res, py::dict& d) {
+    using MaskT = typename decltype(res.sample_masks)::value_type;
+    if constexpr (!std::is_same_v<MaskT, PyMask>
+                  && requires(pulsim::Vector& o) {
+                         adapter.exact_mean_state_into(Real{0}, o, Real{0}, o);
+                         adapter.exact_advance_state_into(Real{0}, o, Real{0}, o);
+                     }) {
+        const auto n = res.times.size();
+        if (n < 2 || res.sample_masks.size() != n
+            || res.step_masks.size() != n) {
+            return;
+        }
+        const pulsim::Size* ssig = nullptr;   // sample / step continuous signatures, when stored
+        const pulsim::Size* tsig = nullptr;
+        if constexpr (requires { res.sample_cont_sigs; res.step_cont_sigs; }) {
+            if (res.sample_cont_sigs.size() == n && res.step_cont_sigs.size() == n) {
+                ssig = res.sample_cont_sigs.data();
+                tsig = res.step_cont_sigs.data();
+            }
+        }
+        const bool sigs = ssig != nullptr;
+        bool restore_csig = false;
+        pulsim::Size end_csig = 0;
+        if constexpr (requires { adapter.has_continuous(); adapter.continuous_mode_signature(); }) {
+            restore_csig = sigs && adapter.has_continuous();
+            if (restore_csig) end_csig = adapter.continuous_mode_signature();
+        }
+        std::vector<double> t0s, t1s, rows;
+        pulsim::Vector x0, xm, xe, xl, yg;
+        // Gauss-Legendre, 3 points on [0, 1]
+        const Real r15 = std::sqrt(Real{0.15});
+        const Real gx[3] = {Real{0.5} - r15, Real{0.5}, Real{0.5} + r15};
+        const Real gw[3] = {Real{5} / Real{18}, Real{8} / Real{18}, Real{5} / Real{18}};
+        std::size_t next_pre = 0;
+        for (std::size_t i = 1; i < n; ++i) {
+            if (!(res.sample_masks[i - 1] == res.step_masks[i])) continue;
+            if (sigs && ssig[i - 1] != tsig[i]) continue;
+            const Real ta = res.times[i - 1], tb = res.times[i], h = tb - ta;
+            if (!(h > Real{0})) continue;
+            if constexpr (requires { adapter.set_continuous_mode_signature(pulsim::Size{0}); }) {
+                if (restore_csig) adapter.set_continuous_mode_signature(tsig[i]);
+            }
+            adapter.set_mask(res.step_masks[i]);
+            x0 = res.states[i - 1];   // the post-event row: where the interval's flow starts
+            while (next_pre < res.pre_event_index.size() && res.pre_event_index[next_pre] < i) ++next_pre;
+            xl = next_pre < res.pre_event_index.size() && res.pre_event_index[next_pre] == i
+                     ? pulsim::Vector(res.pre_event_states[next_pre]) : pulsim::Vector(res.states[i]);
+            if (xl.size() != x0.size() || !adapter.exact_mean_state_into(ta, x0, h, xm)) continue;
+            xe.resize(x0.size());
+            adapter.exact_advance_state_into(ta, x0, h, xe);
+            if (x0.size() > 0) {   // a state-free circuit (sources and resistors only) lands trivially
+                const Real scale = x0.cwiseAbs().maxCoeff() + xl.cwiseAbs().maxCoeff();
+                if (!((xe - xl).cwiseAbs().maxCoeff() <= Real{1e-9} * scale)) continue;
+            }
+            const std::size_t at = rows.size();
+            for (int g = 0; g < 3; ++g) {
+                recover_as_full_(adapter, ta + gx[g] * h, xm, yg);
+                if (g == 0) rows.resize(at + static_cast<std::size_t>(yg.size()), 0.0);
+                for (Eigen::Index c = 0; c < yg.size(); ++c) rows[at + static_cast<std::size_t>(c)] += gw[g] * yg[c];
+            }
+            t0s.push_back(ta);
+            t1s.push_back(tb);
+        }
+        if constexpr (requires { adapter.set_continuous_mode_signature(pulsim::Size{0}); }) {
+            if (restore_csig) adapter.set_continuous_mode_signature(end_csig);
+        }
+        const auto m = static_cast<py::ssize_t>(t0s.size());
+        if (m == 0) return;
+        const auto w = static_cast<py::ssize_t>(rows.size()) / m;
+        py::array_t<double> a0(m), a1(m);
+        py::array_t<double> st(std::vector<py::ssize_t>{m, w});
+        std::copy(t0s.begin(), t0s.end(), a0.mutable_data());
+        std::copy(t1s.begin(), t1s.end(), a1.mutable_data());
+        std::copy(rows.begin(), rows.end(), st.mutable_data());
+        py::dict im;
+        im["t0"] = std::move(a0);
+        im["t1"] = std::move(a1);
+        im["states"] = std::move(st);
+        d["interval_means"] = std::move(im);
+    } else {
+        (void)adapter; (void)res; (void)d;
+    }
+}
+
 /// Per-sample switch / diode mask as an (n_samples, n_switches) bool
 /// array — the same record `SimulationResult.switch_states` carries
 /// on the pwl / trbdf2 engines: row k is the STAMPED mask, the one in
@@ -2101,6 +2197,7 @@ void init_module(py::module_& m) {
             // trajectory reconstructed per recorded sample.
             d["states_full"] = reconstruct_full_states(adapter, res);
             reconstruct_right_limits(adapter, res, d);
+            interval_means_into(adapter, res, d);
             reinit_records_into(adapter, res, d);
             d["states"] = take_rows(res.states);   // last: the rows were read above
             return d;
@@ -2172,6 +2269,7 @@ void init_module(py::module_& m) {
             gate_sampler_stats(gate_sampler, d);
             d["states_full"] = reconstruct_full_states(adapter, res);
             reconstruct_right_limits(adapter, res, d);
+            interval_means_into(adapter, res, d);
             reinit_records_into(adapter, res, d);
             d["states"] = take_rows(res.states);   // last: the rows were read above
             return d;
@@ -2310,6 +2408,7 @@ void init_module(py::module_& m) {
             if (!adapter.gauge_nodes().empty()) d["gauge_nodes"] = py::cast(adapter.gauge_nodes());
             d["states_full"] = reconstruct_full_states(adapter, res);
             reconstruct_right_limits(adapter, res, d);
+            interval_means_into(adapter, res, d);
             reinit_records_into(adapter, res, d);
             d["states"] = take_rows(res.states);   // last: the rows were read above
             return d;

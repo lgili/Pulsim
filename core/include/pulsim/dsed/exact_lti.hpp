@@ -800,6 +800,67 @@ inline void exact_advance_affine_into(const ExactLTI& e, const Vector& x, Real h
     out.noalias() -= e.V_im * e.zn_im;
 }
 
+/// φ₃(s) = (eˢ − 1 − s − s²/2)/s³: the Taylor series below |s| = 1
+/// (relative error ≤ ~15u above it), the closed form above.
+[[nodiscard]] inline std::complex<Real> phi3(std::complex<Real> s) {
+    if (std::abs(s) < Real{1}) {
+        std::complex<Real> term{Real{1} / Real{6}};   // s^k/(k+3)!, k = 0
+        std::complex<Real> sum = term;
+        for (int k = 1; k < 40; ++k) {
+            term *= s / static_cast<Real>(k + 3);
+            sum += term;
+            if (std::abs(term) <= std::numeric_limits<Real>::epsilon() * std::abs(sum)) break;
+        }
+        return sum;
+    }
+    return (expm1c(s) - s - Real{0.5} * s * s) / (s * s * s);
+}
+
+/// The time mean of x over [0, h] from x under ẋ = A·x + b + c0 + c1·τ
+/// (c0, c1 null: none), in closed form (wave 27, the stored rows' interval
+/// means): x̄ = φ₁(Ah)x + h·φ₂(Ah)(b + c0) + h²·φ₃(Ah)·c1, since
+/// ∫₀ʰ e^{λs}ds = hφ₁(λh), ∫₀ʰ sφ₁(λs)ds = h²φ₂(λh), ∫₀ʰ s²φ₂(λs)ds = h³φ₃(λh).
+/// Tier 2: φ₁(M)v is the last column of e^{[[M, v],[0, 0]]} for the step's
+/// augmented generator M (exact_advance_affine_into's, states 1 and τ/h).
+/// False (out untouched) on tier 4 or an invalid propagator, or h ≤ 0.
+inline bool exact_mean_into(const ExactLTI& e, const Vector& x, Real h,
+                            const Vector* c0, const Vector* c1, Vector& out) {
+    const auto n = x.size();
+    if (!e.valid || !(h > Real{0}) || (e.tier != 1 && e.tier != 2)) return false;
+    if (e.tier == 2) {
+        DenseMatrix K = DenseMatrix::Zero(n + 3, n + 3);
+        K.topLeftCorner(n, n) = e.As * h;
+        K.block(0, n, n, 1) = (c0 ? Vector(e.bs + e.d.cwiseProduct(*c0)) : e.bs) * h;
+        if (c1) K.block(0, n + 1, n, 1) = e.d.cwiseProduct(*c1) * (h * h);
+        K(n + 1, n) = Real{1};
+        K.block(0, n + 2, n, 1) = e.d.cwiseProduct(x);
+        K(n, n + 2) = Real{1};
+        ++e.n_pade;
+        const DenseMatrix E = expm_aug(K);
+        out = E.block(0, n + 2, n, 1).cwiseQuotient(e.d);
+        return true;
+    }
+    using C = std::complex<Real>;
+    // the modal coordinates as (re, im) products, as exact_advance_into (no complex n×n copy)
+    const Vector zr = e.Vinv_re * x, zi = e.Vinv_im * x;
+    Vector c0r, c0i, c1r, c1i;
+    if (c0) { c0r = e.Vinv_re * *c0; c0i = e.Vinv_im * *c0; }
+    if (c1) { c1r = e.Vinv_re * *c1; c1i = e.Vinv_im * *c1; }
+    Vector mr(n), mi(n);
+    for (Eigen::Index i = 0; i < n; ++i) {
+        const C s = e.lambda[i] * h;
+        C w0 = e.w[i];
+        if (c0) w0 += C{c0r[i], c0i[i]};
+        C zm = phi1(s) * C{zr[i], zi[i]} + h * phi2(s) * w0;
+        if (c1) zm += (h * h) * phi3(s) * C{c1r[i], c1i[i]};
+        mr[i] = zm.real();
+        mi[i] = zm.imag();
+    }
+    out.noalias() = e.V_re * mr;
+    out.noalias() -= e.V_im * mi;
+    return true;
+}
+
 /// Advance `x` by `h` under ẋ = A·x + b with the b the propagator was
 /// built with.
 [[nodiscard]] inline Vector exact_advance(const ExactLTI& e, const Vector& x,

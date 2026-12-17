@@ -606,6 +606,34 @@ public:
             "engine='pwl' / 'trbdf2'.");
     }
 
+    /// The step's source level and ramp (pwl_c0_, pwl_c1_) from t: true when
+    /// the step is affine (a PWL source or a continuous-time ramp).
+    bool fill_affine_(const LTIEntry& e, Real t, Index n, Index k) const {
+        const bool pwl = !pwl_sources_.empty();
+        if (!pwl && !e.has_cont_time_ramp) return false;
+        pwl_c0_.setZero(n + 2 * k);
+        pwl_c1_.setZero(n + 2 * k);
+        if (pwl) {
+            // level and ramp of every PWL source just after t; the
+            // scheduler never steps across a corner (next_source_corner_after)
+            const auto m = static_cast<Index>(pwl_sources_.size());
+            pwl_v_.resize(m);
+            pwl_s_.resize(m);
+            for (Index j = 0; j < m; ++j) {
+                const auto [v, sl] = pwl_value_slope_(pwl_sources_[static_cast<Size>(j)], t);
+                pwl_v_[j] = v;
+                pwl_s_[j] = sl;
+            }
+            pwl_c0_.head(n).noalias() = e.pwl_cols * pwl_v_;
+            pwl_c1_.head(n).noalias() = e.pwl_cols * pwl_s_;
+        }
+        if (e.has_cont_time_ramp) {
+            pwl_c0_.head(n).noalias() += e.cont_b_time_slope * t;
+            pwl_c1_.head(n).noalias() += e.cont_b_time_slope;
+        }
+        return true;
+    }
+
     /// Advance the reduced state from absolute time `t` by `h`,
     /// exactly. For a sine-driven circuit the oscillator sub-state
     /// is rebuilt from `t` analytically on every call, so phase
@@ -627,30 +655,7 @@ public:
         const auto n = x.size();
         const auto k =
             static_cast<Index>(e.aug_omegas.size());
-        const bool pwl = !pwl_sources_.empty();
-        const bool affine_step = pwl || e.has_cont_time_ramp;
-        if (affine_step) {
-            pwl_c0_.setZero(n + 2 * k);
-            pwl_c1_.setZero(n + 2 * k);
-            if (pwl) {
-                // level and ramp of every PWL source just after t; the
-                // scheduler never steps across a corner (next_source_corner_after)
-                const auto m = static_cast<Index>(pwl_sources_.size());
-                pwl_v_.resize(m);
-                pwl_s_.resize(m);
-                for (Index j = 0; j < m; ++j) {
-                    const auto [v, sl] = pwl_value_slope_(pwl_sources_[static_cast<Size>(j)], t);
-                    pwl_v_[j] = v;
-                    pwl_s_[j] = sl;
-                }
-                pwl_c0_.head(n).noalias() = e.pwl_cols * pwl_v_;
-                pwl_c1_.head(n).noalias() = e.pwl_cols * pwl_s_;
-            }
-            if (e.has_cont_time_ramp) {
-                pwl_c0_.head(n).noalias() += e.cont_b_time_slope * t;
-                pwl_c1_.head(n).noalias() += e.cont_b_time_slope;
-            }
-        }
+        const bool affine_step = fill_affine_(e, t, n, k);
         if (k == 0) {
             if (affine_step) {
                 exact_advance_affine_into(e.exact, x, h, pwl_c0_, pwl_c1_, out);
@@ -673,6 +678,33 @@ public:
             exact_advance_into(e.exact, aug_in_, h, aug_out_);
         }
         out = aug_out_.head(n);
+    }
+
+    /// The time mean of the reduced state over [t, t + h] from (t, x) under the
+    /// current mask, in closed form (exact_mean_into), with the same sources as
+    /// exact_advance_state_into. False where there is none (tier 4, no exact step).
+    bool exact_mean_state_into(Real t, const Vector& x, Real h, Vector& out) const {
+        ensure_current_resolved_();
+        ensure_exact_built_(*current_entry_);
+        const LTIEntry& e = *current_entry_;
+        const auto n = x.size();
+        const auto k = static_cast<Index>(e.aug_omegas.size());
+        const bool affine_step = fill_affine_(e, t, n, k);
+        Vector out_aug(n + 2 * k);
+        Vector in = x;
+        if (k > 0) {
+            in.conservativeResize(n + 2 * k);
+            for (Index j = 0; j < k; ++j) {
+                const Real w = e.aug_omegas[static_cast<Size>(j)];
+                in[n + 2 * j]     = std::sin(w * t);
+                in[n + 2 * j + 1] = std::cos(w * t);
+            }
+        }
+        if (!exact_mean_into(e.exact, in, h, affine_step ? &pwl_c0_ : nullptr,
+                             affine_step ? &pwl_c1_ : nullptr, out_aug))
+            return false;
+        out = out_aug.head(n);
+        return true;
     }
 
     /// add-exact-propagator-strategy 10.1 (D8): one full grid step of

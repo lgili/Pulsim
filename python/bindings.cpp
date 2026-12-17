@@ -4481,6 +4481,22 @@ void init_module(py::module_& m) {
             "reinit_records"_a = py::list(),
             "Adapter use only: fill an empty result from arrays (times, "
             "states, the per-sample mask, re-initialisation dicts).")
+        .def("_set_interval_means",
+            [](SimulationResult& r,
+               py::array_t<Real, py::array::c_style | py::array::forcecast> t0,
+               py::array_t<Real, py::array::c_style | py::array::forcecast> t1,
+               py::array_t<Real, py::array::c_style | py::array::forcecast> st) {
+                if (t0.ndim() != 1 || t1.ndim() != 1 || st.ndim() != 2
+                    || t1.shape(0) != t0.shape(0) || st.shape(0) != t0.shape(0)) {
+                    throw std::invalid_argument(
+                        "_set_interval_means: t0, t1 1-D and states 2-D, one row each");
+                }
+                r.interval_mean_t0.assign(t0.data(), t0.data() + t0.shape(0));
+                r.interval_mean_t1.assign(t1.data(), t1.data() + t1.shape(0));
+                r.interval_mean_states.assign(st.data(), st.data() + st.size());
+            },
+            "t0"_a, "t1"_a, "states"_a,
+            "Adapter use only: the interval means (see interval_means).")
         .def("_set_run_info",
             [](SimulationResult& r, const std::string& engine, record::GridKind grid,
                const py::dict& d) {
