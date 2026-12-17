@@ -82,8 +82,17 @@ def test_measures_equal_time_average_on_the_same_samples(eng):
         assert k.size > 0
         tr = np.insert(t, np.repeat(k, 2), np.repeat(0.5 * (t[k - 1] + t[k]), 2))
         vr = np.insert(v, np.repeat(k, 2), np.column_stack([v[k - 1], v[k]]).ravel())
-    assert res.rms("v(dp,dn)", a, b) == pytest.approx(
-        p.time_rms(tr, vr, a, b), rel=1e-12)
+    if eng == "exact":
+        # wave 28: rms reads each interval through its ends and closed-form
+        # mean, as the in-loop recorder does (equal to the last digit here).
+        # pwl at dt 1e-6 / 2e-7 / 5e-8 reads 66.3855095857 / ...101098 /
+        # ...101303, Richardson (O(h^2)) 66.3855101317; res.rms 66.3855101317,
+        # the stored rows' chord 66.3855095857 (8.2e-9 low, pwl 1e-6's error)
+        assert res.rms("v(dp,dn)", a, b) == pytest.approx(
+            ref.windows["v(dp,dn)"]["rms"][0], rel=1e-9)
+    else:
+        assert res.rms("v(dp,dn)", a, b) == pytest.approx(
+            p.time_rms(tr, vr, a, b), rel=1e-12)
     assert res.integral("v(dp,dn)", a, b) == pytest.approx(got * (b - a),
                                                            rel=1e-12)
     lo, hi = res.minmax("v(dp,dn)", a, b)

@@ -500,15 +500,24 @@ _CIRCUITS = {
 # trapezoid of P_avg reads the diode at the start solved (v_sw = 24 V behind the
 # ON switch, reverse-biased) instead of the zero vector: 0.00533789852559 ->
 # 0.00533789856399 (rel 7.2e-9; every later row bit-identical).
+# boost_dcm / bridge dsed re-pinned by wave 28 (the summary reads each dsed
+# step through the quadratic of its ends and its interval mean, not the
+# line between event samples). The old pins were the line's error, not the
+# engine's. Oracles (P_avg, W): boost_dcm D old 0.0641693 / new 0.0649744 /
+# pwl dt 2.5e-9 0.0649753 / trbdf2 rtol 1e-7 0.0649748; energy balance
+# (source - losses - stored) / source: old +6.0e-5, new +4.6e-8. Bridge D2/D4
+# old (line, today's run) 5.67681e-5 / new 5.67169e-5 / pwl dt 2e-8
+# 5.67195e-5 / trbdf2 rtol 1e-7 5.67203e-5; D1/D3 new 1.384720e-4 = pwl dt
+# 2e-8 1.384720e-4 (line 1.385745e-4).
 _V_F0_REF = {
     ("boost_dcm", "auto"): {"S": 0.0452787560282, "D": 0.0649630799915},
-    ("boost_dcm", "dsed"): {"S": 0.0452721300653, "D": 0.0641693129544},
+    ("boost_dcm", "dsed"): {"S": 0.0452728003531, "D": 0.0649744243870},
     ("boost_dcm", "pwl"): {"S": 0.0452766957162, "D": 0.0649599299511},
     ("boost_dcm", "trbdf2"): {"S": 0.0452787560282, "D": 0.0649630799915},
     ("bridge", "auto"): {"BR__D1": 0.000138541297066, "BR__D2": 5.67793781857e-05,
                          "BR__D3": 0.000138554749381, "BR__D4": 5.67850519110e-05},
-    ("bridge", "dsed"): {"BR__D1": 0.000138571769601, "BR__D2": 5.67576669568e-05,
-                         "BR__D3": 0.000138582323524, "BR__D4": 5.67838168133e-05},
+    ("bridge", "dsed"): {"BR__D1": 0.000138472021783, "BR__D2": 5.67168916337e-05,
+                         "BR__D3": 0.000138472021781, "BR__D4": 5.67168916241e-05},
     ("bridge", "pwl"): {"BR__D1": 0.000138205386016, "BR__D2": 5.66352667669e-05,
                         "BR__D3": 0.000138205386014, "BR__D4": 5.66352667572e-05},
     ("bridge", "trbdf2"): {"BR__D1": 0.000138541297066, "BR__D2": 5.67793781857e-05,
