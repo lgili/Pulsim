@@ -114,6 +114,7 @@
 #include "pulsim/solver/step/esdirk43.hpp"
 #include "pulsim/solver/step/inductor_held.hpp"
 #include "pulsim/solver/step/island_cm.hpp"
+#include "pulsim/solver/step/weak_group_cm.hpp"
 #include "pulsim/solver/step/integrators.hpp"
 #include "pulsim/solver/step/outer_loop.hpp"
 #include "pulsim/solver/voltage_sanity.hpp"
@@ -782,6 +783,13 @@ inline SimulationResult run_transient_trbdf2(
     // single-tie draws diverge). Corrected at every stage it takes the initial h (t_end·1e-5)
     // straight after the t = 0 edge on every draw, over the island's ~2e-11 s L_leak/R_tie mode:
     // R(z) ~ 4.5e-3 of the 11.3 V jump stays in the 20 ns row (0.051 V), below its state estimate.
+    // A floating capacitor group held by resistors, leaks and inductors (step/weak_group_cm.hpp):
+    // each probe-sized linear solve is shifted onto the group's cut-branch KCL. Off with an
+    // island correction (cm_on) or a current injected into a node row.
+    step::WeakGroupCM wg;
+    const bool wg_on = [&]() PULSIM_STEP_DRIVER -> bool {
+        return !cm_on && !b_extra_fn && pool.device_losses().empty() && wg.setup(graph, pool, history);
+    }();
     const bool cm_u = cm_on && !cm.u_node.empty() && opts.integrator == 0;
     const bool cm_g1 = cm_u && cm.loose_tied;   // x_g corrected before stage 2 reads it
     // the largest capacitor with an end in a corrected island (its probe-noise rule, below)
@@ -1156,6 +1164,11 @@ inline SimulationResult run_transient_trbdf2(
         if (!nl_effective) {   // a probe-sized linear solve
             cache.solve_at(m, dt_use, b_ex, out_x);   // solve-point
             refine_probe(m, dt_use, b_ex, out_x, trap);
+            if (wg_on) [[unlikely]] {
+                const Vector* bc = nullptr;
+                const sparse::DirectSolver* f = nullptr;
+                if (const sparse::Matrix* J = cache.resident_event_matrix(m, dt_use, &bc, &f)) wg.apply(out_x, m, *J);
+            }
             return true;
         }
         if (!nl_seg_valid || nl_seg_dt != dt_use
