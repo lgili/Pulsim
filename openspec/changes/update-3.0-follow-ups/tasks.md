@@ -2145,3 +2145,15 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   I(D)'s 1.9e-4 A (units mixed). Needs a volts floor from the loop's own closing current
   (|i_D| * h / C or |i| / G_nn of the loop's nodes), i.e. h or the matrix passed to
   `ReinitTracker::record` at its four call sites. Owner/coordinator decision.
+
+### Handover (wave 16, 2026-12-17)
+- Landed: 85ddddfa esdirk43 turn-off trigger (ratio on the ending conduction's peak OR commutation),
+  c17b2296 Newton factor reuse. Before-sweeps of all four engines: `.scratch/w16/b0_*.jsonl`.
+- Not landed: the review's priority loop-floor fix (see the line above: conflicts with the clamp
+  start test; patch + test in `.scratch/w16/`). The review's MEDIUM (21700fbb on a 100 V bus with a
+  bare 10 nF across the switch closing onto 1 uF || 100 Ohm, `review_2026-12-17e/work/e1.py circC`:
+  pwl files a second charge-less record and skips V's 1e-4 C, trbdf2 files none and reads
+  +4.78e-4 C; dsed exact; `v(bus)*i(V)` answers where it should refuse) and its test-quality note
+  (`_booked` subtracts the engine's own record charge: compare with the closed form) not started.
+- Not reached: requested LM on the Shockley buck (item 3), dsed sub-horizon bisection (item 4),
+  pwl start source share (item 5, strict xfail stays). Full suite on c17b2296: 10185 passed, 0 failed.
