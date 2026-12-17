@@ -4243,7 +4243,14 @@ void init_module(py::module_& m) {
             "no event-limit record (the fixed engine without the restart "
             "rule); empty: no restart step.")
         .def_property_readonly("interval_means",
-            [](const SimulationResult& r) -> py::object {
+            [](const py::object& self) -> py::object {
+                const auto& r = self.cast<const SimulationResult&>();
+                // the exact engine computes its means on this first read (wave 28)
+                if (r.interval_mean_t0.empty() && py::hasattr(self, "_interval_means_lazy")) {
+                    const py::object fill = self.attr("_interval_means_lazy");
+                    py::delattr(self, "_interval_means_lazy");
+                    fill(self);
+                }
                 const auto m = static_cast<py::ssize_t>(r.interval_mean_t0.size());
                 if (m == 0) return py::none();
                 const auto w = static_cast<py::ssize_t>(r.interval_mean_states.size()) / m;
@@ -4264,7 +4271,8 @@ void init_module(py::module_& m) {
             "Time means of the trajectory between two stored rows where the "
             "engine knows more than their chord: dict of arrays 't0', 't1' "
             "(two adjacent sample times) and 'states' (the mean state row "
-            "over [t0, t1]). esdirk43: its stage quadrature. res.avg / "
+            "over [t0, t1]). esdirk43: its stage quadrature; engine='exact': "
+            "its closed form, computed on this first read. res.avg / "
             "res.integral take them. None: the run stores none.")
         .def_property_readonly("switch_states_unsolved",
             [](const SimulationResult& r) -> py::object {

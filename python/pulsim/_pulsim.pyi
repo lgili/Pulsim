@@ -396,7 +396,7 @@ class SimulationResult:
     @property
     def interval_means(self) -> typing.Any:
         """
-        Time means of the trajectory between two stored rows where the engine knows more than their chord: dict of arrays 't0', 't1' (two adjacent sample times) and 'states' (the mean state row over [t0, t1]). esdirk43: its stage quadrature. res.avg / res.integral take them. None: the run stores none.
+        Time means of the trajectory between two stored rows where the engine knows more than their chord: dict of arrays 't0', 't1' (two adjacent sample times) and 'states' (the mean state row over [t0, t1]). esdirk43: its stage quadrature; engine='exact': its closed form, computed on this first read. res.avg / res.integral take them. None: the run stores none.
         """
     @property
     def kernel_tick_counts(self) -> list[int]:

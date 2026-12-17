@@ -74,3 +74,27 @@ def test_sine_driven_rc_closes_its_charge_balance():
     r = _sim(b, T)
     vc = np.asarray(r.v("c"))
     assert r.integral("i(R1)") == pytest.approx(C * (vc[-1] - vc[0]), rel=1e-6)
+
+
+def test_means_are_computed_on_first_read_and_free_the_result():
+    # wave 28: computing them in simulate() cost 1.25-1.50x its wall on four
+    # references; a run that never reads an average now pays a flag per row
+    import gc
+    import weakref
+    R, L, T = 1.0, 1e-3, 5e-3
+    b = p.CircuitBuilder()
+    b.add_voltage_source("V", "in", "gnd", 1.0)
+    b.add_resistor("R1", "in", "x", R)
+    b.add_inductor("L1", "x", "gnd", L)
+    r = _sim(b, T)
+    assert "_interval_means_lazy" in r.__dict__   # nothing computed yet
+    im = r.interval_means
+    assert im is not None and "_interval_means_lazy" not in r.__dict__
+    assert r.interval_means["states"].shape == im["states"].shape   # kept, not recomputed
+    tau = L / R
+    assert r.avg("i(L1)") == pytest.approx((1.0 - tau / T * (1.0 - math.exp(-T / tau))) / R, rel=1e-6)
+    r2 = _sim(b, T)   # unread: the pending computation does not keep the result alive
+    ref = weakref.ref(r2)
+    del r2
+    gc.collect()
+    assert ref() is None

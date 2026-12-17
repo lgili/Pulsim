@@ -37,6 +37,7 @@ reference scenarios.
 from __future__ import annotations
 
 import bisect as _bisect
+import functools
 import re
 import sys
 
@@ -556,6 +557,14 @@ def warn_gate_undersampled(native_res, who: str, where: str, remedy: str,
         UserWarning, stacklevel=stacklevel + 1)
 
 
+def _fill_interval_means(compute, t_start: float, res) -> None:
+    """res.interval_means' first read (wave 28): the closed-form means the
+    binding's ``compute`` returns, relabelled by ``t_start``."""
+    im = compute()
+    if im is not None:
+        res._set_interval_means(im["t0"] + t_start, im["t1"] + t_start, im["states"])
+
+
 def _result_from_native(native_res, t_start: float):
     """The result of a Bridge.11 run (``run_*_native_builder``). ``t_start``:
     the engine ran on its own clock from 0; every time it reports is
@@ -602,11 +611,12 @@ def _result_from_native(native_res, t_start: float):
     res.event_times = (None if et is None
                        else np.asarray(et) + float(t_start))
     res.event_types = native_res.get("event_types")
-    # the intervals' exact means, copied into the result; popped, since
-    # diagnostics['event_projections'] keeps native_res alive (a second copy)
-    im = native_res.pop("interval_means", None)
-    if im is not None:
-        res._set_interval_means(im["t0"] + float(t_start), im["t1"] + float(t_start), im["states"])
+    # the intervals' exact means, computed on the first read of res.interval_means
+    # (res.avg / res.integral); popped, since diagnostics['event_projections'] keeps
+    # native_res alive
+    lz = native_res.pop("interval_means", None)
+    if lz is not None:
+        res._interval_means_lazy = functools.partial(_fill_interval_means, lz, float(t_start))
     res.diagnostics = {}
     for key in ("mode_shadow", "mode_selection", "mode_guard", "gauge_nodes"):
         if key in native_res:
