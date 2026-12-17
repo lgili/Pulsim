@@ -2518,3 +2518,51 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   cl_boost_pi 1.008, half_bridge_transformer_dc 1.004, synchronous_flyback 0.997 (vsi 1.038 on
   identical steps, 33 ms runs); steps identical except active_clamp_forward 34042/5329 ->
   34022/5301 accepted/rejected.
+
+### Handover (wave 25, 2026-12-17)
+- Landed: 885d9c48 (item 1), 34ca270d (item 3a + coordinator's l5 a/b), 8465b853 (item 5), plus
+  this docs commit.
+- Item 1 (abort hint): the lost-path test now reads the step-start state. A branch joins the held
+  group unless it drops more than the bound; capacitors and voltage sources always join, inductors
+  and current sources never. Boost with 5 A in L (sw 300.8 V, held by the conducting diode): hint
+  YES -> no. ll11 + 1 GOhm mid or res -> ground: hint no -> YES (both integrators). The ll11 test
+  fails if the run finishes and gains the 1 GOhm case. The k10 "cut" variants (plain, 1 GOhm,
+  1 pF, 0 A source) finish without an abort, so no hint is graded there; MOSFET/IGBT naming added
+  but untested (k10's MOSFET variant calls add_mosfet_level1 with a keyword it does not take).
+- [ ] Item 2 (trbdf2 right-limit i(V) after a source closure): NOT fixed. Re-measured at HEAD on
+  test_bus_books_a_small_jump_into_the_held_capacitor's circuit: right_limit_states i(V) =
+  1.2e-7, -1.5e-5, -2.4e-7, 0 A at delta 0, 1e-4, 1, 100 V (trbdf2), not 0.5-1.3 mA (the
+  docstring's wave-20 numbers are stale); truth ~1e-13 A; integral i(V) within 1e-14 C of the
+  closed form. Mechanism (reasoned, not printed): i(V) there is an index-2 current (a capacitor
+  in a loop with the source through the closed switch) read from a femtosecond BE solve, where
+  any ulp of voltage inconsistency is C/h_p * ulp. A projection re-solve does not cure it (the
+  source row forces dv = V - v exactly, again / h_p). Needs a derivative-level (index-reduced)
+  right-limit current, or a right-limit row that takes source currents from the next step.
+- [~] Item 3: (a) sources inside a floating block are now updated (34ca270d): 0 V sense source
+  n -> m: 697 uA / 3.05 mA -> <= 4.6e-19 A; source + inductor to ground: 3.5 / 21.5 uA ->
+  <= 2.3e-17 A (trbdf2 / esdirk43). (b) refused case (blocks joined by an inductor, k8): NOT
+  fixed, two attempts. Attempt 1: lift the refusal -> k8 1691 V / 2.16 mA -> 309 V (default) and
+  KCL 1.2e-8 A, but test_trbdf2_islands_the_rule_refuses_take_the_cut_set_correction[two] fails
+  10 of 61 fuzz draws (Ci loses 3-5 mV). Printed cause (seed 8): a landing probe at the pulse
+  edge, h = 1.345e-15 s, raw solve common mode alpha = 1.1e8 V; the probe row's Ci companion
+  current reads -7378 A (2C/h * 9e-8 V of difference) and the next 4 ns step integrates it
+  (-5.2 mV). Attempt 2: one refinement from the shifted state: no change (refine applied, the
+  difference stayed 99.99999991059 V), so the 9e-8 V sits in the solve's right-hand side /
+  history, not in the shift's round-off. Reverted; the refusal stands. Next: find which slot
+  carries the 9e-8 V into the probe's RHS (print the Ci history entry before the probe solve).
+- [ ] Item 4: not reached. k2 s17 (17 bridges, default tol) at HEAD: 0 rows above 300 V, max
+  |v(n)| row has 168 V on the x nodes (the review's 51.7 kV on 51 rows not reproduced here; not
+  traced which commit changed it). esdirk43 ten-bridge fuzz not run.
+- Item 5 (ll16 + requested LM): a requested-LM solve that spends its budget damped is retaken
+  plain from its start state (as its floor already was). Aborts at 4.7534e-5 s (trbdf2) and
+  2.0834e-5 s (esdirk43) -> both finish with the plain run's row counts (8046 / 7631). The other
+  7 LM references not re-run.
+- Item 6 and the coordinator's l4 grind-docstring note: not reached.
+- Coordinator's Windows CI fix: f6f532bd (grind test asserts > 50,000 rows and the last 50,000
+  advancing < 1e-4 of the span; Windows had 187,082 rows, macOS 400,017; docstring says what is
+  measured). Fuzz 0..60: 61/61.
+- Checks after the last code change (8465b853; f6f532bd is test-only): full build; ctest
+  1161/1161; full pytest 10317 passed, 0 failed (161 skipped, 60 xfailed, 5 xpassed; run before
+  f6f532bd, whose test was then fuzzed alone); ruff clean; no raw __attribute__ added.
+- Readings vs base_832ecd52: trbdf2 the same 4 active_clamp_forward readings as wave 24 (same
+  values), esdirk43 0 moved; ll11 aborts as in the base. Cost not measured.

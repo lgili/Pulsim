@@ -6,6 +6,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed (wave 25)
+- The abort hint "an inductor current lost its path" is now judged on the step-start state: a branch that drops more than the bound no longer counts as a path (a 1 GΩ bleed from an LLC's mid node silenced it), capacitors and voltage sources always do (a boost started with 5 A in its inductor, its switch node one diode drop above a 300 V output, got the hint), inductors and current sources never do; open MOSFETs and IGBTs are named too.
+- `engine='trbdf2'` (both integrators): the floating-group common-mode correction now also updates voltage sources inside a group it moves (a 0 V sense source before a 1 MΩ return read 697 µA / 3.05 mA off the resistor's 161 µA on trbdf2 / esdirk43; a source between the return and an inductor to ground 3.5 / 21.5 µA); now ≤ 2.3e-17 A.
+- `enable_newton_lm=True`: a requested-LM solve that spends its iteration budget damped is retaken as a plain Newton solve from its start state before the step fails (ll16 aborted at 4.75e-5 s on trbdf2 and 2.08e-5 s on esdirk43; it now runs with the plain run's rows).
+
 ### Fixed (wave 24)
 - `engine='trbdf2'` (both integrators): at a DCM diode turn-off the zero-time probe could reflect the old inductor voltage above the supply rail (24.78 V on a 24 V buck) and switch the MOSFET's body diode on and off at the same instant; such a flip is now held unless a backward-Euler twin of the probe agrees. The recorder's event rows at those turn-offs are still the probe (up to 18 V off v(vout)); `result.right_limit_states` reads v(sw) = v(vout).
 - `engine='trbdf2'`: the floating-group common-mode correction of wave 23 now updates the currents of voltage sources on the grounded side (a 1 MΩ return through a 0 V source read its current 83 µA off the resistor's).
