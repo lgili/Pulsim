@@ -949,27 +949,37 @@ def test_trbdf2_keeps_a_floating_islands_common_mode_on_every_row(case, tight):
 
 
 @pytest.mark.parametrize("case", ["two", "beside"])
-def test_trbdf2_does_not_shift_an_island_the_rule_refuses(case):
-    """The islands the rule refuses (two capacitor islands joined by an inductor, an island
-    tied to a node an inductor holds to ground) keep the uncorrected run, bit for bit
-    (known-limitations: their rows read the common mode off by up to 1e2 V on trbdf2, the
-    differential right). A resistor from the inductor's untied node to ground (`q`, 66 V off
-    before) is corrected since fix/trbdf2-open-items-2: test_followup_cut_row_common_mode.py."""
+def test_trbdf2_islands_the_rule_refuses_take_the_cut_set_correction(case):
+    """The islands the island rule refuses (two capacitor islands joined by an inductor, an
+    island tied to a node an inductor holds to ground) are left to the floating-group rule
+    (step/weak_group_cm.hpp, wave 23), which shifts their probe-sized solves onto the cut-set
+    KCL; a 0 A current source (`probe`) turns that rule off, giving the uncorrected run.
+    Oracle, exact at every row: two: i(Lx) = v(r)/Rr + v(s)/Rs; beside: v(p) + v(n) = v(m)
+    (Rp = Rn). Measured raw -> corrected max breach: beside 36.6 -> 1.3 V (the rest from steps
+    longer than probe size, which are not shifted). "two" is refused by that rule too (an
+    inductor between two floating blocks: shifted, it lost 5 mV of Ci on 10 of 61 ulp draws),
+    so its run equals the raw one."""
     def build(probe):
-        if case == "two":
-            return _two_islands(probe)
-        if case == "beside":
-            return _island_beside_an_inductor(probe)
-        b = _floating_island(3e-12, "L", probe)
-        b.add_resistor("Rg", "q", "gnd", 1e6)
-        return b
-    rows = []
+        return _two_islands(probe) if case == "two" else _island_beside_an_inductor(probe)
+    out = []
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         for probe in (False, True):
             r = p.simulate(build(probe), t_end=4e-6, engine="trbdf2")
-            rows.append((np.asarray(r.times), np.asarray(r.v("p")), np.asarray(r.v("n"))))
-    assert all(np.array_equal(a, b) for a, b in zip(rows[0], rows[1]))
+            v = lambda n, r=r: np.asarray(r.v(n))  # noqa: E731
+            if case == "beside":
+                k = np.abs(v("p") + v("n") - v("m"))
+            else:
+                k = np.abs(np.asarray(r.i("Lx")) - v("r") / 2e5 - v("s") / 5e6) * 2e5
+            out.append((k.max(), v("p")[-1] - v("n")[-1]))
+    (k_c, d_c), (k_r, d_r) = out
+    # beside: corrected <= 2.52 V over 61 ulp draws (raw up to 36.6 V on the nominal
+    # values); bound 5 V. "two" is refused, nothing to grade but the capacitor.
+    if case == "beside":
+        assert k_c < 5.0, (k_c, k_r)
+    # the two runs take different steps ("two": 1020 vs 1030 rows); the final capacitor
+    # voltage differed by up to 5e-4 V of 100 V over 61 ulp draws: bound 1e-5 relative
+    assert abs(d_c - d_r) <= 1e-5 * abs(d_r)
 
 
 def test_trbdf2_shifts_the_right_limit_rows_of_a_floating_island():

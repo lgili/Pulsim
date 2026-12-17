@@ -136,6 +136,10 @@ struct WeakGroupCM {
         for (const auto& d : inds) {
             const Index ka = bk(d.a), kb = bk(d.b);
             if (ka == kb) continue;
+            // shortcut: an inductor between two floating blocks is refused (no shift): two
+            // capacitor islands joined by 1 mH lost 5 mV of a 2 mF capacitor's 100 V over 4 us
+            // on 10 of 61 ulp draws once shifted (cause not found); upgrade after diagnosing it.
+            if (ka >= 0 && kb >= 0) return 0;
             const Real z = J.coeff(d.iv, d.iv);
             const Real ca = d.a >= 0 ? J.coeff(d.iv, d.a) : Real{0}, cb = d.b >= 0 ? J.coeff(d.iv, d.b) : Real{0};
             for (const Index v : {d.a, d.b}) {
