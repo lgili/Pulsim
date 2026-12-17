@@ -2176,3 +2176,6 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   -4.0e-6 -> -1.04e-4, trbdf2 +4.78e-4 -> -1.04e-4 (rel 1e-9), dsed unchanged; v(bus)*i(V) right on
   all three. `_booked` replaced by a closed-form START_Q table (and the records' charges checked
   against it). Readings trbdf2, esdirk43, pwl: 0 moved. Fuzz 0..60: 0 failures.
+- [x] (5) pwl start source share (strict xfail): the same fault as (2), the start's ideal fast
+  record without charges; cured by 712785b1. i(V) -5.05e-6 -> -1.505e-5 C (closed form); xfail
+  and the pwl skip in the start comparison removed. Fuzz 0..60: 0 failures.
