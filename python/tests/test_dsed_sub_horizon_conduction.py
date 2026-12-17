@@ -48,14 +48,7 @@ def test_dsed_keeps_sub_horizon_conduction(tc):
     assert not [q for q in r.reinit_records if q.kind == "cut_set"]
 
 
-def test_forward_gate_off_energy_balance_holds():
-    """forward_converter.yaml: the guard still repairs D_fw's turn-on at each gate-off (it
-    enters ON with reverse current at its right limit, 8e-8 V of signal), so the split stays
-    D_rect 1.652 W (trbdf2 converged on the same finite-g_off circuit, rtol 1e-7 / 1e-9: 1.1213
-    W). Without that right-limit check D_rect fell to 1.273 W, but the same freedom left ten
-    paralleled bridges with Db4a..Db7a ON at -1.08e-6 A (law check refusal). The total closes
-    either way: source - load - stored change = every loss, impulses included, 8.162 W for
-    SW + D_rect."""
+def _forward_dsed():
     pytest.importorskip("yaml")
     import sys
     from pathlib import Path
@@ -69,6 +62,43 @@ def test_forward_gate_off_energy_balance_holds():
         b, sfn, _ = case.build()
         r = p.simulate(b, case.t_end, engine="dsed", switch_fn=sfn)
     L = {e["name"]: e for e in p.device_loss_summary(b, r)}
-    P = {k: (v["E_total"] + v.get("E_impulse_total", 0.0)) / case.t_end for k, v in L.items() if "E_total" in v}
-    assert P["SW"] + P["D_rect"] == pytest.approx(8.1623, abs=2e-3)   # the balance, both builds
-    assert abs(P["D_rect"] - 1.1213) < 0.6   # 0.53 today: the open split
+    P = {k: (v["E_total"] + v.get("E_impulse_total", 0.0)) / case.t_end
+         for k, v in L.items() if "E_total" in v}
+    return r, P, case.t_end
+
+
+def test_forward_gate_off_energy_balance_holds():
+    """forward_converter.yaml on dsed: source - load - stored change, computed from the
+    run (24 V x the source's charge, v(out)^2 / 5 Ohm, C_o, L_o and the coupled pair's
+    1/2 i^T L i at t_end), equals every booked loss (SW, D_rect, D_fw, R_st, impulses
+    included). Measured 8.17660 W against 8.17690 W (3.6e-5 relative); band 1e-3 W, about
+    the trapezoid of v(out)^2 over dsed's samples (v(out) ripple within a sample)."""
+    r, P, T = _forward_dsed()
+    e_in = -24.0 * r.integral("i(Vin)")
+    e_load = r.integral("v(out)*v(out)") / 5.0
+    end = {k: float(np.asarray(f)[-1]) for k, f in (("vo", r.v("out")), ("il", r.i("L_o")),
+                                                   ("ip", r.i("T1.p")), ("is", r.i("T1.s")))}
+    lm = 200e-6
+    w_end = (0.5 * 100e-6 * end["vo"] ** 2 + 0.5 * 47e-6 * end["il"] ** 2
+             + 0.5 * lm * (end["ip"] ** 2 + end["is"] ** 2) + 0.95 * lm * end["ip"] * end["is"])
+    balance = (e_in - e_load - w_end) / T
+    assert P["SW"] + P["D_rect"] + P["D_fw"] + P["R_st"] == pytest.approx(balance, abs=1e-3)
+
+
+def test_forward_gate_off_books_no_cut_for_d_fw_leakage():
+    """At each gate-off D_fw enters ON carrying its own OFF leakage (1e-6 S x 18.11 V =
+    1.81e-5 A, carried through the edge by the inductors). dsed's judge read that reverse
+    current as a wrong entry and repaired the mode 94 times; the repaired mode cut both
+    windings (7.3e-5 J per period, booked to SW) and D_rect read 1.652 W. Now the only
+    records are D_rect's own leakage collapse at its turn-off, one per period."""
+    r, P, _ = _forward_dsed()
+    assert {tuple(sorted(z.devices)) for z in r.reinit_records} == {("D_rect",)}
+    assert len(r.reinit_records) == 100
+
+
+@pytest.mark.xfail(strict=False, reason="dsed D_rect reads 1.273 W where trbdf2 converged "
+                   "(rtol 1e-7 / 1e-9) on the same finite-g_off circuit reads 1.1213 W; "
+                   "it read 1.652 W before the D_fw leakage fix; the rest is not traced")
+def test_forward_d_rect_loss_matches_the_converged_trbdf2():
+    _, P, _ = _forward_dsed()
+    assert abs(P["D_rect"] - 1.1213) < 0.01
