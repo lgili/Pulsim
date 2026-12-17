@@ -7,7 +7,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Fixed (wave 24)
-- `engine='trbdf2'` (both integrators): at a DCM diode turn-off the zero-time probe could reflect the old inductor voltage above the supply rail (24.78 V on a 24 V buck) and switch the MOSFET's body diode on and off at the same instant; such a flip is now held unless a backward-Euler twin of the probe agrees. The recorded event rows (`Recorder(event_rows=True)`) at those turn-offs read the right limit (v(sw) = v(vout), as the exact engine) instead of a probe 18 V off.
+- `engine='trbdf2'` (both integrators): at a DCM diode turn-off the zero-time probe could reflect the old inductor voltage above the supply rail (24.78 V on a 24 V buck) and switch the MOSFET's body diode on and off at the same instant; such a flip is now held unless a backward-Euler twin of the probe agrees. The recorder's event rows at those turn-offs are still the probe (up to 18 V off v(vout)); `result.right_limit_states` reads v(sw) = v(vout).
 - `engine='trbdf2'`: the floating-group common-mode correction of wave 23 now updates the currents of voltage sources on the grounded side (a 1 MΩ return through a 0 V source read its current 83 µA off the resistor's).
 
 ### Fixed (wave 23)
