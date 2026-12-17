@@ -1088,6 +1088,12 @@ queue. Items sourced only to the state log are re-measured first; no cause is st
   (`test_trbdf2_commutation_resolution.py::test_esdirk43_is_exempt` pins that the test is
   off there). Known-limitations section added. A fix would test ESDIRK43's own stage values
   against the step's dense output. Open (C++) Re-measured 2026-12-17: worst Q1 edge +544.5 %, whole run +26.8 %.
+  Re-measured after waves 26-29 (8d27fc7e): the same, +544.5 % / +26.84 % (per edge +444 / +34 / +542 %
+  ...), not cured. Cause measured: the 100 ns turn-on ramp (300-400 ns) is crossed by ONE accepted step,
+  321 -> 400 ns, v(sw) 0 -> 398 V inside it (TR-BDF2: 69 rows in that edge window, esdirk43: 14);
+  rtol 1e-6 gives the same rows (+444.2 %), so the embedded estimate carries no signal for the
+  capacitance-free node; a dt = 1e-9 cap gives +0.8 % / +1.9 % / whole +0.14 %. The loss reading
+  is not the cause (the IGBT is nonlinear: line on the rows, no interval mean).
 - [x] 13.21 (2026-12-11) `test_lcp_bridges_on_trbdf2[bridge1_vf07]` and
   `test_lcp_bridge_turn_ons_are_decided_once...[bridge1_vf07]` failed on every Linux and
   Windows CI job (mask_cycles 1, cached_sites 2). Measured on the Mac with ulp draws of C
@@ -2673,3 +2679,41 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   the chord errors no longer cancel. Fix = store a mean on those steps (C++): NOT done.
   llc_half_bridge_zvs S_hi:P_avg is 0.80 W on esdirk43 vs 0.00147 W on pwl, before and after: an
   esdirk43 defect independent of wave 28, not investigated.
+
+### Handover (wave 29, 2026-12-17)
+- [x] 1 (llc_half_bridge_zvs S_hi 0.80 W esdirk43 vs 0.0015 W pwl): no engine defect, a bookkeeping
+  difference. At t = 0 S_hi closes on Coss_hi = 400 V / Coss_lo = 0 V: 2 x 1/2 C V^2 = 32 uJ
+  (0.800 W over 40 us). pwl books it as a capacitor_loop record (E_impulse_total 3.2000e-5 J,
+  P_impulse_avg 0.8002 W, outside P_avg); dsed as start_projection (32 uJ, booked to no device
+  by design); trbdf2 / esdirk43 resolve the 0.4 ps RC in time, so it sits in P_avg. Totals:
+  pwl 0.801669, pwl dt/50 0.801469, esdirk43 0.800159, trbdf2 0.800719 W; energy balance closes
+  on every engine. esdirk43's -0.16 % is the seeded run's unsolved row 0: the summary starts at
+  t[1] = 4e-16 s and leaves out [0, 4e-16] (6.39e-8 J of the spike, exact 6.394e-8; documented
+  solved_part rule; t_window_start still reports 0.0, not t[1] as the docstring says). No commit.
+- [x] 2 (51ef5bf8): the step after each turn-on edge starts at the edge, its row interval at the
+  post-edge probe row ~1 ps later (> the 1e-6 h window), so it stored no mean. A probe row up to
+  1e-3 h after the step start now takes the step's mean minus the sliver (held at the probe row).
+  chopper_with_rc_snubber: uncovered 21 -> 14, snubber charge error 1.17e-7 -> 9e-12 C, avg
+  i(Rsn) 7.8e-5 -> -4.92e-7 A (truth -4.9e-7). Left as the line, by kind: the edges' sliver
+  intervals (gate edge -> probe row / jump-step end, ~1e-12 s, 1e-8 of T: one probe solve, no
+  stages); interpolated and SDIRK restart landings (ACF 106 intervals, 9.2e-3 of T: no ESDIRK
+  stages; a trapezoidal landing's own quadrature is the chord). ACF intervals from probe rows
+  104 -> 24 (1.0e-3 -> 2e-6 of T); avg i(T1.p) vs pwl 5 ns -5.0e-5 of its rms (the engine's own
+  sample error at default tolerance, wave 27). Test fails without (7 uncovered, 1.17e-7 C).
+- [x] 3 (8d27fc7e + f404785b): after an esdirk43 in-loop run, each window / period gets the
+  means' correction (stored pass with means minus without; rms by mean squares), per probe, only
+  where the feed's line equals the stored rows' line (a decimated run's does not) and the stored
+  pass can read the probe (capacitor i()/p() are loop-only: left as the line). a11: 23.824962 ->
+  23.999384 V (= res.avg). Windowed loss summaries do NOT share this code and still read the line
+  (llc esdirk43 S_hi [0, 2e-8] 3.2609e-5 J vs whole-run 3.2006e-5): not done.
+- [ ] 4 (13.20): not cured, +544.5 % / +26.84 %; cause measured (see 13.20): one step crosses the
+  100 ns ramp; rtol 1e-6 same rows; dt 1e-9 cures. No fix (C++ stage test).
+- [ ] 5 (ten bridges fuzz): not reached; nominal draw only: 0 of 60 diodes turned off above 50 mA.
+- Checks after f404785b (last code change; C++ last changed 51ef5bf8): full build -j1, ctest
+  1161/1161, ruff + openspec 60/60 + no raw __attribute__; full pytest at 8d27fc7e: 5 failed
+  (caused by 8d27fc7e, fixed in f404785b, 116 passed in those files), re-run after f404785b:
+  10342 passed, 0 failed (161 skipped, 60 xfailed, 5 xpassed). Fuzz 0..60: both new tests 61/61. Readings vs base_5813a3ee: trbdf2 / pwl / dsed 0 moved; esdirk43 184 in 22 refs (the
+  probe-row means): 167 toward dsed, 14 away (rectifier diode losses 1e-5 rel on both sides of
+  dsed; ACF rms v(n_lo) 13.388 -> 13.3945, dsed 13.3906), 3 no ref. Wall ratio vs base (single
+  sweep): esdirk43 0.96-1.01 on 4 refs (total 1.02), trbdf2 1.00-1.09 (rows identical: noise),
+  pwl 1.00. Stubs --check not run (no binding change).

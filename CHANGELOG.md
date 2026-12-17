@@ -6,6 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed (wave 29)
+- `integrator='esdirk43'`: the step after a turn-on gate edge stores its interval mean too (its row interval starts at the post-edge probe row ~1 ps after the step; the probe's sliver is cut out of the mean). chopper_with_rc_snubber avg snubber-resistor current 7.8e-5 -> -4.92e-7 A (truth -4.9e-7; charge balance 1.17e-7 -> 9e-12 C).
+- `integrator='esdirk43'`: an in-loop `Recorder(windows=..., period=...)` now reads the interval means as `res.avg` does (it integrated the line between steps: 23.825 V where `res.avg` reads 23.999384 V; now 23.999384). Plain trbdf2 and `store_every > 1` runs unchanged.
+
 ### Fixed (wave 28)
 - `engine='exact'`: the interval means are computed on the first read of `res.interval_means` (`res.avg` / `res.integral` / `res.rms`), not inside `simulate()`: its wall time is back to the run without them (it was 1.25-1.50x on four references); an unread result holds about 0.3-3 MB more, a read one the means as before.
 - `res.rms` (esdirk43, exact): an affine reading on an interval with a mean is the quadratic through its two ends and that mean, O(h^4) where the line was O(h^2): closed-form RMS of an RC step esdirk43 (24 rows) +4.5e-3 -> +3.2e-6, dsed +9.5e-6 -> +6.6e-11.
