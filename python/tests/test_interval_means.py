@@ -88,3 +88,35 @@ def test_esdirk43_diode_landings_carry_their_mean():
     # KCL at the output on the method's own quadrature: ∫i_D = C Δv + ∫i_R
     v = np.asarray(r.v("out"))
     assert r.integral("i(D)") == pytest.approx(100e-6 * (v[-1] - v[0]) + r.integral("i(R)"), rel=1e-6)
+
+
+@pytest.mark.parametrize("engine", ["esdirk43", "dsed"])
+def test_rms_reads_the_quadratic_through_the_interval_mean(engine):
+    # wave 28: on an interval with a mean the reading is the quadratic through
+    # its two ends and that mean (error O(h^3), zero mean), so a square's mean
+    # is O(h^4) off where the line's is O(h^2). Closed-form RMS of an RC and an
+    # RL step: the line read esdirk43 (rtol 1e-3, 24 rows) +4.5e-3 / -7.3e-4,
+    # dsed +9.5e-6 / -6.7e-6; the quadratic +3.2e-6 / +4.9e-7, 7e-11 / 1e-11
+    # (esdirk43's is its run's own start error: its avg is as far off)
+    import math
+    kw = (dict(engine="dsed") if engine == "dsed" else
+          dict(engine="trbdf2", integrator="esdirk43", rtol=1e-3))
+    tol = 1e-8 if engine == "dsed" else 3e-5
+    R = 10.0
+    for C, L in ((1e-6, None), (None, 1e-4)):
+        b = p.CircuitBuilder()
+        b.add_voltage_source("V", "in", "gnd", 1.0)
+        b.add_resistor("R1", "in", "x", R)
+        if C:
+            b.add_capacitor("C1", "x", "gnd", C)
+        else:
+            b.add_inductor("L1", "x", "gnd", L)
+        tau = R * C if C else L / R
+        T = 5 * tau
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            r = p.simulate(b, T, **kw, **({} if engine == "dsed" else dict(dt=T / 20)))
+        e1 = tau / T * (1 - math.exp(-T / tau))
+        e2 = tau / (2 * T) * (1 - math.exp(-2 * T / tau))
+        exact = math.sqrt(e2 if C else 1 - 2 * e1 + e2) / R
+        assert r.rms("i(R1)") == pytest.approx(exact, rel=tol)
