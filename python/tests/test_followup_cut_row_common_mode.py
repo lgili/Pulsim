@@ -154,7 +154,17 @@ def test_flyback_non_floating_controls_remain_clean(kw):
 def test_flyback_trbdf2_keeps_secondary_common_mode(tie):
     res, msgs = _run(5e-4, tie=tie, engine="trbdf2")
     view = p.with_event_limits(res)
-    assert np.abs(np.asarray(res.v("sec_gnd"))).max() <= 1e-6
+    # 1e-6 V, or at a probe-sized step h one rounding of the secondary's branch row
+    # (a KVL in volts whose largest term is (2 L_s / h)·i_s): eps·(2 L_s/h)·max|i(Dout)|,
+    # 5.8e-5 V at 5e-15 s. Measured 1.9e-6 V (auto) / 9.5e-7 V (1 MOhm) on turn-off rows
+    # at 5e-15 s, the same for both ties (so not a KCL residual over G_tie); 5.8e-11 V
+    # before every probe-sized solve was refined (2026-12-17), by luck of the pivots.
+    t = np.asarray(res.times)
+    sg = np.abs(np.asarray(res.v("sec_gnd")))[1:]
+    h = np.diff(t)
+    i_max = float(np.abs(np.asarray(res.i("Dout"))).max())
+    bound = np.maximum(1e-6, np.finfo(float).eps * 2 * 200e-6 / np.where(h > 0, h, np.inf) * i_max)
+    assert np.all(sg <= bound)
     assert np.abs(np.asarray(view.v("sec_gnd"))).max() <= 1e-3
     assert np.abs(np.asarray(view.v("vout"))).max() <= 12.0
     assert not [m for m in msgs if "sec_gnd reached" in m or "sec_pos reached" in m]

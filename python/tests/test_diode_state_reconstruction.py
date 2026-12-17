@@ -327,10 +327,13 @@ def test_the_v_th_0_engine_defect_is_reported_not_hidden():
     _, r, summary, _, msgs = _run_bridge(0.0, "auto")
     i_src_peak = float(np.abs(np.asarray(r.i("Vac"))).max())
     assert _entry(summary, "BR__D1")["i_peak"] <= i_src_peak * (1 + 1e-9)
-    if any(_diode_state.diode_state_traces(_bridge(0.0), r)[bid]
-           .n_rule_violations for bid in (2, 4)):
-        assert any("BR__D1" in m and "commutation rule forbids" in m
-                   for m in msgs), msgs
+    # which diode the sliding mode leaves in a forbidden state follows the round-off
+    # (D1 on 3 samples before 2026-12-17's probe-solve refinement, D3 on 2 after):
+    # every one that has a violation is named, and no other
+    traces = _diode_state.diode_state_traces(_bridge(0.0), r)
+    for bid, name in zip((2, 3, 4, 5), DIODES):
+        named = any(f"'{name}'" in m and "commutation rule forbids" in m for m in msgs)
+        assert named == (traces[bid].n_rule_violations > 0), (name, msgs)
 
 
 # ---------------------------------------------------------------------
