@@ -602,7 +602,9 @@ def _result_from_native(native_res, t_start: float):
     res.event_times = (None if et is None
                        else np.asarray(et) + float(t_start))
     res.event_types = native_res.get("event_types")
-    im = native_res.get("interval_means")   # the uncertified intervals' exact means
+    # the intervals' exact means, copied into the result; popped, since
+    # diagnostics['event_projections'] keeps native_res alive (a second copy)
+    im = native_res.pop("interval_means", None)
     if im is not None:
         res._set_interval_means(im["t0"] + float(t_start), im["t1"] + float(t_start), im["states"])
     res.diagnostics = {}

@@ -64,7 +64,15 @@ def test_measures_equal_time_average_on_the_same_samples(eng):
     w = with_right_limits(quadrature_limits_view(res, len(res.times)) or res)
     t = np.asarray(w.times)
     v = np.asarray(w.v("dp")) - np.asarray(w.v("dn"))
-    assert got == pytest.approx(p.time_average(t, v, a, b), rel=1e-12)
+    if eng == "exact":
+        # wave 27: the exact engine's avg takes each interval's closed-form
+        # mean, as its in-loop recorder does (two sums of one closed form: 1e-15
+        # apart here; the stored rows' chord is 8e-9 off)
+        rec = p.Recorder("w", ["v(dp,dn)"], keep="none", windows=[(a, b)])
+        ref = p.simulate(_rectifier(), t_end=40e-3, **kw, recorders=[rec]).recorded["w"]
+        assert got == pytest.approx(ref.windows["v(dp,dn)"]["avg"][0], rel=1e-9)
+    else:
+        assert got == pytest.approx(p.time_average(t, v, a, b), rel=1e-12)
     tr, vr = t, v
     if eng.startswith("pwl") and getattr(res, "quadrature_starts", None) is None:
         # a step that flips a diode (no restart rule) is its midpoint jump
@@ -81,8 +89,9 @@ def test_measures_equal_time_average_on_the_same_samples(eng):
     lo, hi = res.minmax("v(dp,dn)", a, b)
     assert lo <= got <= hi and hi == pytest.approx(100.0, rel=1e-3)
     # whole-run defaults, and at(): a sample is itself, mid-step is linear
-    assert res.avg("v(dp,dn)") == pytest.approx(
-        p.time_average(t, v), rel=1e-12)
+    if eng != "exact":   # (the exact engine's means: checked above)
+        assert res.avg("v(dp,dn)") == pytest.approx(
+            p.time_average(t, v), rel=1e-12)
     traw = np.asarray(res.times)
     # release: a sample that is not an event row (an event row reads its right
     # limit: the middle sample of the pwl run is the commutation at 20 ms)

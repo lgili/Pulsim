@@ -6,6 +6,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed (wave 27)
+- `engine='exact'`: `res.avg` / `res.integral` (and `time_average`) now take each stored interval's exact mean (the mode's closed form from the row before; Gauss-Legendre for the sources' share) instead of the line between rows, stored in `result.interval_means` (one full row + 2 doubles per stored row: about twice the stored states). A 1.6 GHz ring past the output rule's sample cap read 2590.35 V for 24 V (now 23.999999976, flux oracle 23.999999976); smooth circuits move by a few 1e-6 toward their closed form (RL step 4.9e-6 off, now 1e-15). Readings affine in the state only; `res.rms`, `p()` and the loss summary keep the line. Tier-4 (Krylov) modes keep the line.
+- `engine='trbdf2'` (both integrators), `store_every > 1`: each kept interval now stores its mean over the full run's steps (esdirk43's stage means, else the full run's line), so `res.avg` / `res.integral` read the undecimated run (a switched node read 17.06 V on esdirk43 and 23.81 V on trbdf2 at `store_every=10` for 23.9994 / 23.9984 V).
+- `integrator='esdirk43'`: a diode landing step stores its stage mean too (active_clamp_forward: the intervals read as a line fall from 780 to 365).
+- `res.avg`'s docstring no longer calls an in-loop `Recorder` window "the exact average": on trbdf2 / esdirk43 that window integrates the line between steps (23.825 V where `res.avg` reads 23.9994 V); it is exact on `engine='exact'`.
+
 ### Fixed (wave 26)
 - `engine='trbdf2', integrator='esdirk43'`: `res.avg` / `res.integral` (and `time_average(res, probe)`) now take each accepted step's own stage quadrature instead of the straight line between its long steps: the run stores the step means in the new `result.interval_means` (about (n + 2) / n of the stored states' memory). A switched node's average read 23.825 V for 23.9994 V (the flux oracle; now equal to 1e-13), and active_clamp_forward's transformer secondary volt-second residual falls from 0.122 V to 0.0015 V (primary 0.19 V to 0.003 V). Readings affine in the state only; `res.rms` and the loss summary still use the line. Plain trbdf2 is unchanged.
 - `engine='trbdf2'` (both integrators): a voltage source inside a floating group read its current off when written the other way round (m -> n before a 1 MΩ return: 40 µA / 455 µA off on trbdf2 / esdirk43); now ≤ 4.4e-19 A either way.

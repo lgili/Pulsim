@@ -2599,3 +2599,26 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   the 1000 MB floor), so no full ctest, full pytest, readings sweep or cost ratio after these
   commits. The extension was built after the last code change; gate_core at c5d51877 was green.
   Stubs --check not run (binding surface changed: interval_means, lm_plain_retakes).
+
+### Handover (wave 27, 2026-12-17)
+- [x] 1 (dsed exact averages, f4ce1a3b): every stored row interval whose start row's flow is the
+  interval's and lands on the stored left limit (1e-9) gets its closed-form mean
+  (x̄ = φ1(Ah)x + hφ2(Ah)(b + c0) + h²φ3(Ah)c1; tier 2 by the augmented exponential; tier 4 none),
+  recovered to the full row by 3-point Gauss-Legendre, filled into result.interval_mean_* in the
+  bindings (interval_means_into); the scheduler is untouched. lr_spike avg v(d) 2590.35 ->
+  23.999999976 (flux 23.999999976); opencap rel 3.7e-6 -> 3e-14; RL step 4.9e-6 -> 1e-15; sine RC
+  charge balance 5.2e-6 -> 6e-15 (test_dsed_interval_means.py, fuzz 61/61). Memory: one full row
+  + 2 doubles per stored row (about 2x the stored states). Every means-covered interval moves by
+  up to the output tolerance: dsed readings in the sweep move (graded on closed forms above).
+- [x] Review gap 3 (store_every, 11c5b9da): decimate_accepted merges the full run's means (or its
+  line from each right limit) time-weighted into each kept interval. opencap avg v(d) at
+  store_every 10: esdirk43 17.0647 -> 23.999384, trbdf2 23.8119 -> 23.998378 (= store_every 1).
+- [x] Review gap 2 (62339da0): the in-loop Recorder window on trbdf2/esdirk43 still integrates the
+  line (23.824962 vs res.avg 23.999384); NOT made to agree (C++ feed); res.avg docstring corrected.
+- [ ] 2 partial (d8cb3aef): ESDIRK landing steps store their stage mean (ACF uncovered intervals
+  780 -> 365, their error -1.22e-4 -> -6.2e-5 of T; rectifier 5-6 of 6 landings covered over fuzz).
+  Still uncovered: interpolated landings, SDIRK restart landings, probe rows. NOT done: rms and the
+  loss summary (mean of the square / products per step: needs the stage rows, ~4 extra rows per
+  step, or a per-reading export); the remaining ACF res.avg gap (-1.05e-4) matches the engine's
+  own sample error at default tolerance (-5.2e-5; +4e-6 at rtol 1e-6), not the quadrature.
+- [ ] 3 (13.20 commutation energy) and 4 (ten bridges fuzz): NOT reached (budget).
