@@ -192,3 +192,20 @@ def test_esdirk43_step_from_a_gate_edge_probe_row_carries_its_mean():
     # without the probe rows' means 1.17e-7 C (avg i(Rsn) 7.8e-5 A for -4.9e-7)
     assert r.integral("i(Rsn)") == pytest.approx(q, abs=1e-4 * 100e-9 * 20.0), (r.integral("i(Rsn)"), q)
 
+
+
+def test_esdirk43_in_loop_recorder_window_reads_the_interval_means():
+    # the in-loop Recorder integrated the line between steps: 23.825 V where
+    # res.avg reads the volt-second oracle 23.9994 V (a11, review 2026-12-17n)
+    rec = p.Recorder("w", ["v(d)", "i(Rd)"], keep="none", windows=[(0.0, 4e-4), (1e-4, 3e-4)],
+                     period=2e-5)
+    r, oracle = _run(engine="trbdf2", integrator="esdirk43", recorders=[rec])
+    assert r.recorder_feed["mode"] == "in-loop"
+    w = r.recorded["w"].windows
+    assert w["v(d)"]["avg"][0] == pytest.approx(oracle, rel=1e-6), (w["v(d)"]["avg"][0], oracle)
+    assert w["v(d)"]["avg"][1] == pytest.approx(r.avg("v(d)", 1e-4, 3e-4), rel=1e-6)
+    assert w["i(Rd)"]["integral"][0] == pytest.approx(r.integral("i(Rd)"), rel=1e-6)
+    assert w["v(d)"]["rms"][0] == pytest.approx(r.rms("v(d)"), rel=1e-6)
+    per = r.recorded["w"].periods["v(d)"]
+    k = len(per["avg"]) - 1
+    assert per["avg"][k] == pytest.approx(r.avg("v(d)", per["t0"][k], per["t1"][k]), rel=1e-6)

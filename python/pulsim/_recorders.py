@@ -1243,6 +1243,8 @@ def simulate_with_recorders(simulate: Callable[..., Any], kw: dict,
         res.recorded = {r.name: _checked(r, _exact_rows(feed.result(k), exact),
                                          t[0], t[-1], "in-loop")
                         for k, r in enumerate(recs)}
+        if not exact:
+            _loop_interval_means(res, recs)
         return res
     if plan.resume is not None and list(
             getattr(plan.resume, "recorder_state", None) or []):
@@ -1290,6 +1292,32 @@ def simulate_with_recorders(simulate: Callable[..., Any], kw: dict,
             f"started at the resume instant t = {float(plan.resume.t)!r}: the "
             "snapshot carries no recorder state")
     return res
+
+
+def _loop_interval_means(res, recs) -> None:
+    """The in-loop feed integrates the line between steps; where the run
+    stores its interval means on every row (esdirk43, store_every 1) add to
+    each window / period what ``res.avg`` adds over the same rows (the
+    means' quadrature minus the line): integral and avg by the difference,
+    rms by the difference of the mean squares. A11 (review 2026-12-17n):
+    the window read 23.825 V where res.avg reads 23.9994 V."""
+    st = [r for r in recs if r.windows or r.period]
+    if (not st or getattr(res, "interval_means", None) is None
+            or int(getattr(res, "store_every", 1) or 1) > 1):
+        return
+    line = record_result(res, st, stream=False)
+    mean = record_result(res, st, stream=False, flips=True)
+    for r in st:
+        got, a, m = res.recorded[r.name], line[r.name], mean[r.name]
+        for kind in ("windows", "periods"):
+            for pr in r.probes:
+                g, x, y = (getattr(o, kind)[pr] for o in (got, a, m))
+                if g["avg"].shape != x["avg"].shape:
+                    continue
+                for f in ("integral", "avg"):
+                    g[f] = g[f] + (y[f] - x[f])
+                g["rms"] = np.sqrt(np.maximum(
+                    g["rms"] ** 2 + y["rms"] ** 2 - x["rms"] ** 2, 0.0))
 
 
 def _simulate_selected(simulate, kw: dict, sel, rest) -> Any:
@@ -1635,9 +1663,10 @@ def result_avg(self, probe: str, t0=None, t1=None) -> float:
     ``integrator='esdirk43'`` its stage quadrature (O(h^4) per step), a
     decimated ``trbdf2`` run the full run's. An in-loop
     ``Recorder(windows=...)`` integrates the exact trajectory on
-    ``engine='exact'``, but on ``trbdf2`` / ``esdirk43`` the line between
-    steps (it read 23.825 V where this reads 23.9994 V on a switched node
-    stepped long by esdirk43). ``p()`` and nonlinear devices keep the
+    ``engine='exact'``; on ``esdirk43`` (store_every 1) it adds these means'
+    correction to its line after the run (23.825 -> 23.9994 V on a switched
+    node stepped long), on plain ``trbdf2`` it is the line between steps,
+    as this is there. ``p()`` and nonlinear devices keep the
     line (O(h^2)). A window bound inside an interval that has a mean
     (a decimated run's merged interval, an exact-engine interval) cuts
     that interval's pieces: interpolated, not its exact part (store_every
