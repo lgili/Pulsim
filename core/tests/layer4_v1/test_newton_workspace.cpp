@@ -113,7 +113,9 @@ TEST_CASE("a run workspace reuses one analysis and gives the bytes of the fresh 
     }
     REQUIRE(w.solves == 200);
     REQUIRE(iters > 200);
-    REQUIRE(w.factorizations == w.iterations);
+    // factor reuse (c17b2296): a J bit-equal to the last factorised one keeps its factor, the
+    // bytes above unchanged; every iteration still has a factor, made or kept
+    REQUIRE(w.factorizations + w.factor_skips == w.iterations);
     // Both masks share the dynamic pattern: one analysis for the run.
     REQUIRE(w.analyses == 1);
 }
@@ -151,7 +153,7 @@ TEST_CASE("stage A2: in-house LU keeps the iteration counts, one analysis, in-pl
     REQUIRE(pul.iterations_per_solve == eig.iterations_per_solve);
     REQUIRE(pul.iterations_per_solve.size() == 200);
     REQUIRE(pul.analyses == 1);
-    REQUIRE(pul.factorizations == pul.iterations);
+    REQUIRE(pul.factorizations + pul.factor_skips == pul.iterations);   // made or kept (c17b2296)
     const auto c = pul.take_counters();
     REQUIRE(c.iterations == eig.iterations);
     REQUIRE(c.iterations_per_solve.size() == 200);
@@ -331,5 +333,7 @@ TEST_CASE("the line-search refresh target does not grow over a run",
     }
     REQUIRE(w.solves == 200);
     REQUIRE(w.lm_attempts == 0);
-    REQUIRE(w.factorizations == w.iterations);
+    // factor reuse (c17b2296): a J bit-equal to the last factorised one keeps its factor, the
+    // bytes above unchanged; every iteration still has a factor, made or kept
+    REQUIRE(w.factorizations + w.factor_skips == w.iterations);
 }
