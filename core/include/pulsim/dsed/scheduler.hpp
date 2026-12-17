@@ -2783,7 +2783,7 @@ private:
         const events::CircuitScale sc = system_.port_scale(t, x);
         Real worst = Real{0};
         int worst_j = -1;
-        int c = judge_(cur, settled, t, x, sc, worst, &worst_j);
+        int c = judge_(cur, settled, t, x, sc, worst, &worst_j, &prev_bits);
         system_.set_mask(cur);
         if (c == 1) {
             // The projection jumps over the mode's fast transient, so a law broken
@@ -2798,7 +2798,7 @@ private:
             truncate_reinit_log_(mk);
             Real w2 = Real{0};
             int j2 = -1;
-            const int c2 = judge_(cur, settled, t, held_x_, sc, w2, &j2);
+            const int c2 = judge_(cur, settled, t, held_x_, sc, w2, &j2, &prev_bits);
             system_.set_mask(cur);
             if (c2 == 0) { c = 0; worst = w2; worst_j = j2; }
             // An impulsive re-initialisation (a cut-set or capacitor loop entered
@@ -4246,7 +4246,7 @@ private:
     /// Leaves the system's mask to the caller to restore.
     int judge_(const MaskT& gates, const std::vector<char>& mode, Real t,
                const Vector& x, const events::CircuitScale& sc, Real& worst,
-               int* worst_j = nullptr)
+               int* worst_j = nullptr, const MaskT* entered_from = nullptr)
         requires HasNodePairVoltage<System> {
         worst = Real{0};
         if constexpr (HasExactStep<System>) {
@@ -4273,6 +4273,40 @@ private:
             // violation, the mode was repaired to OFF and the cut set zeroed the
             // inductor's 8.29 mA at the edge.
             judge_clear_.assign(diodes_.size(), 0);
+            // An ON diode whose law holds clearly one step past t (h_e) is commutating by
+            // itself if it breaks before the first horizon: a 100 ps boost conduction ended
+            // inside 1e2·h_e = 200 ps, read as a violation, and the guard cut its 1.5e-5 A.
+            // Skipped at both horizons, as one clear at the first is at the second (OFF
+            // pins keep the horizons: F-5-3, the parasitic transient).
+            // A diode this event turns ON (OFF in `entered_from`) that carries reverse current
+            // at the right limit itself was entered wrongly: ten paralleled bridges settled
+            // Db4a..Db7a ON from 3 V reverse, n jumped 5 V and their inductors 1.05e-6 A (the
+            // run's law check refused that sample); their law held again by h_e. One that
+            // stays ON and reverses is commutating off (the forward's D_rect at gate-off).
+            if (std::find(mode.begin(), mode.end(), char{1}) != mode.end()) {
+                const Real d0 = std::min(shadow_.h_e, cap);
+                if (d0 > Real{0}) {
+                    advance_(t, x, d0, x_tmp_);
+                    for (std::size_t j = 0; j < diodes_.size(); ++j) {
+                        if (!mode[j]) continue;
+                        const auto& dd = diodes_[j];
+                        const Real sig = law_signal_(dd, true, t + d0, x_tmp_);
+                        judge_clear_[j] = -sig > signal_bound_(dd, t + d0, x_tmp_, Real{0}, Real{0});
+                        if (entered_from == nullptr || entered_from->get(dd.switch_idx)
+                            || !breaks_law_(dd, true, t, x))
+                            continue;
+                        const Real viol = dd.g_on * law_signal_(dd, true, t, x) * zs;
+                        const Real v_eff = std::isfinite(viol) ? viol
+                                                               : std::numeric_limits<Real>::infinity();
+                        worst_all = std::max(worst_all, v_eff);
+                        if (!violated || v_eff > worst) {
+                            violated = true;
+                            worst = v_eff;
+                            if (worst_j) *worst_j = static_cast<int>(j);
+                        }
+                    }
+                }
+            }
             for (const Real f : {Real{1e2}, Real{1e4}}) {
                 const Real d = std::min(f * shadow_.h_e, cap);
                 if (!(d > Real{0})) break;
@@ -4281,10 +4315,10 @@ private:
                 for (std::size_t j = 0; j < diodes_.size(); ++j) {
                     const auto& dd = diodes_[j];
                     const Real sig = law_signal_(dd, mode[j] != 0, t + d, x_tmp_);
+                    if (judge_clear_[j])
+                        continue;
                     if (first)
                         judge_clear_[j] = -sig > signal_bound_(dd, t + d, x_tmp_, Real{0}, Real{0});
-                    else if (judge_clear_[j])
-                        continue;
                     // a non-finite state (an unstable mode over 1e4·h_e) is a violation
                     const bool bad = breaks_law_(dd, mode[j] != 0, t + d, x_tmp_)
                                      && !held_across_ideal_path_(dd, m, t + d, x_tmp_, sc);

@@ -4,7 +4,7 @@ next event, not an inconsistency (update-3.0-follow-ups, wave 11 item 2).
 Boost 6.5 V into a 310 V bus, L 2 mH: each gate pulse leaves i_pk = Vin·Ton/L in L1, which
 must commutate into D1 for t_c = Vin·Ton/(Vbus + V_f - Vin). At t_c = 100 and 190 ps the
 guard judged D1's ON mode at 200 ps, found its current reversed, repaired the mode to OFF and
-the cut set zeroed the 1.5e-5 A without a record: 0 of 10 conductions (open, see tasks.md)."""
+the cut set zeroed the 1.5e-5 A without a record: 0 of 10 conductions."""
 import warnings
 
 import numpy as np
@@ -28,8 +28,6 @@ def _boost(ton, T=20e-6):
     return b, fn
 
 
-@pytest.mark.xfail(strict=False, reason="update-3.0-follow-ups wave 11 item 2: an h_e floor in judge_ "
-                   "cures it but moves the forward converter's D_rect loss 1.65 -> 1.21 W, not yet graded")
 @pytest.mark.parametrize("tc", [1e-10, 1.9e-10])
 def test_dsed_keeps_sub_horizon_conduction(tc):
     ton = tc * (VB + VF - VIN) / VIN
@@ -48,3 +46,29 @@ def test_dsed_keeps_sub_horizon_conduction(tc):
     assert np.all(np.abs(dur - tc) <= 0.1 * tc), dur
     # and no cut: the inductor's current is delivered, not zeroed
     assert not [q for q in r.reinit_records if q.kind == "cut_set"]
+
+
+def test_forward_gate_off_energy_balance_holds():
+    """forward_converter.yaml: the guard still repairs D_fw's turn-on at each gate-off (it
+    enters ON with reverse current at its right limit, 8e-8 V of signal), so the split stays
+    D_rect 1.652 W (trbdf2 converged on the same finite-g_off circuit, rtol 1e-7 / 1e-9: 1.1213
+    W). Without that right-limit check D_rect fell to 1.273 W, but the same freedom left ten
+    paralleled bridges with Db4a..Db7a ON at -1.08e-6 A (law check refusal). The total closes
+    either way: source - load - stored change = every loss, impulses included, 8.162 W for
+    SW + D_rect."""
+    pytest.importorskip("yaml")
+    import sys
+    from pathlib import Path
+    bench = Path(__file__).resolve().parents[2] / "benchmarks"
+    sys.path[:0] = [str(bench / "tools"), str(bench)]
+    import v1_reader  # noqa: PLC0415
+
+    case = v1_reader.load(bench / "circuits/switching/isolated/forward_converter.yaml")
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        b, sfn, _ = case.build()
+        r = p.simulate(b, case.t_end, engine="dsed", switch_fn=sfn)
+    L = {e["name"]: e for e in p.device_loss_summary(b, r)}
+    P = {k: (v["E_total"] + v.get("E_impulse_total", 0.0)) / case.t_end for k, v in L.items() if "E_total" in v}
+    assert P["SW"] + P["D_rect"] == pytest.approx(8.1623, abs=2e-3)   # the balance, both builds
+    assert abs(P["D_rect"] - 1.1213) < 0.6   # 0.53 today: the open split

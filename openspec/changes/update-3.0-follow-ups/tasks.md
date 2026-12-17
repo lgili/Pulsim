@@ -2198,3 +2198,20 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   `.scratch/gate/*.jsonl` are from 12-16 18:59 (stale, do not use as a baseline).
 - Full suite on 41cc0ad6: 10242 passed, 0 failed; ctest 1160/1160.
 - Next: item 4 (dsed bisection), then the task's 8 other LM-aborting references under requested LM.
+
+## Wave 18 (2026-12-17, fix/loop-charges-all-engines)
+- [x] (1) dsed sub-horizon conduction: judge floor of `.scratch/w13/item1_landed.patch` landed
+  with a right-limit check instead of the proposed bisection. The diagnosis ("nothing locates the
+  d0-clear diode's own turn-off") was CONTRADICTED by print: on the ten bridges at 13.2652 ms the
+  d0-clear diode is Db9a (h_e = 1.33 ns there, not 2 ps) and its turn-off IS located (3.6 ns
+  later). The refused samples are the event's right limit: the settle turned Db4a..Db7a ON from
+  2.95 V reverse; n jumped -102.93 -> -97.86 V and their inductors +1.05e-6 A (no record); law
+  signal 1.08e-9 V against B 3.7e-12 V, held again by h_e. Before the floor only Db9a's 133 ns
+  horizon verdict sent that event to the LCP repair (by accident). Fix: in the guard's judge a
+  diode the event turns ON (OFF in prev_bits) that breaks its law at the right limit (t, x) is a
+  violation. Checking every ON diode there instead also repaired the forward's D_fw at each
+  gate-off (signal 8e-8 V), so the forward's split stays at D_rect 1.652 W (trbdf2 1.1213 W; the
+  w13 1.273 W came from leaving D_fw's reverse entry unjudged; OPEN). Boost: 0 -> 10 conductions;
+  bridges 3 fail -> pass; dsed/exact/lcp/release-f files 825 pass. Fuzz 0..60 on the boost test:
+  0 failures. dsed readings: 1 moved (active_clamp_forward avg v(sec_p) -0.0686883 ->
+  -0.0686885, rel 3e-6; not graded).
