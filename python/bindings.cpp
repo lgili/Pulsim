@@ -4247,9 +4247,11 @@ void init_module(py::module_& m) {
                 const auto& r = self.cast<const SimulationResult&>();
                 // the exact engine computes its means on this first read (wave 28)
                 if (r.interval_mean_t0.empty() && py::hasattr(self, "_interval_means_lazy")) {
-                    const py::object fill = self.attr("_interval_means_lazy");
-                    py::delattr(self, "_interval_means_lazy");
-                    fill(self);
+                    // dropped only after the fill succeeds: a failed or concurrent
+                    // first read must not leave every later read on the chord
+                    self.attr("_interval_means_lazy")(self);
+                    if (py::hasattr(self, "_interval_means_lazy"))
+                        py::delattr(self, "_interval_means_lazy");
                 }
                 const auto m = static_cast<py::ssize_t>(r.interval_mean_t0.size());
                 if (m == 0) return py::none();

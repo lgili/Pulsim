@@ -98,3 +98,28 @@ def test_means_are_computed_on_first_read_and_free_the_result():
     del r2
     gc.collect()
     assert ref() is None
+
+
+def test_a_failed_first_read_keeps_the_means_for_the_next():
+    # the getter dropped the pending computation before running it: an
+    # interrupted first read left every later one on the chord (-4.9e-6 here)
+    R, L, T = 1.0, 1e-3, 5e-3
+    b = p.CircuitBuilder()
+    b.add_voltage_source("V", "in", "gnd", 1.0)
+    b.add_resistor("R1", "in", "x", R)
+    b.add_inductor("L1", "x", "gnd", L)
+    r = _sim(b, T)
+    fill, calls = r._interval_means_lazy, []
+
+    def interrupted_once(res):
+        calls.append(1)
+        if len(calls) == 1:
+            raise KeyboardInterrupt
+        fill(res)
+
+    r._interval_means_lazy = interrupted_once
+    with pytest.raises(KeyboardInterrupt):
+        r.interval_means
+    tau = L / R
+    assert r.avg("i(L1)") == pytest.approx((1.0 - tau / T * (1.0 - math.exp(-T / tau))) / R, rel=1e-9)
+    assert len(calls) == 2 and "_interval_means_lazy" not in r.__dict__
