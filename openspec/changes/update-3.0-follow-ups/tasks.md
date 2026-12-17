@@ -2301,3 +2301,44 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   defect the test needs is gone (re-target the scenario); (a)/(b) need a look. FIRST THING next wave.
 - Next: the 4 failures above, review B (print first), the 2 fuzz draws of item 1 (star-sum
   formulation), items 2-4.
+
+## Wave 20 (2026-12-17, fix/loop-charges-all-engines)
+- [x] (0) The 4 full-suite failures of wave 19: bisected by build (aae88860 reverted: 4 pass;
+  ca66d0b6 alone: 4 pass; HEAD: 4 fail). NOTE: a PYTHONPATH package does not reach pytest
+  (conftest puts build/python first): bisect by swapping the .so. All four are the engine
+  getting closer, re-targeted in 59db5f14: examples/flyback.yaml now ends at 5 ms, mean
+  v(out) 19.80843011 vs exact 19.80843008 (test asserts that; the grind refusal is tested on
+  the PSFB at rtol 1e-11, refused at 383 us); the PSFB takes at most a few floor rejects per
+  edge (62 over 0.2 ms at rtol 3e-10, never 64 in a window): the resume test sets the
+  switch-off bit by hand and checks it is honoured and kept; V_th = 0 bridge: D3 (2 samples)
+  instead of D1 (3) violates, every violating diode must be named and no other; flyback
+  secondary 1.9e-6 V (was 5.8e-11) on turn-off rows at 5e-15 s, the same for a 1 GOhm and a
+  1 MOhm tie (so not KCL/G_tie): bound eps·(2 L_s/h)·max|i(Dout)|. Fuzz 0..60: 61/61.
+- [ ] Owed (C++): a run WRITING the floor-reject switch-off after 64 rejects in one window;
+  no Python circuit drives it since aae88860 (with the 13.22 reject-chain test above).
+- [x] (1) half_bridge_transformer_dc on esdirk43, graded by balance (not dsed): charge at
+  `out` unchanged (+1.016e-7 C); flux residual primary -3.577e-5 -> -3.587e-5 V·s, secondary
+  -1.463e-5 -> -1.474e-5 V·s (dsed -5.7e-6 / -4.9e-6; trbdf2 -1.1e-6 / -5.4e-8, bit-identical
+  base/head). A 0.3..0.7 % move of a residual esdirk43 already carries, 6688 vs 6692 rows: a
+  step-sequence change, neither a gain nor a defect. The esdirk43 flux residual itself is open.
+- [ ] (2) Cost of aae88860, medians of 7 interleaved runs (base = 8e44abf6 core built here,
+  `.scratch/w20/base_pkg`; the pyline package was NOT used): half_bridge_transformer_dc
+  +28.5 % (refinements 302 -> 16515), synchronous_flyback +38 % (116 -> 32730),
+  active_clamp_forward +3.0 %, cl_boost_pi +2.7 %, VSI dead band -7 %. Above the 2 % budget,
+  NOT narrowed (budget). Lead: refine a stage solve only under a mask that has a node set
+  joined to ground only through inductors and OFF leaks (the VSI star, the flyback's sw node:
+  the two cures); trbdf2's hb balance is identical to 4 digits with and without it.
+- [ ] (3) Review B (right-limit i(V) ~1 mA): reviewer's reading CONTRADICTED. The row reads
+  0.5..1.3 mA at every delta 0..100 V on both integrators (not only after a round-off record);
+  its BE solve spans 2·h_p (h_p 0.8..1.5e-15 s) and its rows carry C/(2h_p)·v ~ 4e10 A, so a
+  solve at the 64-eps floor leaves ~5e-4 A. A re-solve from that solve's own slots (tried,
+  reverted) moved the current by 1.4..2.5 mA. Cure needs a right-limit current not taken from
+  a femtosecond solve (source-derivative / projection). Integral effect <= 1e-12 C (tested).
+- [ ] (4) VSI 2 fuzz draws, (5) light-load bridge, (6) ll11: NOT REACHED.
+
+### Handover (wave 20, 2026-12-17)
+- Landed: 59db5f14 (4 tests re-targeted), plus this docs commit. No core change.
+- Checks on 59db5f14 + docs: full pytest 10286 passed, 0 failed (5 xpassed; run WITH
+  PYTHONPATH=build/python: without it the subprocess tests import the stale system wheel and
+  30 fail); ctest 1160/1160. Readings not re-swept (no core change since 0111c887).
+- Next: item 2 narrowing (perf), then item 3's right-limit current, items 4-6.

@@ -48,8 +48,11 @@ def test_bus_books_a_small_jump_into_the_held_capacitor(delta, engine):
     rtol·|v| (delta < 1e-3 V) and its next row read i(V) -5.0e-5 C at delta 1e-4 (closed form
     -1e-10), -4.95e-8 C at delta 0. abs: half the closed form, so a jump booked zero times
     (error Cl·delta) fails at every delta > 0; at delta 0 (nothing to book) Cl * 1e-6 V:
-    fuzzed trbdf2 runs drift to 9.1e-13 C there (a round-off jump of -1.8e-12 V booked under
-    the 16 ulp floor, whose right-limit row carries i(V) ~1 mA: open, tasks.md wave 19)."""
+    fuzzed trbdf2 runs drift to 9.1e-13 C there: the right-limit row after the closure reads
+    i(V) 0.5..1.3 mA at EVERY delta on both integrators (truth 1e-13 A), booked over the next
+    step. Its backward-Euler solve spans 2·h_p ~ 3e-15 s, so its rows carry C/(2h_p)·v ~ 4e10
+    A and a solve at the 64-eps refinement floor still leaves ~5e-4 A in the current (wave 20;
+    a re-solve from that solve's own slots moved it by 1.4..2.5 mA: open, tasks.md)."""
     b = p.CircuitBuilder()
     b.add_voltage_source("V", "bus", "gnd", 100.0)
     b.add_ideal_switch("S", "bus", "sw", 0.0, 1e-9)

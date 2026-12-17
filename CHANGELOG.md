@@ -6,6 +6,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Measured (wave 20)
+- `engine='trbdf2'`: since every probe-sized linear solve is refined to 64 eps (wave 19), `examples/flyback.yaml` runs to its end (mean output within 1.3e-9 of `engine='exact'`) instead of being refused as a grind; a tolerance below the circuit's round-off (`rtol=1e-11` on the phase-shift bridge) is still refused by name. The refinement costs +28 % (`half_bridge_transformer_dc`) and +38 % (`synchronous_flyback`) wall time on circuits whose steps are mostly probe-sized, +3 % or less elsewhere; not yet narrowed.
+
 ### Fixed (wave 19)
 - `engine='trbdf2'` (both integrators): a VSI phase current crossing zero inside its dead band no longer stores the load star at tens of kilovolts. The star is held only by its inductors' h/(2L), so at a probe-sized step (1e-15 to 1e-12 s) a linear solve's KCL residual became a common-mode error r·2L/(3h); stage solves there were not refined. Every probe-sized linear solve is now refined to a backward error of 64 eps (at most 4 steps). On the 400 V, 10 kHz VSI of the tests: largest star/load voltage 1.0e5 V → 555.2 V (sawtooth) and 1.9e5 V → 557.1 V (triangle; `dsed` 557.1 V), rows above 1 kV 53 / 30 233 → 0. Two of 61 round-off draws still store 2 rows at a 6.9e-14 s step (docs/known-limitations.md). `TrBdf2Options::refine_probe_solves` no longer does anything.
 - `engine='dsed'`: a diode that an event turns ON while carrying only its own OFF leakage (g_off at the circuit's voltage scale) is no longer judged wrongly entered. On `forward_converter` D_fw was repaired at 94 gate-offs and the repair cut both windings; now no record names it, and the D_rect loss reads 1.273 W (was 1.652 W; converged `trbdf2` 1.1213 W). The booked losses still close the energy balance (8.1769 W against 8.1766 W).
