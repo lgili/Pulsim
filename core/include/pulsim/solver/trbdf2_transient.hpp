@@ -4831,6 +4831,11 @@ inline SimulationResult run_transient_trbdf2(
         std::vector<Real> ed_y0, ed_hd0, ed_psi;
         std::array<std::vector<Real>, step::Esdirk43::n_stages> ed_d;
         std::array<Vector, 4> ed_y;   // stages 1–4 (stage 5 is the output)
+        // which step ed_y holds (start, length, output): the commit's interval
+        // mean (result.interval_mean_*) is taken only from the step it commits
+        Real ed_tag_t = std::numeric_limits<Real>::quiet_NaN(), ed_tag_h = ed_tag_t;
+        const Vector* ed_tag_out = nullptr;
+        Vector ed_mean;
         std::vector<pwl::HistoryEntry> ed_hist;
         bool ed_land = false;   // the pending landing was an ESDIRK step
         bool ed_forced = false;  // this SDIRK step was forced by kE (slots of another mode)
@@ -4979,6 +4984,9 @@ inline SimulationResult run_transient_trbdf2(
                 hs.restore(ed_hs_snap);
                 hs.stage_clear();
             }
+            ed_tag_t = ok ? t : std::numeric_limits<Real>::quiet_NaN();
+            ed_tag_h = hh;
+            ed_tag_out = &out;
             return ok;
         };
         // Commit the stateful kinds at the end of a step of hh: backward
@@ -7617,6 +7625,7 @@ inline SimulationResult run_transient_trbdf2(
         // commit: the accepted step (history, state, record, proposal, post-edge restart)
         auto tb_commit = [&]<bool kE = false>() PULSIM_STEP_PHASE {
             (void)ed_hist; (void)ed_loss_accept;   // captured outside kE (MSVC)
+            (void)ed_tag_t; (void)ed_tag_h; (void)ed_tag_out; (void)ed_mean;
 
             if (!commutated) {
                 // ---- accept ----
@@ -7676,6 +7685,43 @@ inline SimulationResult run_transient_trbdf2(
                                                               - graph.num_switches());
                     }
                 }
+                bool ed_mean_ok = false;
+                Real ed_mean_t0 = t;
+                if constexpr (kE) {
+                    // The step's mean on its own quadrature (ed_loss_accept's weights:
+                    // b over x0, Y1..Y4, x1; a restart step SDIRK(2,2)'s (1 - gs, gs) at
+                    // (gs h, h)): O(h^4) per step where the chord is O(h^2), and
+                    // C·Δv = ∫i_C, L·Δi = ∫v_L hold on it as the method integrates them.
+                    // Kept for the line from the last stored row only when that row
+                    // starts this step: at t, or a probe row a sliver after it
+                    // (t_row - t ≤ 1e-6 h: its share of the mean is below 1e-6). x0 is
+                    // that row (its right limit where one is stored): the record's state
+                    // there, consistent in the step's mode where x may not be (a gate
+                    // edge's pre-edge solve; the run's first step from the zero vector)
+                    const Size nr = result.times.size();
+                    const Size w = static_cast<Size>(x.size());
+                    const bool row_at = nr > 0 && result.times[nr - 1] >= t
+                        && result.times[nr - 1] - t <= Real{1e-6} * h
+                        && static_cast<Size>(result.states.cols()) == w;
+                    if (row_at && !sdirk && ed_tag_t == t && ed_tag_h == h && ed_tag_out == &x_1) {
+                        using E = step::Esdirk43;
+                        const bool rl = !result.right_limit_index.empty()
+                            && result.right_limit_index.back() == nr - 1
+                            && result.right_limit_states.size() >= w;
+                        const Real* x0 = rl ? result.right_limit_states.data()
+                                                  + result.right_limit_states.size() - w
+                                            : result.states.data() + (nr - 1) * w;
+                        ed_mean = E::b(0) * Eigen::Map<const Vector>(x0, static_cast<Index>(w))
+                                  + E::b(5) * x_1;
+                        for (int s = 0; s < 4; ++s)
+                            ed_mean += E::b(s + 1) * ed_y[static_cast<std::size_t>(s)];
+                        ed_mean_ok = true;
+                    } else if (sdirk && row_at) {   // no weight on the start
+                        ed_mean = (Real{1} - gs) * x_g + gs * x_1;
+                        ed_mean_ok = true;
+                    }
+                    if (ed_mean_ok) ed_mean_t0 = result.times[nr - 1];
+                }
                 x = x_1;
                 if (cm_on && !cm_u) [[unlikely]] island_cm(x, mask_step, hg);   // cm_u: at its solve
                 x_sig = x;
@@ -7695,6 +7741,12 @@ inline SimulationResult run_transient_trbdf2(
                 push_time(t, "step");
                 result.states.push_back(x);
                 result.event_iteration_count.push_back(0);
+                if (ed_mean_ok) {
+                    result.interval_mean_t0.push_back(ed_mean_t0);
+                    result.interval_mean_t1.push_back(t);
+                    result.interval_mean_states.insert(result.interval_mean_states.end(),
+                                                       ed_mean.data(), ed_mean.data() + ed_mean.size());
+                }
                 // Both TR-BDF2 stages solved under mask_step.
                 result.record_switch_state(mask_step);
                 device_state_once(t, x);   // #31: before a restart in this commit moves t

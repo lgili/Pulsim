@@ -4237,6 +4237,30 @@ void init_module(py::module_& m) {
             "the line before it held at its start), its row and mask. None: "
             "no event-limit record (the fixed engine without the restart "
             "rule); empty: no restart step.")
+        .def_property_readonly("interval_means",
+            [](const SimulationResult& r) -> py::object {
+                const auto m = static_cast<py::ssize_t>(r.interval_mean_t0.size());
+                if (m == 0) return py::none();
+                const auto w = static_cast<py::ssize_t>(r.interval_mean_states.size()) / m;
+                if (r.interval_mean_t1.size() != r.interval_mean_t0.size() ||
+                    r.interval_mean_states.size() != static_cast<std::size_t>(m * w))
+                    throw std::logic_error("SimulationResult.interval_means: row size");
+                py::array_t<double> t0(m), t1(m);
+                py::array_t<double> st(std::vector<py::ssize_t>{m, w});
+                std::copy_n(r.interval_mean_t0.data(), m, t0.mutable_data());
+                std::copy_n(r.interval_mean_t1.data(), m, t1.mutable_data());
+                std::copy_n(r.interval_mean_states.data(), m * w, st.mutable_data());
+                py::dict d;
+                d["t0"] = t0;
+                d["t1"] = t1;
+                d["states"] = st;
+                return std::move(d);
+            },
+            "Time means of the trajectory between two stored rows where the "
+            "engine knows more than their chord: dict of arrays 't0', 't1' "
+            "(two adjacent sample times) and 'states' (the mean state row "
+            "over [t0, t1]). esdirk43: its stage quadrature. res.avg / "
+            "res.integral take them. None: the run stores none.")
         .def_property_readonly("switch_states_unsolved",
             [](const SimulationResult& r) -> py::object {
                 if (!r.switch_states_complete()) {

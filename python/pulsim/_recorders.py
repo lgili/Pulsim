@@ -633,13 +633,17 @@ def record_result(res, recs: "list[Recorder]", stream: bool = True,
         cols = [_reading(res, a) for a in atoms]
         left = np.column_stack(cols) if cols else np.zeros((t.size, 0))
         right = np.zeros((0, len(atoms)))
-    q = None
+    q = qm = None
     if any(r.windows or r.period for r in recs):
         q = _quadrature_pass(res, atoms, t)
         if q is not None:
             q = (t, *q)
         elif flips and not idx.size:
             q = _flip_pass(res, t, left)
+        # the engine's interval means (esdirk43), over the lines above:
+        # integral and avg only (a mean carries no square)
+        if flips:
+            qm = _mean_pass(res, atoms, *(q if q is not None else (t, left, idx, right)))
     out = {}
     for r in recs:
         head = (list(r.probes), r.keep, int(r.every),
@@ -658,6 +662,11 @@ def record_result(res, recs: "list[Recorder]", stream: bool = True,
             for kind in ("windows", "periods"):
                 for f in ("integral", "avg", "rms"):
                     d[kind][f] = dq[kind][f]
+        if qm is not None:
+            dm = _pulsim._record_pass(*head, *qm, times, None)
+            for kind in ("windows", "periods"):
+                for f in ("integral", "avg"):
+                    d[kind][f] = dm[kind][f]
         out[r.name] = _checked(r, d, t[0], t[-1], "stored-arrays")
     return out
 
@@ -688,6 +697,74 @@ def _flip_pass(res, t, left):
     left2 = np.insert(left, k, left[k - 1], axis=0)
     return (t2, np.ascontiguousarray(left2), [int(j) for j in k + np.arange(k.size)],
             np.ascontiguousarray(left[k]))
+
+
+# readings that are affine in the state row under the row's mask (a mean
+# row reads their mean); others (p(), a nonlinear device) keep the line
+_MEAN_KINDS = frozenset({
+    "resistor", "inductor", "diode", "switch", "voltage_source",
+    "pwm_voltage_source", "sine_voltage_source", "pulse_voltage_source"})
+
+
+def _mean_pass(res, atoms, t, left, idx, right):
+    """``(times, left, event_rows, right)`` for the integral-type fields of
+    a result that stores interval means (``res.interval_means``: esdirk43's
+    stage quadrature): each interval ``[t0, t1]`` between two adjacent
+    stored rows that has one gets a row at its midpoint whose value makes
+    the line's integral ``(t1 - t0)`` times the reading of the mean row, so
+    ``res.avg`` / ``res.integral`` take the engine's quadrature where the
+    chord between long steps is O(h^2) per step. A reading that is not
+    affine in the state (``p()``, a nonlinear device) keeps its line; a
+    window bound inside such an interval cuts the line through that row.
+    None (or False) when nothing applies."""
+    import warnings
+    from ._result_views import _ResultView, states_as_array
+    im = getattr(res, "interval_means", None)
+    if im is None or not atoms or t.size < 2:
+        return None
+    idx = np.asarray(idx, dtype=np.int64)
+    t0 = np.asarray(im["t0"], dtype=float)
+    t1 = np.asarray(im["t1"], dtype=float)
+    ms = np.asarray(im["states"], dtype=float)
+    st = states_as_array(res)
+    if ms.ndim != 2 or st.ndim != 2 or ms.shape[1] != st.shape[1]:
+        return None
+    r = np.searchsorted(t, t1)
+    ok = (r > 0) & (r < t.size)
+    r, t0, ms = r[ok], t0[ok], ms[ok]
+    ok = (t[r] == t1[ok]) & (t[r - 1] == t0)
+    r, ms = r[ok], ms[ok]
+    if r.size:   # one mean per interval (a row stored twice keeps its first)
+        r, first = np.unique(r, return_index=True)
+        ms = ms[first]
+    tm = 0.5 * (t[r - 1] + t[r])
+    ok = (tm > t[r - 1]) & (tm < t[r])
+    r, ms, tm = r[ok], ms[ok], tm[ok]
+    builder = getattr(res, "_builder", None)
+    affine = np.array([a[0] == "v" or (a[0] == "i" and builder is not None and (
+        _descriptor(builder, a[2:-1]) or {}).get("kind") in _MEAN_KINDS) for a in atoms])
+    if not r.size or not affine.any():
+        return None
+    mst = np.array(st, dtype=float, copy=True)
+    mst[r] = ms
+    mv = _ResultView(res)
+    mv.states = mst
+    with warnings.catch_warnings():   # not states: the sample pass checked those
+        warnings.simplefilter("ignore")
+        ybar = np.column_stack([_reading(mv, a)[r] if f else np.zeros(r.size)
+                                for a, f in zip(atoms, affine)])
+    # each interval's line starts at its start row's right limit where one is stored
+    y0 = left[r - 1].copy()
+    if idx.size:
+        j = np.searchsorted(idx, r - 1)
+        has = (j < idx.size) & (idx[np.minimum(j, idx.size - 1)] == r - 1)
+        y0[has] = right[j[has]]
+    y1 = left[r]
+    line = 0.5 * (y0 + y1)
+    ymid = np.where(affine, 2.0 * ybar - line, line)
+    return (np.insert(t, r, tm), np.ascontiguousarray(np.insert(left, r, ymid, axis=0)),
+            [int(k) for k in np.searchsorted(r, idx, side="right") + idx],
+            np.ascontiguousarray(right))
 
 
 def _quadrature_pass(res, atoms, t):

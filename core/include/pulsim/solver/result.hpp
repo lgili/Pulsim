@@ -734,6 +734,14 @@ struct SimulationResult {
     std::vector<Size> right_limit_index;
     std::vector<Real> right_limit_states;
     std::vector<std::uint8_t> right_limit_switch_bits;
+    /// Time means of the trajectory between two stored rows, where the engine
+    /// knows more than their chord (wave 26): the j-th covers
+    /// [interval_mean_t0[j], interval_mean_t1[j]] (two stored sample times),
+    /// its mean state row `interval_mean_states[j*w .. (j+1)*w)` (w = the
+    /// state width). esdirk43: its b-weight quadrature over the step's stages
+    /// (as the in-kernel losses). Readers match the rows by time and ignore an
+    /// entry whose times are not two adjacent rows.
+    std::vector<Real> interval_mean_t0, interval_mean_t1, interval_mean_states;
     /// trbdf2: how many right limits a step starts from: a gate edge's, a start
     /// settle's or a chatter break's (the rest are diode landings'). -1: not known
     /// (another engine, or the arrays were set).

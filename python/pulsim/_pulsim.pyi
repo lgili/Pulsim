@@ -390,6 +390,11 @@ class SimulationResult:
         Events INSIDE a stored step (the fixed engine's event split under the restart rule): dict of arrays, per event the sample it follows ('after'), its time, its left limit (state and mask of the sub-step that ended there) and its right limit (a NaN row: none). None: no record. pulsim.with_event_limits(res) inserts them as rows.
         """
     @property
+    def interval_means(self) -> typing.Any:
+        """
+        Time means of the trajectory between two stored rows where the engine knows more than their chord: dict of arrays 't0', 't1' (two adjacent sample times) and 'states' (the mean state row over [t0, t1]). esdirk43: its stage quadrature. res.avg / res.integral take them. None: the run stores none.
+        """
+    @property
     def kernel_tick_counts(self) -> list[int]:
         """
         Ticks delivered per tick_fns source (run_transient tick_periods=); simulate() copies them into control_tick_counts.
