@@ -2463,9 +2463,8 @@ inline SimulationResult run_transient_trbdf2(
     Real chatter_short_t = opts.t_start - span;
     Real chatter_x1_t = opts.t_start - span;
     Real chatter_exhaust_t = opts.t_start - span;
-    // floor steps rejected on their filtered error (see the forced accept)
-    Real floor_reject_t = opts.t_start - span;
-    Size floor_rejects = 0;
+    // floor steps rejected on their filtered error (see the forced accept;
+    // counted by lte_ctrl.take_floor_reject)
     bool& floor_reject_off = lte_ctrl.floor_reject_off;   // in the snapshot
     constexpr Size kFloorRejects = 64;   // 7x the forward converter's 9 per edge
     const Real h_chatter = std::max(h_min, span_ref * Real{1e-7});
@@ -6013,12 +6012,7 @@ inline SimulationResult run_transient_trbdf2(
             if (!floor_reject_off && err > Real{1} && !nl_effective
                 && h <= h_lo * Real{1.0001}
                 && h_lo > std::max(h_min, h_cond) * Real{1.0001}) {
-                if (t - floor_reject_t > Real{1e3} * h_chatter) {
-                    floor_reject_t = t;
-                    floor_rejects = 0;
-                }
-                floor_reject_off = ++floor_rejects > kFloorRejects;
-                if (!floor_reject_off) {
+                if (lte_ctrl.take_floor_reject(t, Real{1e3} * h_chatter, kFloorRejects)) {
                     ++st.n_floor_rejects;
                     chatter_exhaust_t = opts.t_start - span;
                     h_lo = std::max(h_min, h_cond);
