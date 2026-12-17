@@ -1296,28 +1296,36 @@ def simulate_with_recorders(simulate: Callable[..., Any], kw: dict,
 
 def _loop_interval_means(res, recs) -> None:
     """The in-loop feed integrates the line between steps; where the run
-    stores its interval means on every row (esdirk43, store_every 1) add to
-    each window / period what ``res.avg`` adds over the same rows (the
-    means' quadrature minus the line): integral and avg by the difference,
-    rms by the difference of the mean squares. A11 (review 2026-12-17n):
-    the window read 23.825 V where res.avg reads 23.9994 V."""
-    st = [r for r in recs if r.windows or r.period]
-    if (not st or getattr(res, "interval_means", None) is None
-            or int(getattr(res, "store_every", 1) or 1) > 1):
+    stores interval means (esdirk43) add to each window / period what
+    ``res.avg`` adds over the stored rows (the means' quadrature minus the
+    line): integral and avg by the difference, rms by the difference of the
+    mean squares. Only where the feed's line is the stored rows' line (rel
+    1e-9 of the rms; a decimated run's is not) and for probes the stored
+    pass reads (a capacitor's i() / p() is loop-only). A11 (review
+    2026-12-17n): the window read 23.825 V where res.avg reads 23.9994 V."""
+    import dataclasses
+    if getattr(res, "interval_means", None) is None:
         return
-    line = record_result(res, st, stream=False)
-    mean = record_result(res, st, stream=False, flips=True)
-    for r in st:
-        got, a, m = res.recorded[r.name], line[r.name], mean[r.name]
-        for kind in ("windows", "periods"):
-            for pr in r.probes:
+    for r in recs:
+        if not (r.windows or r.period):
+            continue
+        got = res.recorded[r.name]
+        for pr in r.probes:
+            one = [dataclasses.replace(r, probes=[pr])]
+            try:
+                a = record_result(res, one, stream=False)[r.name]
+                m = record_result(res, one, stream=False, flips=True)[r.name]
+            except (UnsupportedError, ValueError):
+                continue
+            for kind in ("windows", "periods"):
                 g, x, y = (getattr(o, kind)[pr] for o in (got, a, m))
                 if g["avg"].shape != x["avg"].shape:
                     continue
+                ok = np.abs(g["avg"] - x["avg"]) <= 1e-9 * np.abs(x["rms"])
                 for f in ("integral", "avg"):
-                    g[f] = g[f] + (y[f] - x[f])
-                g["rms"] = np.sqrt(np.maximum(
-                    g["rms"] ** 2 + y["rms"] ** 2 - x["rms"] ** 2, 0.0))
+                    g[f] = np.where(ok, g[f] + (y[f] - x[f]), g[f])
+                g["rms"] = np.where(ok, np.sqrt(np.maximum(
+                    g["rms"] ** 2 + y["rms"] ** 2 - x["rms"] ** 2, 0.0)), g["rms"])
 
 
 def _simulate_selected(simulate, kw: dict, sel, rest) -> Any:
