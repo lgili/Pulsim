@@ -63,3 +63,28 @@ def test_a_decimated_run_reads_the_full_run(integ):
     assert len(dec.times) < len(full.times) / 5
     assert dec.avg("v(d)") == pytest.approx(full.avg("v(d)"), rel=1e-7)
     assert dec.integral("i(Rd)") == pytest.approx(full.integral("i(Rd)"), rel=1e-7)
+
+
+def test_esdirk43_diode_landings_carry_their_mean():
+    # an ESDIRK landing step (cut at a diode's located zero) stores its stage
+    # mean as a full step does (wave 26 left them as the chord)
+    b = p.CircuitBuilder()
+    b.add_sine_voltage_source("V", "ac", "gnd", 0.0, 20.0, 50.0)
+    b.add_diode("D", "ac", "out", 1e3, 1e-9, 0.7)
+    b.add_capacitor("C", "out", "gnd", 100e-6)
+    b.add_resistor("R", "out", "gnd", 100.0)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(b, 0.06, engine="trbdf2", integrator="esdirk43")
+    t = np.asarray(r.times)
+    rows = set(t.tolist())
+    landed = [e.t_estimated for e in r.commutation_events if e.t_estimated in rows]
+    covered = set(np.asarray(r.interval_means["t1"]).tolist())
+    # which landings take the ESDIRK stages (not an interpolated or a
+    # restart landing) is decided at round-off: bounded, not named. Fuzz
+    # draws 0..60: 5 or 6 of 6 covered; before wave 27 none was
+    assert len(landed) >= 4
+    assert sum(x in covered for x in landed) >= len(landed) // 2
+    # KCL at the output on the method's own quadrature: ∫i_D = C Δv + ∫i_R
+    v = np.asarray(r.v("out"))
+    assert r.integral("i(D)") == pytest.approx(100e-6 * (v[-1] - v[0]) + r.integral("i(R)"), rel=1e-6)

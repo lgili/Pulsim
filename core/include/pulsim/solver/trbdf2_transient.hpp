@@ -4836,6 +4836,25 @@ inline SimulationResult run_transient_trbdf2(
         Real ed_tag_t = std::numeric_limits<Real>::quiet_NaN(), ed_tag_h = ed_tag_t;
         const Vector* ed_tag_out = nullptr;
         Vector ed_mean;
+        // ed_mean = the ESDIRK step's b-weight mean from the last stored row
+        // (its right limit where one is stored) over Y1..Y4 to x_end; the
+        // caller checked that the row starts the step ed_y holds
+        auto ed_mean_of = [&](const Vector& x_end) {
+            using E = step::Esdirk43;
+            const Size nr = result.times.size();
+            const Size w = static_cast<Size>(x_end.size());
+            const bool rl = !result.right_limit_index.empty()
+                && result.right_limit_index.back() == nr - 1
+                && result.right_limit_states.size() >= w;
+            const Real* x0 = rl ? result.right_limit_states.data()
+                                      + result.right_limit_states.size() - w
+                                : result.states.data() + (nr - 1) * w;
+            ed_mean = E::b(0) * Eigen::Map<const Vector>(x0, static_cast<Index>(w))
+                      + E::b(5) * x_end;
+            for (int s = 0; s < 4; ++s)
+                ed_mean += E::b(s + 1) * ed_y[static_cast<std::size_t>(s)];
+            return true;
+        };
         std::vector<pwl::HistoryEntry> ed_hist;
         bool ed_land = false;   // the pending landing was an ESDIRK step
         bool ed_forced = false;  // this SDIRK step was forced by kE (slots of another mode)
@@ -6293,7 +6312,7 @@ inline SimulationResult run_transient_trbdf2(
         // commutated step is committed here, at the landing)
         auto tb_after = [&]<bool kE = false>() PULSIM_STEP_PHASE {
             (void)ed_stages; (void)ed_slots; (void)ed_loss_accept; (void)ed_hist;   // captured outside kE (MSVC)
-            (void)ed_land; (void)ed_ia; (void)ed_ib; (void)ed_it; (void)ed_thp;
+            (void)ed_land; (void)ed_ia; (void)ed_ib; (void)ed_it; (void)ed_thp; (void)ed_mean_of;
 
             // ---- diode crossing detection on the accepted step ----
             commutated = false;
@@ -7386,6 +7405,19 @@ inline SimulationResult run_transient_trbdf2(
                     hs.commit(x_trial, dt_land,
                               pwl::TrBdf2Stage::Trapezoidal);
                     }
+                    // wave 27: an ESDIRK landing's mean, as the commit's (its stages are ed_y)
+                    bool land_mean = false;
+                    Real land_mean_t0 = t;
+                    if constexpr (kE) {
+                        const Size nr = result.times.size();
+                        if (ed_land && ed_tag_t == t && ed_tag_h == dt_land && ed_tag_out == &x_trial
+                            && nr > 0 && result.times[nr - 1] >= t
+                            && result.times[nr - 1] - t <= Real{1e-6} * dt_land
+                            && static_cast<Size>(result.states.cols()) == static_cast<Size>(x_trial.size())) {
+                            land_mean = ed_mean_of(x_trial);
+                            land_mean_t0 = result.times[nr - 1];
+                        }
+                    }
                     x = x_trial;
                     if (cm_on) [[unlikely]] island_cm(x, mask_step, dt_land);
                     x_sig = x;
@@ -7547,6 +7579,13 @@ inline SimulationResult run_transient_trbdf2(
                     push_time(t, "diode-landing");
                     result.states.push_back(x);
                     result.event_iteration_count.push_back(0);
+                    if (land_mean && result.times.size() >= 2
+                        && result.times[result.times.size() - 2] == land_mean_t0) {
+                        result.interval_mean_t0.push_back(land_mean_t0);
+                        result.interval_mean_t1.push_back(t);
+                        result.interval_mean_states.insert(result.interval_mean_states.end(),
+                                                           ed_mean.data(), ed_mean.data() + ed_mean.size());
+                    }
                     // The landing is a REAL trap solve over dt_land
                     // under the PRE-commutation mask (mask_step); the
                     // bits flip only after it. It is not an
@@ -7625,7 +7664,7 @@ inline SimulationResult run_transient_trbdf2(
         // commit: the accepted step (history, state, record, proposal, post-edge restart)
         auto tb_commit = [&]<bool kE = false>() PULSIM_STEP_PHASE {
             (void)ed_hist; (void)ed_loss_accept;   // captured outside kE (MSVC)
-            (void)ed_tag_t; (void)ed_tag_h; (void)ed_tag_out; (void)ed_mean;
+            (void)ed_tag_t; (void)ed_tag_h; (void)ed_tag_out; (void)ed_mean; (void)ed_mean_of;
 
             if (!commutated) {
                 // ---- accept ----
@@ -7704,18 +7743,7 @@ inline SimulationResult run_transient_trbdf2(
                         && result.times[nr - 1] - t <= Real{1e-6} * h
                         && static_cast<Size>(result.states.cols()) == w;
                     if (row_at && !sdirk && ed_tag_t == t && ed_tag_h == h && ed_tag_out == &x_1) {
-                        using E = step::Esdirk43;
-                        const bool rl = !result.right_limit_index.empty()
-                            && result.right_limit_index.back() == nr - 1
-                            && result.right_limit_states.size() >= w;
-                        const Real* x0 = rl ? result.right_limit_states.data()
-                                                  + result.right_limit_states.size() - w
-                                            : result.states.data() + (nr - 1) * w;
-                        ed_mean = E::b(0) * Eigen::Map<const Vector>(x0, static_cast<Index>(w))
-                                  + E::b(5) * x_1;
-                        for (int s = 0; s < 4; ++s)
-                            ed_mean += E::b(s + 1) * ed_y[static_cast<std::size_t>(s)];
-                        ed_mean_ok = true;
+                        ed_mean_ok = ed_mean_of(x_1);
                     } else if (sdirk && row_at) {   // no weight on the start
                         ed_mean = (Real{1} - gs) * x_g + gs * x_1;
                         ed_mean_ok = true;
