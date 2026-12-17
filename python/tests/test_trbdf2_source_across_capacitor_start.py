@@ -10,6 +10,7 @@ listing the source with charge 0: a source's current integral reads the regular 
 every engine). Each engine's circuit is built once; the bands are relative.
 """
 
+import re
 import warnings
 
 import numpy as np
@@ -53,8 +54,12 @@ def _half_bridge(ic, ic2=None):
     return b, ["S1", "S2"]
 
 
-# (builder, source, its + node, the capacitor IC that matches the source)
-CASES = {"buck": (_buck, "Vin", "in", 24.0), "half_bridge": (_half_bridge, "Vdc", "p", 200.0)}
+# (builder, source, its + node, the capacitor IC that matches the source, the charge it
+# delivers at t = 0 into the capacitors from IC 0: Cin 10 uF * 24 V; C1 + C2 in series,
+# 50 uF * 400 V). The half bridge's source floats (1 MOhm to ground): its power is
+# v(p, n)*i(Vdc), held across the instant; v(p) alone moves with the common mode
+CASES = {"buck": (_buck, "Vin", "in", 24.0, 10e-6 * 24.0),
+         "half_bridge": (_half_bridge, "Vdc", "p, n", 200.0, 50e-6 * 400.0)}
 
 
 def _run(mk, ic, engine):
@@ -86,7 +91,7 @@ def _measures(r, src, node):
 @pytest.mark.parametrize("consistent", [False, True], ids=["ic0", "ic_at_source"])
 @pytest.mark.parametrize("case", sorted(CASES))
 def test_source_current_and_power_agree_across_engines(case, consistent):
-    mk, src, node, v_ok = CASES[case]
+    mk, src, node, v_ok, q0 = CASES[case]
     ic = v_ok if consistent else 0.0
     got = {eng: _run(mk, ic, eng) for eng in ("trbdf2", "pwl", "dsed")}
     m = {eng: _measures(r, src, node) for eng, (_, r) in got.items()}
@@ -106,7 +111,9 @@ def test_source_current_and_power_agree_across_engines(case, consistent):
         assert loops == []
     else:
         assert len(loops) == 1
-        assert list(loops[0].devices) == [src] and list(loops[0].charges) == [0.0]
+        # the source books the charge it delivers (impulse 3.1; listed at 0 C before)
+        assert list(loops[0].devices) == [src]
+        assert list(loops[0].charges) == [pytest.approx(-q0, rel=1e-9)]
         assert loops[0].sample == 0
         dsed_loop = got["dsed"][1].reinit_records[0]
         assert loops[0].dW == pytest.approx(dsed_loop.dW, rel=1e-9)   # 1/2 C dv^2: 2.88e-3 / 4 J
@@ -168,7 +175,7 @@ EQUIV = {
              {"Cin": 0.0}, {"Cin": ("in", "gnd")}),
     "half_bridge": (_switched(lambda ic: _half_bridge(ic["C1"], ic["C2"]), ["S1", "S2"],
                               [(0.0, 0.45), (0.5, 0.95)],
-                              ["i(Vdc)", "v(p)*i(Vdc)", "i(S1)", "i(S2)"]),
+                              ["i(Vdc)", "v(p, n)*i(Vdc)", "i(S1)", "i(S2)"]),
                     {"C1": 0.0, "C2": 0.0}, {"C1": ("p", "m"), "C2": ("m", "n")}),
     "series_caps": (_series_caps, {"C1": 0.0, "C2": 0.0}, {"C1": ("a", "m"), "C2": ("m", "gnd")}),
     "two_sources": (_two_sources, {"C": 0.0, "C1": 0.0}, {"C": ("b", "gnd"), "C1": ("a", "gnd")}),
@@ -205,7 +212,23 @@ def test_trbdf2_mismatched_start_runs_as_its_row0_declared(case):
     # stay within 1.5e-5 of pwl; so its band is the engines' (2e-5)
     rel = 2e-5 if case == "half_bridge" else 1e-6
     for mname in measures:
-        assert r.integral(mname) == pytest.approx(r2.integral(mname), rel=rel), mname
+        # the mismatched start adds its record's charge (a source's too, impulse 3.1) times the
+        # probe's coefficient at the declared row 0: the regular parts are the declared run's
+        assert r.integral(mname) - _booked(r, mname) == pytest.approx(r2.integral(mname),
+                                                                      rel=rel), mname
+
+
+def _booked(r, mname):
+    """The start records' charge in ``mname`` (i(X) or v(..)*i(X)) times its coefficient at
+    row 0 (the declared row: a source-held voltage holds across the instant)."""
+    m = re.fullmatch(r"(?:v\(([^)]*)\)\*)?i\((\w+)\)", mname)
+    q = sum(c for rec in r.reinit_records if rec.t == 0.0
+            for d, c in zip(rec.devices, rec.charges) if d == m.group(2))
+    if m.group(1) is None:
+        return q
+    a, *k = [s.strip() for s in m.group(1).split(",")]
+    v = float(np.asarray(r.v(a))[0]) - (float(np.asarray(r.v(k[0]))[0]) if k else 0.0)
+    return v * q
 
 
 def test_trbdf2_start_record_lists_only_the_source_across_the_capacitor():
@@ -218,7 +241,10 @@ def test_trbdf2_start_record_lists_only_the_source_across_the_capacitor():
     r = p.simulate(b, t_end=5e-6, engine="trbdf2")
     (rec,) = r.reinit_records
     assert list(rec.devices) == ["V1"] and list(rec.states) == ["C"]
-    assert r.integral("i(V1)") == pytest.approx(-5.0e-8, rel=1e-6)   # 10 V / 1 kOhm * 5 us
+    # charge balance: C * 10 V = 1e-5 C at t = 0 (booked to V1, impulse 3.1) plus
+    # 10 V / 1 kOhm * 5 us = 5e-8 C; V2 shares only ground and books nothing
+    assert list(rec.charges) == [pytest.approx(-1e-5, rel=1e-9)]
+    assert r.integral("i(V1)") == pytest.approx(-(1e-5 + 5.0e-8), rel=1e-6)
 
 
 def test_trbdf2_start_record_needs_no_device_entry_in_the_loss_summary():

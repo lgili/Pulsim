@@ -4153,7 +4153,7 @@ inline SimulationResult run_transient(
                 // booked D1's ½·Cs·0.7² to it). Each keeps the charge KCL puts through it
                 // (from -> to) by KCL (pwl::loop_charges: alone at a terminal, then peeled
                 // along a chain); NaN where undecided (two in parallel, a source).
-                if (!cut && !rec.devices.empty()) {
+                if (!cut) {   // (no device at all: a source edge, whose source is listed below)
                     // the charge the capacitors' jumps take out of node n (C·Δv from -> to)
                     auto cap_out = [&](Index n) {
                         Real q = 0;
@@ -4188,6 +4188,7 @@ inline SimulationResult run_transient(
                         rec.devices = std::move(on_dev);
                         dev0 = on0;
                     }
+                    pwl::list_source_charges(&rec, &rec + 1, graph, pool, q_kcl);
                 }
                 rec.cause = rec.devices.empty() ? std::string{} : rec.devices.front();
                 if (cut) {   // the jump's volt-seconds at every node (res.avg of v(node) adds them)
@@ -9405,6 +9406,7 @@ inline SimulationResult run_transient(
                     for (const auto& nm : into->devices)
                         for (Index b = 0; b < graph.num_branches(); ++b)
                             if (graph.branch_name(b) == nm) into->charges.push_back(q_kcl[static_cast<Size>(b)]);
+                    pwl::list_source_charges(into, into + 1, graph, pool, q_kcl);
                     if (into != &rec) return;
                 }
             }

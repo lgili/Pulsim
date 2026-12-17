@@ -2303,9 +2303,11 @@ inline SimulationResult run_transient_trbdf2(
         return pwl::charge_projected_nodes(graph, pool, caps, target, x, t_src, false, &m);
     };
     // x becomes x0 and the capacitors it moves are recorded as a capacitor_loop at t_rec,
-    // listing the voltage sources at their terminals with charge 0 (a source takes none,
-    // loop_charges); false (nothing changed) when none moves past its tolerance.
-    auto record_source_share = [&](const Vector& x0, Real t_rec, long sample) -> bool {
+    // listing the voltage sources at their terminals with the charge KCL puts through them
+    // under mode m (loop_charges; impulse 3.1: a source delivers C·Δv in zero time); false
+    // (nothing changed) when none moves past its tolerance.
+    auto record_source_share = [&](const Vector& x0, Real t_rec, long sample,
+                                   const SwitchStateMask& m) -> bool {
         solver::ReinitRecord rec;
         std::vector<pwl::HistoryEntry> hv;
         history.snapshot_into(hv);
@@ -2347,7 +2349,28 @@ inline SimulationResult run_transient_trbdf2(
         rec.kind = "capacitor_loop";
         rec.lambda = q_dom;
         rec.sample = sample;
-        rec.charges.assign(rec.devices.size(), Real{0});   // a source takes none (loop_charges)
+        {
+            auto cap_out = [&](Index n) {   // the charge the moved capacitors take out of n
+                Real q = 0;
+                for (const auto& e : hv) {
+                    if (e.kind != pwl::DevicePool::StoredKind::Capacitor) continue;
+                    if (std::find(rec.states.begin(), rec.states.end(),
+                                  graph.branch_name(e.branch_id)) == rec.states.end()) continue;
+                    const Real dq = e.C_or_L * (entry_v(e, x0) - entry_v(e, x));
+                    if (e.from == n) q += dq;
+                    if (e.to == n) q -= dq;
+                }
+                return q;
+            };
+            const auto q_kcl = pwl::loop_charges(graph, pool, m, cap_out);
+            for (const auto& nm : rec.devices) {
+                Index b = 0;
+                while (b < graph.num_branches() && graph.branch_name(b) != nm) ++b;
+                rec.charges.push_back(b < graph.num_branches() ? q_kcl[static_cast<Size>(b)]
+                                                               : std::numeric_limits<Real>::quiet_NaN());
+            }
+            pwl::list_source_charges(&rec, &rec + 1, graph, pool, q_kcl);
+        }
         if (opts.on_impulse_error) {
             std::string sts;
             for (const auto& s : rec.states) sts += (sts.empty() ? "" : ", ") + s;
@@ -2394,10 +2417,10 @@ inline SimulationResult run_transient_trbdf2(
                 }
             }
             const auto y = cap_share(m_open, opts.t_start);
-            if (y) start_projected = record_source_share(*y, opts.t_start, 0);
+            if (y) start_projected = record_source_share(*y, opts.t_start, 0, m_open);
             return;
         }
-        start_projected = record_source_share(row0s.row, opts.t_start, 0);
+        start_projected = record_source_share(row0s.row, opts.t_start, 0, initial_mask);
     }();
 
     Real t = opts.t_start;
@@ -3264,7 +3287,7 @@ inline SimulationResult run_transient_trbdf2(
             const auto y2 = cap_share(m_probe, t + Real{2} * (t_gates - t));
             if (y1 && y2
                 && record_source_share(Real{2} * *y1 - *y2, t,
-                                       static_cast<long>(result.times.size()))) {
+                                       static_cast<long>(result.times.size()), m_probe)) {
                 try {
                     probe_solve(m_probe, t, hp, x_trial);
                 } catch (const pwl::NewtonRoundoffBudgetExceeded&) {
@@ -3913,6 +3936,9 @@ inline SimulationResult run_transient_trbdf2(
                                                                : std::numeric_limits<Real>::quiet_NaN());
             }
         }
+        if (n0 < result.reinit_records.size())
+            pwl::list_source_charges(result.reinit_records.begin() + static_cast<std::ptrdiff_t>(n0),
+                                     result.reinit_records.end(), graph, pool, q_kcl);
     };
     // An ideal diode (R_on = 0) whose threshold is above its ON drop (V_th >
     // V_f) closes a capacitor loop from a state V_th - V_f off the loop's

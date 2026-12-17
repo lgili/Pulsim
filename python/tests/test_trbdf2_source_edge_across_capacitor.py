@@ -80,12 +80,18 @@ def test_zero_rise_edge_reads_as_pwl(case):
     build, edges = CASES[case]
     r, measures = _run(build, "trbdf2")
     ref, _ = _run(build, "pwl")
-    # one record per edge, at the edge, the source with charge 0 (it takes none)
+    # one record per edge, at the edge, the source with the charge it delivers (impulse 3.1):
+    # KCL at a (V, C and R meet; R takes none in zero time), C * 10 V = 1e-5 C, out of V's +
+    # terminal on a rising edge (-1e-5) and back on a falling one; pwl's record books the same
     recs = [rec for rec in r.reinit_records if rec.t > 0.0]
     assert [rec.t for rec in recs] == pytest.approx(list(edges), abs=1e-15)
+    q_pwl = {round(rec.t, 12): dict(zip(rec.devices, rec.charges)).get("V")
+             for rec in ref.reinit_records if rec.t > 0.0}
     for rec in recs:
         assert rec.kind == "capacitor_loop" and "C" in rec.states
-        assert dict(zip(rec.devices, rec.charges))["V"] == 0.0
+        q = dict(zip(rec.devices, rec.charges))["V"]
+        assert abs(q) == pytest.approx(1e-5, rel=1e-6)
+        assert q == pytest.approx(q_pwl[round(rec.t, 12)], rel=1e-6)
     # no stored row above the regular peak: 10 V / 1k (+ 10 V / 10 Ohm into C2's branch)
     peak = 1.1 if case == "pulse_and_gate_edge" else 1.1e-2
     for mname in measures:
@@ -106,3 +112,14 @@ def test_finite_rise_is_integrated_not_recorded(rise):
     assert not r.reinit_records
     exact = -(1e-6 * 10.0 + 10.0 / 1e3 * (4e-6 - rise / 2))
     assert r.integral("i(V)") == pytest.approx(exact, abs=2e-10)
+
+
+@pytest.mark.parametrize("engine", ("trbdf2", "pwl"))
+def test_power_across_a_source_edge_refuses(engine):
+    """V books C * 10 V = 1e-5 C at its zero-rise edge (impulse 3.1), but v(a) jumps 0 -> 10 V
+    inside that record: v(a)*i(V) has no value there (v_right * q = 1e-4 J; the pure-capacitor
+    rise limit 1/2 C V^2 = 5e-5 J; the event view's two rows both read 0 V). Refused, where a DC
+    source's held node takes v * q (test_loop_charges_all_engines)."""
+    r, _ = _run(_pulse, engine)
+    with pytest.raises(ValueError, match="not linear in i"):
+        r.integral("v(a)*i(V)")

@@ -153,17 +153,22 @@ def test_source_power_of_a_buck_with_cin_across_vin():
 
 
 @pytest.mark.parametrize("engine", ENGINES)
-def test_source_current_leaves_the_loop_impulse_out(engine):
+def test_source_current_takes_the_loop_impulse(engine):
     b = p.CircuitBuilder()
     b.add_voltage_source("V", "a", "gnd", 10.0)
     b.add_capacitor("C", "c", "gnd", 1e-6, 0.0)
     b.add_resistor("R", "c", "gnd", 1e3)
     b.add_ideal_switch("S", "a", "c", 0.0, 1e-9)
     r = _run(b, ["S"], 0.0, engine)
-    # measured 2026-12-10: -5.0000008e-8 (trbdf2), -5.0000000e-8 (pwl, dsed), 1.5e-8 apart:
-    # the 10 mA through R for 5 us only; i(S) carries the 1e-5 C charge as well
-    assert _integral(r, "V") == pytest.approx(-10.0 / 1e3 * 5e-6, rel=1e-6)
-    assert _integral(r, "S") + _integral(r, "V") == pytest.approx(1e-5, rel=1e-6)
+    # charge balance at node a (only V and S meet): i(V) = -i(S), impulse included. V delivers
+    # C*dv = 1e-6 * 10 = 1e-5 C at t = 0 plus 10 V / 1 kOhm * 5 us = 5e-8 C. Measured with the
+    # source's charge booked (impulse 3.1): -1.0050000008e-5 (trbdf2), -1.005e-5 (pwl, dsed);
+    # 3.1.0 read -5.0e-8 (the regular part only)
+    assert _integral(r, "V") == pytest.approx(-(1e-6 * 10.0 + 10.0 / 1e3 * 5e-6), rel=1e-6)
+    assert _integral(r, "S") + _integral(r, "V") == pytest.approx(0.0, abs=1e-6 * 1e-5)
+    # energy: v(a) = 10 V on both sides of the instant (V holds it), so V's energy is
+    # 10 V * 1.005e-5 C; the same probe refuses where the node can jump (test_switch_state_record)
+    assert r.integral("v(a)*i(V)") == pytest.approx(-10.0 * 1.005e-5, rel=1e-6)
 
 
 def test_series_switch_into_a_diode_loop_takes_the_charge_on_pwl():
@@ -184,9 +189,9 @@ def test_series_switch_into_a_diode_loop_takes_the_charge_on_pwl():
         warnings.simplefilter("ignore")
         r = p.simulate(b, t_end=4e-6, switch_fn=fn, engine="pwl", dt=1e-8)
     (q,) = [q for q in r.reinit_records if q.kind == "capacitor_loop"]
-    assert sorted(q.devices) == ["D1", "S"]
+    assert sorted(q.devices) == ["D1", "S", "V"]   # V books its charge (impulse 3.1)
     q_kcl = 1e-6 * float(np.asarray(r.v("y"))[-1]) + r.integral("i(R)")
     assert _integral(r, "S") == pytest.approx(q_kcl, rel=1e-6)
     assert _integral(r, "D1") == pytest.approx(q_kcl, rel=1e-6)
-    # the source carries the same current but its integral leaves the 1e-5 C out
-    assert _integral(r, "S") + _integral(r, "V") == pytest.approx(1e-5, rel=1e-6)
+    # KCL at s (only V and S meet): the source carries the same current, the charge included
+    assert _integral(r, "S") + _integral(r, "V") == pytest.approx(0.0, abs=1e-6 * q_kcl)

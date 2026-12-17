@@ -133,15 +133,36 @@ template <class Mask, class CapOut>
             }
         }
     }
-    // shortcut: only a switch / diode / Newton device books its charge; a source (or a
-    // transformer) keeps 3.1.0's reading, regular part only (a v*i probe of a source across
-    // an uncharged capacitor would otherwise refuse), until every engine lists sources alike
+    // a switch / diode / Newton device and a voltage source (impulse 3.1: it delivers C·Δv in
+    // zero time) book their charge; shortcut: a transformer winding keeps the regular part
+    // only, until its windings are listed on every engine's record
     for (Index b = 0; b < graph.num_branches(); ++b) {
         const auto kind = graph.branch(b).kind;
-        if (kind != topology::BranchKind::Switch && kind != topology::BranchKind::Nonlinear)
+        if (kind != topology::BranchKind::Switch && kind != topology::BranchKind::Nonlinear &&
+            !pool.is_voltage_source(b))
             q[static_cast<Size>(b)] = 0;
     }
     return q;
+}
+
+/// Lists on *first each voltage source the charges `q` (loop_charges) put an impulse
+/// through and that no record of [first, last) lists yet, with that charge. Records whose
+/// charges are not filled one per device are left alone.
+template <class It>
+void list_source_charges(It first, It last, const topology::Graph& graph, const DevicePool& pool,
+                         const std::vector<Real>& q) {
+    if (first == last || first->charges.size() != first->devices.size()) return;
+    for (Index b = 0; b < graph.num_branches(); ++b) {
+        const Real c = q[static_cast<Size>(b)];
+        if (!pool.is_voltage_source(b) || c == Real{0}) continue;   // NaN: listed, undecided
+        const std::string nm(graph.branch_name(b));
+        bool listed = false;
+        for (auto r = first; r != last && !listed; ++r)
+            listed = std::find(r->devices.begin(), r->devices.end(), nm) != r->devices.end();
+        if (listed) continue;
+        first->devices.push_back(nm);
+        first->charges.push_back(c);
+    }
 }
 
 /// An inductor cut's impulse volt-seconds at every node, into `rec.area_nodes` /
@@ -505,6 +526,7 @@ private:
             return s;
         });
         for (const Index el : els) rec.charges.push_back(q[static_cast<Size>(el)]);
+        list_source_charges(&rec, &rec + 1, graph_, pool_, q);
     }
 
     /// The element of `d` whose bit changed since the last committed mode,

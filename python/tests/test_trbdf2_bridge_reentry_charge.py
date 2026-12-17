@@ -40,4 +40,8 @@ def test_trbdf2_bridge_reentry_books_the_loop_charge():
         lam = abs(q.lambda_)
         assert 0.0 < lam < 5e-11
         assert q.dW == pytest.approx(0.5 * lam * lam / 1e-6, rel=1e-6)
-        assert list(q.charges) == [pytest.approx(lam, rel=1e-6)] * len(q.devices)
+        # KCL at a (V, D1 and the OFF D3 meet): D1 takes lam a -> p, so V takes it c -> a,
+        # -lam from its a to its c terminal (impulse 3.1: the source books its charge)
+        assert dict(zip(q.devices, q.charges)) == {
+            d: pytest.approx(-lam if d == "V" else lam, rel=1e-6) for d in q.devices}
+        assert "V" in q.devices

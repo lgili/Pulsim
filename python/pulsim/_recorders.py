@@ -1307,6 +1307,77 @@ def impulse_area(res, node: str, a: float, b: float) -> float:
     return v
 
 
+# DC sources only: a pulse / PWM source's own edge jumps its node inside the record (the
+# energy of a zero-rise edge is not v_right * q); shortcut: a sine source holds its node too,
+# but the row after the instant reads it an O(h) step later; add it with its own value law
+_V_SOURCE_KINDS = frozenset({"voltage_source"})
+
+
+def _held_factor_term(res, probe: str, atoms, k: int, name: str, a: float, b: float):
+    """``sum c_r * q_r`` over the records charging ``i(name)`` in the window, where the
+    probe is linear in ``i(name)`` once every other atom is fixed at its value at the
+    record's instant (``v(a)*i(V)`` with v(a) held by a source), c_r its slope there.
+    An atom holds its value only when it is v() of nodes each grounded or held by a
+    chain of DC voltage sources to ground, or v(a, c) across such a floating source,
+    read from the first stored row after the instant.
+    None when any record's instant does not hold every other atom (impulse 3.1)."""
+    from . import _pulsim
+    builder = getattr(res, "_builder", None)
+    held_nodes, held_pairs = {"0", "gnd"}, set()
+    if builder is not None:
+        nm = {d["id"]: d["name"] for d in builder.graph.nodes}
+        held_pairs = {tuple(nm.get(n, "0") for n in c["nodes"][:2])
+                      for c in builder.components() if c["kind"] in _V_SOURCE_KINDS}
+        grew = True   # a node a chain of sources holds to ground (V2 on top of V1)
+        while grew:
+            grew = False
+            for pr in held_pairs:
+                if (pr[0] in held_nodes) != (pr[1] in held_nodes):
+                    held_nodes.update(pr)
+                    grew = True
+    # the stored rows, not the event view: a floating source's start right limit in the view
+    # read v(p) -7.8e18 V on fuzzed half bridges (its common mode is held by 1 MOhm only)
+    t = np.asarray(res.times, dtype=float)
+    cols, total = {}, 0.0
+    for r in getattr(res, "reinit_records", None) or ():
+        if not _in_window(float(r.t), a, b) or name not in list(r.devices):
+            continue
+        q = float(dict(zip(r.devices, r.charges)).get(name, 0.0) or 0.0)
+        if not q or not np.isfinite(q):
+            continue
+        js = np.flatnonzero(np.abs(t - float(r.t)) <= 1e-12 * max(abs(a), abs(b), 1e-300) + 1e-300)
+        if js.size == 0:
+            return None
+        row = np.zeros(len(atoms))
+        for i, at in enumerate(atoms):
+            if i == k:
+                continue
+            if at not in cols:
+                cols[at] = _reading(res, at)
+            v = cols[at][js[-1] + 1:js[-1] + 2]   # the rows at the instant may be a start's
+            if v.size == 0:                        # given state (0 V) or a bad event limit
+                return None
+            mv = _VOLTAGE_PROBE.match(at)
+            # only a node a source holds: the event view's two rows at a record's instant
+            # both read the pre-impulse state (a snubber dump into C1 showed v(out) and v(sw)
+            # equal on both rows while v(sw) - v(out) fell 0.7 V), so equal rows prove nothing
+            if not (mv and (all(n is None or n in held_nodes for n in mv.groups())
+                            or mv.groups() in held_pairs or mv.groups()[::-1] in held_pairs)):
+                return None
+            row[i] = v[0]   # a DC source's value, held on the row after the instant
+        pts = np.vstack([row, row, row])
+        pts[:, k] = (-1.0, 1.0, 3.0)   # both signs: abs(i) is not linear
+        e = np.asarray(_pulsim._record_pass([probe], "every", 1, [], 0.0, 0.0, atoms,
+                                            np.arange(3.0), np.ascontiguousarray(pts), [],
+                                            np.zeros((0, len(atoms))), [], None)["values"],
+                       dtype=float)[:, 0]
+        c = 0.5 * (e[1] - e[0])
+        if not (np.all(np.isfinite(e)) and abs(e[2] - e[1] - 2.0 * c) <= 1e-9 * max(1.0, float(np.max(np.abs(e))))):
+            return None
+        total += c * q
+    return total
+
+
 def _impulse_term(res, probe: str, a: float, b: float) -> float:
     """What the records' impulse charges add to the integral of ``probe``
     over ``a <= t < b``: ``sum c_X * q_X`` over the device currents ``i(X)``
@@ -1361,6 +1432,10 @@ def _impulse_term(res, probe: str, a: float, b: float) -> float:
             if not _CURRENT_PROBE.match(atoms[k]):
                 # shortcut: a voltage spike inside a nonlinear probe (v(sw)*i(L): the
                 # current jumps at the same instant) keeps the regular part, as before
+                continue
+            held = _held_factor_term(res, probe, atoms, k, name, a, b)
+            if held is not None:
+                add += held
                 continue
             raise unsupported(
                 "result-measure", "expression-impulse",

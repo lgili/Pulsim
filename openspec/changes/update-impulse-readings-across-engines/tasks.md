@@ -20,8 +20,12 @@
   (RL branch: first step 5.8e-11 s against 2e-8 s; integrals already agree)
 
 ## 3. Still open, documented in `docs/known-limitations.md`
-- [ ] 3.1 Count the charge a source delivers in zero time, on the three engines, and let
-  `v(node)*i(V)` through where the node voltage cannot jump
+- [x] 3.1 Count the charge a source delivers in zero time, on the three engines, and let
+  `v(node)*i(V)` through where the node voltage cannot jump (wave 15: 10 V onto 1 µF reads
+  −1.005e-5 C on all three, was −5.0e-8; held = a chain of DC sources; pulse/PWM edges and any
+  node that can jump refuse; open: pwl's start leaves a share charged straight from the source
+  off V when a diode loop shares another capacitor, strict xfail
+  `test_pwl_books_the_source_share_at_start`)
 - [x] 3.2 `trbdf2`: a pulse or PWM source edge across a capacitor after the start (0 → 10 V at
   1 µs into 1 µF ‖ 1 kΩ reads −1.018e-5 C against −4.0e-8 C on `pwl`; `dsed` refuses): now
   −4.0000005e-8 C, recorded at the edge; `test_trbdf2_source_edge_across_capacitor.py`. Left:

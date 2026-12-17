@@ -1846,10 +1846,14 @@ def test_reinit_records_on_every_engine(engine):
         r = p.simulate(b, 1e-4, engine=engine, dt=1e-6)
     recs = getattr(r, "reinit_records", None)
     if engine == "trbdf2":
-        # as the exact engine: the start is the charge-shared row, the source listed at 0 C
+        # as the exact engine: the start is the charge-shared row. Charge balance at a (C1, R
+        # and V0 meet; R takes none in zero time): C1 * (8 - 4) = 6e-6 C passes a -> b through
+        # V0, booked to it (impulse 3.1; listed at 0 C before). Measured 5.99999998e-6: the
+        # share's projection is solved to its tolerance, 3e-9 relative; band 1e-6
         (rec,) = recs
         assert (rec.kind, rec.states, rec.t, rec.sample) == ("capacitor_loop", ["C1", "C2"], 0.0, 0)
-        assert (list(rec.devices), list(rec.charges)) == (["V0"], [0.0])
+        assert list(rec.devices) == ["V0"]
+        assert list(rec.charges) == [pytest.approx(1.5e-6 * (8.0 - 4.0), rel=1e-6)]
         assert abs(rec.lambda_) == pytest.approx(6e-6, rel=1e-9)
         assert rec.dW == pytest.approx(24e-6, rel=1e-9)
         np.testing.assert_allclose(np.asarray(r.v("a"))[:1], 4.0, rtol=1e-9)

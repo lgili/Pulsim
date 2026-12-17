@@ -1260,6 +1260,7 @@ public:
             rec.charges.push_back(b < graph_.num_branches() ? q[static_cast<Size>(b)]
                                                             : std::numeric_limits<Real>::quiet_NaN());
         }
+        pwl::list_source_charges(&rec, &rec + 1, graph_, pool_, q);
     }
 
     /// The start's projection, reported (F-S-4's leftover): a given state x0 that

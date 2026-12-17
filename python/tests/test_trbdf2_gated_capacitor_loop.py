@@ -165,7 +165,9 @@ def test_a_source_in_the_loop_counts_as_an_impulse_path():
         r = p.simulate(b, t_end=T_END, switch_fn=fn, engine="trbdf2")
     recs = [q for q in r.reinit_records if q.kind == "capacitor_loop"]
     assert len(recs) == 1
-    assert list(recs[0].devices) == ["S"]
-    assert recs[0].charges[0] == pytest.approx(1e-5, rel=1e-6)
+    # KCL at a (only V and S meet): V delivers the same C·V, -1e-5 C from a to gnd (impulse
+    # 3.1: the source books its charge; it was left off the record before)
+    assert dict(zip(recs[0].devices, recs[0].charges)) == {
+        "S": pytest.approx(1e-5, rel=1e-6), "V": pytest.approx(-1e-5, rel=1e-6)}
     assert np.abs(np.asarray(r.i("S"))).max() <= 1e-3
     assert r.integral("i(S)") == pytest.approx(1e-5, rel=1e-6)

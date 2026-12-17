@@ -51,7 +51,9 @@ def _bridge(ic, _=None):
     b.add_capacitor("C", "p", "n", 1e-6, ic)
     b.add_resistor("R", "p", "n", 1e3)
     b.add_resistor("Rn", "n", "gnd", 1e6)
-    return b, None, ["i(V)", "i(D1)", "i(D4)", "v(a)*i(V)"]
+    # v(a, c): the floating source's own voltage holds across the start's impulse; v(a)
+    # alone moves with the common mode, so v(a)*i(V) refuses once V books its charge
+    return b, None, ["i(V)", "i(D1)", "i(D4)", "v(a, c)*i(V)"]
 
 
 # (builder, the mismatched ICs, the charge-shared ICs a consistent start declares or None)
@@ -143,9 +145,16 @@ def test_source_onto_capacitor_with_a_diode_loop_at_start(case):
     out_of_diode, for -5.0e-8 C and +2.5e-14 C)."""
     ics, declared, diode, refs = SRC_CASES[case]
     r, measures = _run(_src_diode, ics, "trbdf2")
-    loops = {d: c for rec in r.reinit_records for d, c in zip(rec.devices, rec.charges)}
-    # Cin's record lists the source (charge 0), the diode's its 5e-6 C (C * dv)
-    assert loops["V"] == 0.0
+    loops = {}   # per device, summed over the start's records (V is on two)
+    for rec in r.reinit_records:
+        for d, c in zip(rec.devices, rec.charges):
+            loops[d] = loops.get(d, 0.0) + c
+    # the source books what it delivers at t = 0 (impulse 3.1), by charge balance over the
+    # capacitors: into_diode Cin 0 -> 10 V (1e-5 C) and C1 5 -> 10 V through D1 (5e-6 C), both
+    # from V: -1.5e-5 C; out_of_diode Cin 0 -> 10 V (1e-5 C) less C2 15 -> 10 V back through D2
+    # into a (5e-6 C): -5e-6 C. The diode's own record its 5e-6 C (C * dv)
+    q_v = sum(c for rec in r.reinit_records for d, c in zip(rec.devices, rec.charges) if d == "V")
+    assert q_v == pytest.approx({"into_diode": -1.5e-5, "out_of_diode": -5e-6}[case], rel=1e-9)
     assert loops[diode] == pytest.approx(5e-6, rel=1e-9)
     assert max(float(np.max(np.abs(np.asarray(r[m])))) for m in measures) < 1.0
     # absolute: 1e-6 of the 5e-6 C moved (the integrals sit near 0 C). Measured: 2.5e-14 C
@@ -154,9 +163,21 @@ def test_source_onto_capacitor_with_a_diode_loop_at_start(case):
     for ref in refs:
         got, _ = _run(_src_diode, ics, ref)
         for mname in measures:
+            if ref == "pwl" and mname == "i(V)":
+                continue   # pwl leaves Cin's 1e-5 C off V: test_pwl_books_the_source_share_at_start
             assert r.integral(mname) == pytest.approx(got.integral(mname), abs=band), (ref, mname)
     r2, _ = _run(_src_diode, declared, "trbdf2")
     assert not r2.reinit_records
     for mname in measures:
         regular = r.integral(mname) - loops.get(mname[2:-1], 0.0)
         assert regular == pytest.approx(r2.integral(mname), abs=band), mname
+
+
+@pytest.mark.xfail(strict=True, reason=(
+    "pwl's start writes Cin's share (charged straight from V) as a record listing D1 with no "
+    "charges, so V's 1e-5 C is not booked: i(V) reads -5.05e-6 C for the balance's -1.505e-5 "
+    "(Cin 1e-5 + C1 5e-6 at t = 0, plus 10 V / 1 kOhm over the run); trbdf2 and dsed read it"))
+def test_pwl_books_the_source_share_at_start():
+    ics, _, _, _ = SRC_CASES["into_diode"]
+    r, _ = _run(_src_diode, ics, "pwl")
+    assert r.integral("i(V)") == pytest.approx(-1.505e-5, rel=1e-6)
