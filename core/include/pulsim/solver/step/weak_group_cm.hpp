@@ -32,13 +32,17 @@ namespace pulsim::step {
 struct WeakGroupCM {
     struct Link { Index a, b; Index br; int sw; Real g_on, g_off; };   // sw < 0: a resistor
     struct Ind { Index a, b, iv; };
+    struct Src { Index a, b, iv; };   // a voltage source and its branch-current unknown
     std::vector<Link> links;
+    std::vector<Src> srcs;
     std::vector<std::array<Index, 2>> ties, caps;
     std::vector<Ind> inds;
     Index nn = 0;
     std::vector<Index> up, blk;   // scratch
     Eigen::MatrixXd A;
     Eigen::VectorXd F, alpha;
+    Vector dx, r;                           // scratch: the shift, J·shift
+    std::vector<Index> par_src, order;      // scratch: the source tree from ground
 
     Index find(Index v) {
         v = v >= 0 && v < nn ? v : nn;
@@ -75,7 +79,10 @@ struct WeakGroupCM {
             case K::Resistor: links.push_back({br.from, br.to, bi, -1, pool.resistor_params(bi).G, Real{0}}); break;
             case K::Capacitor: caps.push_back({br.from, br.to}); ties.push_back({br.from, br.to}); break;
             case K::VoltageSource: case K::PWMVoltageSource: case K::SineVoltageSource:
-            case K::PulseVoltageSource: ties.push_back({br.from, br.to}); break;
+            case K::PulseVoltageSource:
+                ties.push_back({br.from, br.to});
+                srcs.push_back({br.from, br.to, pool.branch_var_id_for_source(bi, graph)});
+                break;
             case K::Inductor: {
                 Index iv = -1;
                 for (const auto& e : history.entries())
@@ -156,15 +163,50 @@ struct WeakGroupCM {
         if (lu.rank() < nb) return 0;   // a block with no hold at all: nothing decides its shift
         alpha = lu.solve(-F);
         if (!alpha.allFinite()) return 0;
+        dx.setZero(x.size());
+        for (Index v = 0; v < nn; ++v) if (bk(v) >= 0) dx[v] = alpha[bk(v)];
         for (const auto& d : inds) {
             const Real z = J.coeff(d.iv, d.iv);
             if (z == Real{0}) continue;
             const Real da = bk(d.a) >= 0 ? alpha[bk(d.a)] : Real{0}, db = bk(d.b) >= 0 ? alpha[bk(d.b)] : Real{0};
             if (da == db) continue;
             const Real ca = d.a >= 0 ? J.coeff(d.iv, d.a) : Real{0}, cb = d.b >= 0 ? J.coeff(d.iv, d.b) : Real{0};
-            x[d.iv] -= (ca * da + cb * db) / z;
+            dx[d.iv] = -(ca * da + cb * db) / z;
         }
-        for (Index v = 0; v < nn; ++v) if (bk(v) >= 0) x[v] += alpha[bk(v)];
+        x += dx;
+        // The cut branches' currents moved with the shift; a ground-block node whose voltage a
+        // tree of voltage sources pins takes that change in those sources' currents (a 1 MΩ
+        // return through a 0 V source read 83 µA off its resistor's 161 µA). Leaves first.
+        if (!srcs.empty()) {
+            r = J * dx;
+            par_src.assign(static_cast<Size>(nn) + 1, -1);
+            order.clear();
+            std::vector<char> seen(static_cast<Size>(nn) + 1, 0);
+            seen[static_cast<Size>(nn)] = 1;
+            order.push_back(nn);
+            for (Size q = 0; q < order.size(); ++q) {
+                const Index u = order[q];
+                for (Index k = 0; k < static_cast<Index>(srcs.size()); ++k) {
+                    const auto& sr = srcs[static_cast<Size>(k)];
+                    const Index a = sr.a >= 0 ? sr.a : nn, b = sr.b >= 0 ? sr.b : nn;
+                    const Index w = a == u ? b : b == u ? a : Index{-1};
+                    if (w < 0 || seen[static_cast<Size>(w)] || sr.iv < 0) continue;
+                    seen[static_cast<Size>(w)] = 1;
+                    par_src[static_cast<Size>(w)] = k;
+                    order.push_back(w);
+                }
+            }
+            for (Size q = order.size(); q-- > 1;) {
+                const Index w = order[q];
+                const auto& sr = srcs[static_cast<Size>(par_src[static_cast<Size>(w)])];
+                const Real jw = J.coeff(w, sr.iv);
+                if (jw == Real{0}) continue;
+                const Real di = -r[w] / jw;
+                x[sr.iv] += di;
+                const Index u = (sr.a >= 0 ? sr.a : nn) == w ? sr.b : sr.a;
+                if (u >= 0) r[u] += J.coeff(u, sr.iv) * di;
+            }
+        }
         return nb > 0 ? alpha.cwiseAbs().maxCoeff() : Real{0};
     }
 };

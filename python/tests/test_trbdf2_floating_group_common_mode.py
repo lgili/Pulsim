@@ -24,7 +24,7 @@ import pytest
 RG = 1e6
 
 
-def _bridges(n=10, goff=1e-9):
+def _bridges(n=10, goff=1e-9, via_source=False):
     b = p.CircuitBuilder()
     for k in range(n):
         for ph, ang in (("a", 0.0), ("b", -120.0), ("c", 120.0)):
@@ -35,7 +35,11 @@ def _bridges(n=10, goff=1e-9):
             b.add_diode(f"Db{k}{ph}", "n", f"x{k}{ph}", 1e3, goff, 0.0)
     b.add_capacitor("C", "p", "n", 2e-3)
     b.add_resistor("R", "p", "n", 5.0)
-    b.add_resistor("Rg", "n", "gnd", RG)
+    if via_source:   # Rg returns through a 0 V source: its branch current is Rg's
+        b.add_resistor("Rg", "n", "m", RG)
+        b.add_voltage_source("Vm", "m", "gnd", 0.0)
+    else:
+        b.add_resistor("Rg", "n", "gnd", RG)
     return b
 
 
@@ -60,3 +64,26 @@ def test_the_bus_common_mode_meets_the_cut_set_kcl(integrator, tight):
     # 200-860 V, consistent with the KCL above (an event-location defect, not round-off).
     if tight or integrator == "trbdf2":
         assert np.abs(vn).max() < 200.0
+
+
+@pytest.mark.parametrize("tight", [True, False])
+def test_the_shift_keeps_source_currents_consistent(tight):
+    """The shift moves the group's voltage and its cut branches' currents; the voltage
+    sources on the other side carry that change too. Rg returning through a 0 V source read
+    i(Vm) up to 83 uA off Rg's 161 uA on 153-189 rows (steps <= 1.5e-10 s), and a phase
+    source 1.5 uA off its series inductor. Oracle (KCL at m and at each s node): i(Vm) =
+    (v(n) - v(m)) / Rg and |i(V)| = |i(L)| on every row. Bound: those are one solve's
+    unknowns (measured 5e-20 A); asserted at the cross-platform band, 1e-6 of each current's
+    peak, 5e5 below the breach."""
+    kw = dict(rtol=1e-7, atol=1e-10) if tight else {}
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(_bridges(via_source=True), t_end=2e-2, engine="trbdf2", **kw)
+    ir = (np.asarray(r.v("n")) - np.asarray(r.v("m"))) / RG
+    iv = np.asarray(r.i("Vm"))
+    sg = np.sign(np.median(iv[np.abs(ir) > 1e-6] / ir[np.abs(ir) > 1e-6]))
+    assert np.abs(sg * iv - ir).max() < 1e-6 * np.abs(ir).max()
+    for k in range(10):
+        for ph in "abc":
+            il = np.asarray(r.i(f"L{k}{ph}"))
+            assert np.abs(np.abs(np.asarray(r.i(f"V{k}{ph}"))) - np.abs(il)).max() < 1e-6 * np.abs(il).max()
