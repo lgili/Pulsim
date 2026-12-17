@@ -803,15 +803,24 @@ void interval_means_into(AdapterT& adapter, const ResultT& res, py::dict& d) {
         const Real gx[3] = {Real{0.5} - r15, Real{0.5}, Real{0.5} + r15};
         const Real gw[3] = {Real{5} / Real{18}, Real{8} / Real{18}, Real{5} / Real{18}};
         std::size_t next_pre = 0;
+        const MaskT* last = nullptr;
+        pulsim::Size last_sig = 0;
         for (std::size_t i = 1; i < n; ++i) {
             if (!(res.sample_masks[i - 1] == res.step_masks[i])) continue;
             if (sigs && ssig[i - 1] != tsig[i]) continue;
             const Real ta = res.times[i - 1], tb = res.times[i], h = tb - ta;
             if (!(h > Real{0})) continue;
             if constexpr (requires { adapter.set_continuous_mode_signature(pulsim::Size{0}); }) {
-                if (restore_csig) adapter.set_continuous_mode_signature(tsig[i]);
+                if (restore_csig && (last == nullptr || tsig[i] != last_sig)) {
+                    adapter.set_continuous_mode_signature(tsig[i]);
+                    last_sig = tsig[i];
+                    last = nullptr;   // the mode resolves again under the new signature
+                }
             }
-            adapter.set_mask(res.step_masks[i]);
+            if (last == nullptr || !(*last == res.step_masks[i])) {   // a mode resolve per change only
+                adapter.set_mask(res.step_masks[i]);
+                last = &res.step_masks[i];
+            }
             x0 = res.states[i - 1];   // the post-event row: where the interval's flow starts
             while (next_pre < res.pre_event_index.size() && res.pre_event_index[next_pre] < i) ++next_pre;
             xl = next_pre < res.pre_event_index.size() && res.pre_event_index[next_pre] == i

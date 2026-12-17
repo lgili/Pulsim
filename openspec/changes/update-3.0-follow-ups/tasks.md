@@ -2622,3 +2622,15 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   step, or a per-reading export); the remaining ACF res.avg gap (-1.05e-4) matches the engine's
   own sample error at default tolerance (-5.2e-5; +4e-6 at rtol 1e-6), not the quadrature.
 - [ ] 3 (13.20 commutation energy) and 4 (ten bridges fuzz): NOT reached (budget).
+- Cost (open, owner decision): dsed simulate() wall with the means vs without (same build, a
+  temporary switch, medians of 5): boost_pfc 0.539 -> 0.707 s (1.31), long_run_drift_buck 0.241 ->
+  0.360 (1.50), cl_boost_pi 0.151 -> 0.189 (1.25), active_clamp_forward 0.245 -> 0.322 (1.31);
+  pwl / trbdf2 / esdirk43 sweep wall 0.99-1.00. Follow-up: compute the means lazily on the first
+  res.avg / res.integral (they cost nothing when unread), and one recover instead of three where
+  the sources are constant.
+- Final checks at aad51e87 (+ the mask-cache commit): full build, ctest 1161/1161, full pytest
+  10328 passed / 4 failed -> the 4 fixed in aad51e87 and re-run (717 passed in the dsed / exact /
+  result-type / switch-record files), ruff clean. Readings sweep vs base_8e06f6e7: pwl 0 moved,
+  trbdf2 0 moved (ll11 errors on both), esdirk43 36 readings in 16 refs (landing means; most move
+  toward dsed: llc i(Lr) 0.0523808 -> 0.0523697, dsed 0.0523696), dsed 196 in 76 refs (chord ->
+  closed form: sine-source averages 3e-6 -> 1e-15). Stubs --check not run.
