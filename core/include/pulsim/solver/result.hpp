@@ -1022,6 +1022,69 @@ inline void decimate_accepted(SimulationResult& r, Size n) {
         new_of[k] = rows.size();
         if (keep[k]) rows.push_back(k);
     }
+    // wave 27: each kept interval's mean, time-weighted over the full run's
+    // intervals it merges (exact: a mean is an integral over its length). A
+    // sub-interval takes its stored mean (esdirk43) or else the full run's
+    // line from its start's right limit, so a decimated res.avg reads the
+    // undecimated one (the chord of the kept rows read 17.06 V for 23.9994 V
+    // at store_every 10). An inner event or a restart-rule start inside keeps
+    // the kept rows' line (no mean); a single-interval keep keeps its own.
+    {
+        const Size W = static_cast<Size>(r.states.cols());
+        std::vector<std::uint8_t> split(N, 0);   // a line start other than the row's
+        for (const Size k : r.inner_event_after) if (k < N) split[k] = 1;
+        for (const Size k : r.quadrature_after) if (k < N) split[k] = 1;
+        std::vector<Size> mean_of(N, N);   // interval k (ending at row k) -> its stored mean
+        const Size M = r.interval_mean_t0.size();
+        if (W > 0 && r.interval_mean_states.size() == M * W) {
+            for (Size j = 0; j < M; ++j) {
+                const auto it = std::lower_bound(r.times.begin(), r.times.end(), r.interval_mean_t1[j]);
+                if (it == r.times.begin() || it == r.times.end() || *it != r.interval_mean_t1[j]) continue;
+                const Size k = static_cast<Size>(it - r.times.begin());
+                if (r.times[k - 1] == r.interval_mean_t0[j] && mean_of[k] == N) mean_of[k] = j;
+            }
+        }
+        std::vector<Size> rl_of(N, N);   // row -> its right limit's slot
+        if (r.right_limit_states.size() == r.right_limit_index.size() * W)
+            for (Size j = 0; j < r.right_limit_index.size(); ++j)
+                if (r.right_limit_index[j] < N) rl_of[r.right_limit_index[j]] = j;
+        std::vector<Real> t0s, t1s, ms;
+        Vector acc(static_cast<Index>(W));
+        const Real* X = r.states.data();
+        for (Size a = 0; W > 0 && r.states.size() == N && a + 1 < rows.size(); ++a) {
+            const Size k0 = rows[a], k1 = rows[a + 1];
+            if (k1 == k0 + 1) {   // one interval: its own mean, if it has one
+                if (mean_of[k1] == N) continue;
+                acc = Eigen::Map<const Vector>(r.interval_mean_states.data() + mean_of[k1] * W,
+                                               static_cast<Index>(W));
+            } else {
+                acc.setZero();
+                bool ok = true;
+                for (Size k = k0 + 1; k <= k1 && ok; ++k) {
+                    const Real hk = r.times[k] - r.times[k - 1];
+                    if (mean_of[k] != N) {
+                        acc += hk * Eigen::Map<const Vector>(r.interval_mean_states.data() + mean_of[k] * W,
+                                                             static_cast<Index>(W));
+                    } else if (split[k - 1]) {
+                        ok = false;
+                    } else {
+                        const Real* s = rl_of[k - 1] != N ? r.right_limit_states.data() + rl_of[k - 1] * W
+                                                          : X + (k - 1) * W;
+                        acc += (Real{0.5} * hk) * (Eigen::Map<const Vector>(s, static_cast<Index>(W))
+                                                   + Eigen::Map<const Vector>(X + k * W, static_cast<Index>(W)));
+                    }
+                }
+                if (!ok) continue;
+                acc /= r.times[k1] - r.times[k0];
+            }
+            t0s.push_back(r.times[k0]);
+            t1s.push_back(r.times[k1]);
+            ms.insert(ms.end(), acc.data(), acc.data() + W);
+        }
+        r.interval_mean_t0 = std::move(t0s);
+        r.interval_mean_t1 = std::move(t1s);
+        r.interval_mean_states = std::move(ms);
+    }
     auto take = [&](auto& v, Size w) {   // a per-row table of width w
         if (w == 0 || v.size() != N * w) return;
         Size out = 0;

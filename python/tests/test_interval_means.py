@@ -50,3 +50,16 @@ def test_plain_trbdf2_stores_no_interval_means():
     r, oracle = _run(engine="trbdf2")
     assert r.interval_means is None
     assert r.avg("v(d)") == pytest.approx(oracle, rel=1e-4)
+
+
+@pytest.mark.parametrize("integ", ["esdirk43", None])
+def test_a_decimated_run_reads_the_full_run(integ):
+    # store_every merges the dropped steps' means (or the full run's line)
+    # into each kept interval, time-weighted: the kept rows' chord read
+    # 17.06 V (esdirk43) / 23.81 V (trbdf2) at store_every 10
+    kw = dict(engine="trbdf2", **({"integrator": integ} if integ else {}))
+    full, oracle = _run(**kw)
+    dec, _ = _run(store_every=10, **kw)
+    assert len(dec.times) < len(full.times) / 5
+    assert dec.avg("v(d)") == pytest.approx(full.avg("v(d)"), rel=1e-7)
+    assert dec.integral("i(Rd)") == pytest.approx(full.integral("i(Rd)"), rel=1e-7)

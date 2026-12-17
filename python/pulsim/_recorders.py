@@ -1565,7 +1565,9 @@ def refuse_decimated(res, what: str) -> None:
     """A stored-row integral of a decimated pwl run aliases with the switching (a
     1 us buck at store_every=10 read v(sw) -0.020 V for 11.977 V): refused by name.
     trbdf2 keeps both rows of every mode change when it decimates (a merged
-    interval is one mode), so its reading is the chord's, not refused."""
+    interval is one mode) and stores each kept interval's mean over the full
+    run's steps (``res.interval_means``), so res.avg / res.integral read the
+    undecimated run; not refused."""
     n = getattr(res, "store_every", 1)
     if n > 1:
         from ._refusal import unsupported
