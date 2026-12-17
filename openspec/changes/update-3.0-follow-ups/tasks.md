@@ -2488,3 +2488,33 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
 - Checks: full pytest 10291 passed / 2 failed (the two refused-island tests, then rewritten and
   fixed with the refusal; their file + the changed test files: 141 passed); ctest 1161/1161
   (before the refusal). Fuzz 61/61 on all changed tests.
+
+### Handover (wave 24, 2026-12-17)
+- Landed: 484ffb6a + 1fc1c51a (item 1), 19683794 (review A), plus this docs commit.
+- Item 1 (DCM buck RL 30/100 ohm, trbdf2 and esdirk43). Measured: the landing's cascade probe
+  (9.68e-13 s, a 1e-6 fraction of the landing step) is a trapezoid from the pre-event slots; across
+  the L*g_off = 3e-13 s mode it reflects the old inductor voltage, v(sw) = v_o + 40.14*a/(g+a) =
+  24.783 V (printed, matches), and Q1's body diode turned on for one round. Fix: a flip the probe's
+  backward-Euler twin (slots zeroed, two back-substitutions on the probe's factor) does not propose
+  is held; a landing whose flip was held starts the next step's crossing signals from the recorded
+  right limit (else a 'turn-on' was located 0.29 us later and landed at 40.14 V). Body-diode events
+  1 -> 0; stored v(sw) max 24.0. NOT fixed: the recorder's event row is still the probe (-18.4 ..
+  +4.6 V off v(vout)); emitting the right limit there broke the feed's capacitor-current reading
+  (it reads i_C through the probe's companion; KCL off 3.9 A, test_recorder_device_readings), so
+  it was reverted. Next: give the feed the right limit together with its own capacitor currents.
+  Side effects: buck_trbdf2 golden re-recorded (its body-diode event gone, 31 -> 30 diode events);
+  PSFB at rtol 1e-11 no longer grinds (completes, avg v(vout) within 2e-6 of the default), the
+  grind test moved to rtol 1e-12.
+- Review A: the floating-group shift now updates the voltage sources' currents on the grounded side
+  (leaves-first over the source tree from ground): i(Vm) vs Rg 83 uA -> 5e-20 A; phase source vs its
+  inductor 1.5 uA -> 0. Sources inside a floating block are not updated (none seen).
+- Not reached: items 2-6, review B-D.
+- Checks after the last code change: ctest 1161/1161; full pytest 10302 passed, 0 failed; fuzz
+  0..60 on every changed test.
+- Readings vs base_832ecd52: esdirk43 0 moved; trbdf2 4 in active_clamp_forward (avg v(sec_p)
+  -0.067759 -> -0.067894, toward dsed -0.068688; rms v(sec_p), avg/rms v(n_lo) move <= 1.5e-5
+  relative, away from dsed by that much); ll11 aborts as in the base.
+- Wall time (median of 5, pkg of 10:52 = before 0918bc51 -> now): active_clamp_forward 0.990,
+  cl_boost_pi 1.008, half_bridge_transformer_dc 1.004, synchronous_flyback 0.997 (vsi 1.038 on
+  identical steps, 33 ms runs); steps identical except active_clamp_forward 34042/5329 ->
+  34022/5301 accepted/rejected.
