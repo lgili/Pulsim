@@ -76,6 +76,10 @@ jobs:
             cxx: clang++
             build_type: Release
             install_cmd: brew install cmake ninja eigen
+            # macos-15 runners have 3 vCPU / 7 GB: -j4 of engine-sized TUs is the
+            # suspected swap (speed plan item 3, untested until a run); tests need no LTO
+            build_parallel_level: 3
+            extra_cmake_args: -DPULSIM_ENABLE_LTO=OFF
 
           # Linux Debug build with sanitizers
           - name: "Linux Debug + Sanitizers"
@@ -108,7 +112,7 @@ jobs:
             -DCMAKE_C_COMPILER=${{ matrix.cc }} \
             -DCMAKE_CXX_COMPILER=${{ matrix.cxx }} \
             -DPULSIM_BUILD_TESTS=ON \
-            -DPULSIM_SANITIZERS=${{ matrix.sanitizers || 'OFF' }}
+            -DPULSIM_SANITIZERS=${{ matrix.sanitizers || 'OFF' }} ${{ matrix.extra_cmake_args || '' }}
 
       - name: Build
         run: |
@@ -191,11 +195,14 @@ jobs:
           CXX: ${{ runner.os == 'Linux' && 'g++-13' || '' }}
           # Linux runners can OOM while compiling C++ extension dependencies
           # (yaml-cpp/Catch2) at high parallelism; keep this job stable.
-          CMAKE_BUILD_PARALLEL_LEVEL: ${{ runner.os == 'Linux' && '2' || '4' }}
+          # macOS: 3 = the runner's vCPUs (speed plan item 3)
+          CMAKE_BUILD_PARALLEL_LEVEL: ${{ runner.os == 'Linux' && '2' || runner.os == 'macOS' && '3' || '4' }}
         run: |
           # Use non-editable install in CI to avoid import-time rebuilds with
           # transient pip build-env paths (Windows runner instability).
-          pip install ".[dev]"
+          # macOS legs build without LTO except 3.12, which keeps the shipped
+          # LTO configuration covered (and runs the reference smoke).
+          pip install ".[dev]" ${{ runner.os == 'macOS' && matrix.python-version != '3.12' && '-Ccmake.define.PULSIM_ENABLE_LTO=OFF' || '' }}
 
       # The executed docs (python/tests/test_doc_snippets.py) skip the
       # blocks annotated `doctest: requires=matplotlib` where it is
