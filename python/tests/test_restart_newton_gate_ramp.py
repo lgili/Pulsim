@@ -256,9 +256,9 @@ def _leg(T, ts, igbt=None):
     return b
 
 
-def _leg_edges(k, igbt=None):
+def _leg_edges(k, igbt=None, ts=1.0047e-6):
     """(pwl, trbdf2 rtol 1e-8) energies of the turn-off edge and of the turn-on edge."""
-    dt, ts, T = 1e-8, 1.0047e-6, k * 1e-8
+    dt, T = 1e-8, k * 1e-8
     t1, t2 = ts + T + 0.3e-6, ts + 2 * T + 1.3e-6
     e = {}
     with warnings.catch_warnings():
@@ -270,9 +270,10 @@ def _leg_edges(k, igbt=None):
     return e["pwl"], e["trbdf2"]
 
 
-@pytest.mark.parametrize("k", [16, 64])
+@pytest.mark.parametrize("k,ts", [(3, 1.0047e-6), (8, 1.0047e-6), (16, 1.0047e-6), (64, 1.0047e-6),
+                                  (4, 1.005e-6)], ids=["k3", "k8", "k16", "k64", "k4-half-step"])
 @pytest.mark.parametrize("igbt", [{}, {"kappa": 100.0}], ids=["default", "kappa100"])
-def test_an_igbt_gate_ramp_share_meets_the_oracle(igbt, k):
+def test_an_igbt_gate_ramp_share_meets_the_oracle(igbt, k, ts):
     """An IGBT ramp piece takes its share of the cap, at least 8 (the full cap where it covers
     half the ramp or more). Same leg as the MOSFET test below, IGBT 1.5 V / 50 mOhm, V_T 5.
     With at least 2 per piece (dadcecf2) the review of 90f2f9d7 read E_off / E_on +2.6 / +3.5 %
@@ -280,8 +281,12 @@ def test_an_igbt_gate_ramp_share_meets_the_oracle(igbt, k):
     Measured 2026-12-18 with the floor: default +0.07 / -0.70 % (16), -0.002 / -0.44 % (64);
     kappa 100 +0.33 / +1.01 % (16), +0.17 / -0.44 % (64); full cap -0.01..-1.1 % (V_T 12 and
     k = 2, 4: docs). Bound 2 % per edge: 2x the largest measured, under the smallest defect.
+    Wave 35: kappa 100 at the share read E_on +2.15 % (k = 8), -1.60 % (k = 3), -1.70 % (k = 4
+    half-step start) against the full cap's -1.23 / -1.44 / -1.49 %; a kappa above 10 now takes
+    the full cap (those numbers). The full cap's own E_on residual (-1.0..-1.7 % at k <= 16) is
+    pwl's outer step: -0.62 % at dt/4, -0.09 % at dt/16 (kappa 100, k = 8 ramp length).
     The fuzz plugin cannot perturb this circuit (no resistor, no capacitor)."""
-    (p_off, p_on), (o_off, o_on) = _leg_edges(k, igbt)
+    (p_off, p_on), (o_off, o_on) = _leg_edges(k, igbt, ts)
     assert p_off == pytest.approx(o_off, rel=0.02) and p_on == pytest.approx(o_on, rel=0.02), (p_off, p_on, o_off, o_on)
 
 
@@ -303,3 +308,51 @@ def test_a_mosfet_gate_ramp_keeps_the_full_cap_per_piece(k):
                       for te in (t1, t2)]
     (p1, p2), (o1, o2) = e["pwl"], e["trbdf2"]
     assert p1 == pytest.approx(o1, rel=0.01) and p2 - p1 == pytest.approx(o2 - o1, rel=0.01), (e, k)
+
+
+@pytest.mark.parametrize("delta", [0.0, 1.3e-14], ids=["on-grid", "inside-snap-band"])
+@pytest.mark.parametrize("igbt,band", [(None, 0.05), ({}, 0.01)], ids=["mosfet", "igbt"])
+def test_a_gate_ramp_on_a_step_boundary_with_a_long_period_is_sub_stepped(igbt, band, delta):
+    """Row 36: a ramp starting on a step boundary (or 1.3e-14 s after it) with period 1 s. The
+    pulse's snap band, 64 eps max(T, |t|) = 1.4e-14 s, exceeds the restart window (dt * 1e-6 =
+    1e-14 s): the half-open check cancelled the corner, and the in-ramp test wrapped it into the
+    previous period, so the piece up to the diode crossing was one trapezoid: E_off +1694 %
+    (MOSFET), +17 % (IGBT) at k = 1. Cured: +2.77 % / +0.026 % against trbdf2 rtol 1e-8 (the
+    restart path, as a start 0.9e-6 dt before the boundary already read). Bands 5 % / 1 %: about
+    2x / 40x the cured reading, 300x / 17x under the defect. Fuzz cannot perturb the leg."""
+    dt = 1e-8
+    ts = 1e-6 + delta
+    te = ts + dt + 0.3e-6
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        e_p = p.simulate(_leg(dt, ts, igbt), t_end=te, engine="pwl", dt=dt).device_energy("Q")["E_cond_electrical"]
+        e_o = p.simulate(_leg(dt, ts, igbt), t_end=te, engine="trbdf2", rtol=1e-8, atol=1e-12,
+                         dt_init=1e-15).device_energy("Q")["E_cond_electrical"]
+    assert e_p == pytest.approx(e_o, rel=band), (e_p, e_o)
+
+
+def test_a_grid_aligned_periodic_gate_ramp_late_in_a_run_is_sub_stepped():
+    """Row 36's prediction: past ~7e7 steps (here a run started at 0.75 s, dt 10 ns) the snap
+    band 64 eps |t| = 1.07e-14 s exceeds the 1e-14 s restart window, so every grid-aligned ramp
+    corner of a periodic gate (10 us, k = 1) was missed. Measured on 3.1.0 (pwl bit-identical at
+    the boundary case): E +268 % at t0 = 0.75 s vs +0.74 % at t0 = 0, oracle trbdf2 rtol 1e-8.
+    Cured: +0.745 % at both. Band 2 %: 2.7x the cured reading, 130x under the defect."""
+    dt, per, t0 = 1e-8, 1e-5, 0.75
+    b = lambda: _periodic_leg(dt, t0, per)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        e = [p.simulate(b(), t_start=t0, t_end=t0 + 2 * per, **kw).device_energy("Q")["E_cond_electrical"]
+             for kw in (dict(engine="pwl", dt=dt), dict(engine="trbdf2", rtol=1e-8, atol=1e-12, dt_init=1e-15))]
+    assert e[0] == pytest.approx(e[1], rel=0.02), e
+
+
+def _periodic_leg(T, ts, per):
+    b = p.CircuitBuilder()
+    b.add_voltage_source("Vin", "vin", "gnd", 100.0)
+    b.add_inductor("L", "vin", "sw", 1e-4, i0=10.0)
+    b.add_diode("D", "sw", "vin", 1e3, 1e-6)
+    b.add_pulse_voltage_source("Vg", "g", "gnd", 15.0, 0.0, t_start=ts, pulse_width=per / 2,
+                               period=per, rise_time=T, fall_time=T)
+    b.add_mosfet_level1("Q", "sw", "gnd", "g", 50.0, 4.0)
+    b.set_device_losses("Q", Tj=25.0)
+    return b

@@ -2496,10 +2496,17 @@ inline SimulationResult run_transient(
         const bool nl_gate = has_ramps && nl_refresh_effective;   // gate_ramps non-empty
         // t inside a gate source's ramp (corner = false: a ramp's start up to its end) or at one
         // of its corners (corner = true), within snap
-        auto gate_ramp_at = [&](Real t, Real sn, bool corner) PULSIM_STEP_DRIVER -> bool {
+        // a pulse's own snap band in time (pulse value_at / pwm_phase): past ~7e7 steps or with a
+        // long period it exceeds `snap`, and a corner inside it is reached at t (row 36)
+        auto pulse_snap = [](const auto& p, Real t, Real sn) noexcept {
+            return std::max(sn, pwm_phase::kSnapUlps * std::numeric_limits<Real>::epsilon() *
+                                    std::max(p.period, std::abs(t) + std::abs(p.t_start)));
+        };
+        auto gate_ramp_at = [&](Real t, Real sn0, bool corner) PULSIM_STEP_DRIVER -> bool {
             for (const Index b : gate_ramps) {
                 const auto& p = pool.pulse_voltage_source_params(b);
                 const Real fall_at = p.rise_time + p.pulse_width;
+                const Real sn = pulse_snap(p, t, sn0);
                 Real u = t - p.t_start;
                 if (u < -sn) continue;   // before its start: v_initial, no ramp
                 if (p.period > Real{0}) {
@@ -2533,9 +2540,16 @@ inline SimulationResult run_transient(
         const bool gate_share_ok = [&] {
             for (Index b = 0; b < graph.num_branches(); ++b) {
                 const auto& br = graph.branch(b);
-                if (pool.is_registered(br.id) && pool.kind_of(br.id) == pwl::DevicePool::StoredKind::MosfetLevel1) {
-                    return false;
-                }
+                if (!pool.is_registered(br.id)) continue;
+                const auto kd = pool.kind_of(br.id);
+                if (kd == pwl::DevicePool::StoredKind::MosfetLevel1) return false;
+                // a steeper IGBT channel turns over like the MOSFET: kappa 100 at the share read
+                // E_on +2.15 % (k = 8), -1.70 % (k = 4, half-step start) against -1.23 / -1.49 %
+                // at the full cap; floors 16..32 and a quarter-ramp full cap still missed. kappa
+                // 10 and 15 (boost example) meet it at k = 2..128, mid- and half-step starts;
+                // kappa 30 ties the full cap at k = 3 (wave 35)
+                if (kd == pwl::DevicePool::StoredKind::IgbtLevel1 &&
+                    pool.igbt_level1_params(br.id).kappa > Real{15}) return false;
             }
             return true;
         }();
@@ -2545,7 +2559,7 @@ inline SimulationResult run_transient(
             for (const Index b : gate_ramps) {
                 const auto& p = pool.pulse_voltage_source_params(b);
                 Real u = t - p.t_start;
-                if (p.period > Real{0}) u -= std::floor((u + snap) / p.period) * p.period;
+                if (p.period > Real{0}) u -= std::floor((u + pulse_snap(p, t, snap)) / p.period) * p.period;
                 const Real fall_at = p.rise_time + p.pulse_width;
                 const Real r0[2] = {Real{0}, fall_at}, r1[2] = {p.rise_time, fall_at + p.fall_time};
                 for (int j = 0; j < 2; ++j) {
@@ -4080,7 +4094,7 @@ inline SimulationResult run_transient(
             }
             if (!impulsive) {
                 if (has_ramps && rs_sub.arm && solved && !ip_ev && !(t_from == rl_loc.t) &&
-                    sources::source_jump_in<true>(pool, graph, t_from - snap_piece, t_from + snap_piece)) [[unlikely]] {
+                    sources::source_jump_near<true>(pool, graph, t_from, snap_piece)) [[unlikely]] {
                     // A piece a pulse ramp's corner starts (no time event): a fast mode tracking
                     // the ramp builds its lag s·τ up over τ, which the probe reads as no jump
                     // for z = −h/τ above −1/γ² (and decides no diode sign), so one SDIRK piece
@@ -6086,7 +6100,7 @@ inline SimulationResult run_transient(
             for (Size q = 0; q < n_ev; ++q) ev_h[n_ev_h++] = ev_t[q];   // gate edges
             Real e = jump_after(corner_src, ta);
             for (Size q = 0; q < 4 * kMaxStepEvents && e < tb; ++q) {
-                const bool hard = sources::source_jump_in(pool, graph, e - snap_piece, e + snap_piece);
+                const bool hard = sources::source_jump_near(pool, graph, e, snap_piece);
                 if (e >= tb - snap_piece) {
                     if (hard) {
                         src_end_at = tb;
@@ -8425,8 +8439,8 @@ inline SimulationResult run_transient(
             if (restart_rule &&
                 (!stamped_known || !(mask_pre == stamped_mask) ||
                  (has_jump_sources &&
-                  (split ? (has_ramps ? sources::source_jump_in<true>(pool, graph, t_prev - snap_piece, t_prev + snap_piece)
-                                      : sources::source_jump_in(pool, graph, t_prev - snap_piece, t_prev + snap_piece))
+                  (split ? (has_ramps ? sources::source_jump_near<true>(pool, graph, t_prev, snap_piece)
+                                      : sources::source_jump_near(pool, graph, t_prev, snap_piece))
                          : sources::source_jump_in(pool, graph, t_prev, t))) ||
                  (has_b_jumps &&
                   (split ? b_jump_after(t_prev - snap_piece) < t_prev + snap_piece
@@ -8438,7 +8452,7 @@ inline SimulationResult run_transient(
                 // the split: a pulse ramp's corner alone is no time event (the state and the
                 // sources are continuous there)
                 if (has_ramps && rs_trig_ev && mask_pre == stamped_mask &&
-                    !sources::source_jump_in(pool, graph, t_prev - snap_piece, t_prev + snap_piece) &&
+                    !sources::source_jump_near(pool, graph, t_prev, snap_piece) &&
                     !(has_b_jumps && b_jump_after(t_prev - snap_piece) < t_prev + snap_piece)) {
                     rs_trig_ev = false;
                 }
