@@ -1296,7 +1296,7 @@ def simulate_with_recorders(simulate: Callable[..., Any], kw: dict,
 
 def _loop_interval_means(res, recs) -> None:
     """The in-loop feed integrates the line between steps; where the run
-    stores interval means (esdirk43) add to each window / period what
+    stores interval means (esdirk43; plain trbdf2 when decimated) add to each window / period what
     ``res.avg`` adds over the stored rows (the means' quadrature minus the
     line): integral and avg by the difference, rms by the difference of the
     mean squares. Only where the feed's line is the stored rows' line (rel
@@ -1335,7 +1335,7 @@ def _loop_interval_means(res, recs) -> None:
     if left:
         import warnings
         warnings.warn(
-            "esdirk43 in-loop recorders: the window / period statistics of "
+            "in-loop recorders (interval means: esdirk43 or decimated trbdf2): the window / period statistics of "
             f"{sorted(set(left))} read the straight line between steps (the stored pass "
             "cannot read these probes, e.g. a capacitor's i() / p()), not the interval "
             "means res.avg uses; read them from res instead",
