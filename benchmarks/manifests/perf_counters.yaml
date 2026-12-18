@@ -15,6 +15,12 @@
 # 4112 / 4086, 9499 / 7851). Frozen = ceil(1.01 x the largest draw). Losing the skips would
 # read +102 / +2004, +270 / +50, +1747 / +1284 factorisations: above every bound but
 # saturable_rl trbdf2's (its skips are 1 % of its iterations).
+# A key `min:a` is a lower bound (a counter that must stay at least that); a frozen key whose
+# counter the run no longer reports fails the gate (it never reads 0).
+# rectifier_ladder51 (156 unknowns, above the 32 where partial refactors turn on; added
+# 2026-12-18): newton.factorizations frozen = ceil(1.01 x the largest of fuzz seeds 0..60),
+# draws 4-4 (pwl) / 470-470 (trbdf2), partial refactors 1289-1297 / 5847-5893 (losing them would
+# read ~1300 / ~6350 full factorisations); min:newton.partial_refactors = 1 (0 = the partial refactor is lost).
 # pwl event_builds / event_hits are 0 on main (2.x defaults): the restart rule's event
 # factor cache is used only with the rule on, a decided default of this release; the
 # values below are measured under it (re-checked 2026-12-02, equal or lower).
@@ -252,6 +258,15 @@ counters:
       newton.factorizations: 4082
       newton.factorizations+newton.partial_refactors: 4082
       newton.factorizations+newton.factor_skips+newton.partial_refactors: 4127
+    dsed:
+      refused: UnsupportedError
+  rectifier_ladder51:
+    pwl:
+      newton.factorizations: 5
+      min:newton.partial_refactors: 1
+    trbdf2:
+      newton.factorizations: 475
+      min:newton.partial_refactors: 1
     dsed:
       refused: UnsupportedError
   half_bridge_inverter:
