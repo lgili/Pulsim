@@ -215,7 +215,8 @@ def test_f62_exact_time_average_of_the_two_limit_trace_is_the_summary():
     summary also takes each exact step's stored interval mean, as
     time_average(r, probe) does (rel 1e-9, measured 2e-14), and a capacitor
     charge balance over the window agrees with it to 1e-8 (test_loss_window,
-    ..._out_exact). steady_state_stats reads the line. The stored trace reads
+    ..._out_exact). steady_state_stats reads the interval means too
+    (res.avg; it read the line before). The stored trace reads
     the line within 4.3e-9 since F-X-7 stores the flow 2 ps past each turn-on
     (the left limits alone read -0.21 % before)."""
     b = p.CircuitBuilder()
@@ -233,7 +234,7 @@ def test_f62_exact_time_average_of_the_two_limit_trace_is_the_summary():
     assert p.time_average(r, "i(BR__D1)", t_from=0.08) == pytest.approx(
         s["BR__D1"]["i_avg"], rel=1e-9)
     st = p.steady_state_stats(r, "BR__D1", t_from=0.08, kind="i")
-    assert st.mean == pytest.approx(avg, rel=1e-12)
+    assert st.mean == pytest.approx(s["BR__D1"]["i_avg"], rel=1e-9)
     raw = p.time_average(r.times, r.i("BR__D1"), t_from=0.08)
     assert raw == pytest.approx(avg, rel=1e-7)   # F-X-7's 2 ps samples
 

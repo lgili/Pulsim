@@ -379,12 +379,15 @@ def steady_state_stats(
     mean, rms = time_average(tw, yw), time_rms(tw, yw)
     if isinstance(what, str) and _is_result(base, what):
         # the integrals as the engine took each step (res.avg / res.rms): the
-        # restart rule's quadrature starts, a pwl flip step's midpoint jump.
-        # The mean differs from the view's only with quadrature starts; it
-        # keeps the view's there, bit for bit with an array of the samples.
+        # restart rule's quadrature starts, a pwl flip step's midpoint jump,
+        # the steps' own interval means (dsed, esdirk43: the line through the
+        # two-limit trace read a dsed bridge diode's mean 2.6e-5 high). With
+        # neither the mean keeps the view's, bit for bit with an array of the
+        # samples.
         probe = f"{kind}({what})"
         qs = getattr(base, "quadrature_starts", None)
-        if qs is not None and len(qs["after"]):
+        if (qs is not None and len(qs["after"])) or getattr(
+                base, "interval_means", None) is not None:
             mean = time_average(base, probe, a, b)
         rms = time_rms(base, probe, a, b)
     return TimeStats(
