@@ -21,16 +21,16 @@ import pulsim as p
 
 
 def failing_rectifier():
-    """A 170 V mains rectifier at a step it cannot take. With
+    """A 170 V half-wave rectifier at a step it cannot take. With
     `max_dt_halvings=0` the local step reduction is disabled, so this
-    is the pre-v2.0 hard failure."""
+    is the pre-v2.0 hard failure. No capacitor and kappa 20: the 400 V /
+    kappa 100 / 100 uF subject converges since the 32-halving backtrack."""
     b = p.CircuitBuilder()
-    b.add_sine_voltage_source("Vac", "ac", "gnd", 0.0, 400.0, 60.0)
+    b.add_sine_voltage_source("Vac", "ac", "gnd", 0.0, 170.0, 60.0)
     q = p.IdealDiodeParams()
-    q.kappa = 100.0
+    q.kappa = 20.0
     b.add_nonlinear_diode("D", "ac", "vout", q, allow_non_passive=True)
     b.add_resistor("R", "vout", "gnd", 50.0)
-    b.add_capacitor("C", "vout", "gnd", 100e-6)
     return b
 
 
