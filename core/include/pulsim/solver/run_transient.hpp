@@ -8321,61 +8321,15 @@ inline SimulationResult run_transient(
                         retry_seg.state_size = state_size;
                     }
                     sens_J_lin = &nl_seg->J;
-                    try {
-                        x = pwl::solve_with_newton_b_extra(   // solve-point
-                            *nl_seg, nl_refresh_effective, graph, pool,
-                            /*x_init=*/x, b_extra,
-                            opts.max_newton_iterations,
-                            opts.tol_newton_dx,
-                            opts.tol_newton_res,
-                            opts.enable_newton_line_search,
-                            opts.enable_newton_lm,
-                            &newton_ws, &newton_roundoff);
-                    } catch (const pwl::NewtonRoundoffBudgetExceeded&) {
-                        throw;
-                    } catch (const std::runtime_error&) {
-                        // Newton failed under the held diode bits: each OFF diode
-                        // turned on alone, kept when Newton converges under it (as
-                        // trbdf2's source-corner cascade). An IGBT whose gate reads
-                        // v(sw) with the freewheel diode held OFF two-cycles between
-                        // cut-off and saturation (-i_L/g_off and back): buck_igbt
-                        // aborted at 8e-6 s. The event loop re-decides from there.
-                        if (!has_diodes || single) throw;
-                        const std::vector<bool> bits0 = diodes.snapshot_on_bits();
-                        bool rescued = false;
-                        for (Size d = 0; !rescued && d < bits0.size(); ++d) {
-                            if (bits0[d]) continue;
-                            std::vector<bool> try_bits = bits0;
-                            try_bits[d] = true;
-                            diodes.restore_on_bits(try_bits);
-                            const auto m2 = diodes.combine(gate_at(restart_rule ? gate_t : at_t));
-                            pwl::assemble_segment(graph, pool, m2, for_dt,
-                                                  retry_seg.J, retry_seg.b_constant);
-                            sparse::compress_in_place(retry_seg.J);
-                            retry_seg.state_size = state_size;
-                            try {
-                                x = pwl::solve_with_newton_b_extra(   // solve-exempt: the rescue of this solve point
-                                    retry_seg, nl_refresh_effective, graph, pool,
-                                    /*x_init=*/x, b_extra,
-                                    opts.max_newton_iterations,
-                                    opts.tol_newton_dx,
-                                    opts.tol_newton_res,
-                                    opts.enable_newton_line_search,
-                                    opts.enable_newton_lm,
-                                    &newton_ws, &newton_roundoff);
-                                mask = m2;
-                                sens_J_lin = &retry_seg.J;
-                                rescued = true;
-                            } catch (const pwl::NewtonRoundoffBudgetExceeded&) {
-                                throw;
-                            } catch (const std::runtime_error&) {
-                            }
-                        }
-                        if (!rescued) {
-                            diodes.restore_on_bits(bits0);
-                            throw;
-                        }
-                    }
+                    x = pwl::solve_with_newton_b_extra(   // solve-point
+                        *nl_seg, nl_refresh_effective, graph, pool,
+                        /*x_init=*/x, b_extra,
+                        opts.max_newton_iterations,
+                        opts.tol_newton_dx,
+                        opts.tol_newton_res,
+                        opts.enable_newton_line_search,
+                        opts.enable_newton_lm,
+                        &newton_ws, &newton_roundoff);
                     note_roundoff();
                 } else {
                     // `solve_at` delegates to `solve` bit-identically

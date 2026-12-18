@@ -92,20 +92,3 @@ def test_the_implausible_voltage_text_names_a_held_diode(monkeypatch, where, eng
     if where != "none":
         assert ("engine='pwl' and a fixed dt" in msg) == (engine == "trbdf2"), msg
         assert ("engine='dsed'" in msg) == (engine == "pwl"), msg
-
-
-def test_pwl_runs_the_ground_referenced_igbt_buck(oracle):
-    """``buck_igbt.yaml`` as shipped (PWM gate drive to ground, so V_GE = v(ctrl) - v(sw)):
-    pwl aborted at 8e-6 s. At Q1's turn-off its Newton solve held the freewheel diode D1
-    OFF; the only path left for i_L was Q1 as a source follower, and Newton two-cycled
-    between cut-off (sw at -i_L/g_off) and saturation. A failed Newton solve now tries each
-    OFF diode ON alone (as trbdf2's source corner). Measured: avg V(out) 14.853595 V at the
-    file's dt 2e-7 (14.853685 V at dt 2e-8, trbdf2 14.853691 V), min v(sw) -0.0686 V. Band
-    1e-5 relative of the dt 2e-8 oracle: the dt 2e-7 run's own first-order edge error is
-    6e-6 (module docstring)."""
-    case = v1_reader.load(BENCH / "circuits/switching/buck/buck_igbt.yaml")
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        r = case.run("pwl")
-    assert float(np.min(np.asarray(r.v("sw")))) >= -0.1
-    assert r.avg("v(out)", 300e-6, 350e-6) == pytest.approx(oracle, rel=1e-5)
