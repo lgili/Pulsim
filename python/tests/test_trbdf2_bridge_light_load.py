@@ -97,13 +97,13 @@ def test_esdirk43_light_load_diode_charge_and_loss(R):
     diodes' charge 0.031 uC where dsed reads 52.6 uC at R = 3e5 (loss -97 %), v_C 0.3 to
     0.8 mV high: an SDIRK step's trapezoidal trials crossed its SDIRK end at one instant
     (the methods' gap, not a zero), the interpolated landing put the conduction's charge in
-    the capacitor's history, and the stored rows carried ~0 A. Measured now: charge = dsed
-    to 4e-5, P_avg +0.07 % (3e5), +0.15 % (1e6), +0.04 % (1e5). At 1e6, 16 of 61
-    ulp draws miss one or two early recharges (the known limitation below; +12 % in the
-    window from the catch-up): the KCL check still holds there, the dsed one xfails.
-    Bands: KCL is the engine's own (C dv + int v/R, both diodes of a pair) to 1e-3, the
-    esdirk43 quadrature's share; charge 1 % and loss 3 % of dsed, ten times the measured
-    gap and far under the defect."""
+    the capacitor's history, and the stored rows carried ~0 A. Measured over FUZZ_SEED
+    0..60 (2026-12-18): charge (integral and the entry's i_avg·T) within 1.23e-5 of dsed,
+    P_avg within 1.59e-5. At 1e6, 29 of 61 ulp draws miss one or two early recharges (the
+    known limitation below; +12 % in the window from the catch-up): the KCL check still
+    holds there, the dsed one xfails. Bands: KCL is the engine's own (C dv + int v/R, both
+    diodes of a pair) to 1e-3, the esdirk43 quadrature's share; charge 1.5e-4 and loss
+    2e-4 of dsed, about ten times the measured gap and far under the defect."""
     from pulsim.losses import device_loss_summary
     out = {}
     for eng, kw in (("dsed", dict(engine="dsed")),
@@ -140,6 +140,6 @@ def test_esdirk43_light_load_diode_charge_and_loss(R):
     if np.max(np.abs(v - v_ref)) > 5e-5:   # a missed recharge (>= 1 mV droop at 1e6)
         pytest.xfail("a recharge missed (test_light_load_recharges_known_limitation): "
                      "the window holds the catch-up, the charge is right for this v_C")
-    assert abs(q - q_ref) <= 1e-2 * q_ref
-    assert abs(q_avg - q_ref) <= 1e-2 * q_ref
-    assert abs(P - P_ref) <= 3e-2 * P_ref
+    assert abs(q - q_ref) <= 1.5e-4 * q_ref
+    assert abs(q_avg - q_ref) <= 1.5e-4 * q_ref
+    assert abs(P - P_ref) <= 2e-4 * P_ref
