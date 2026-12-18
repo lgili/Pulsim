@@ -124,6 +124,7 @@ struct NewtonWorkspace {
     Vector f_nl, f_nl_trial, jx, f, neg_f, dx, x_trial, f_trial;
     Vector ro_f, ro_x;   // roundoff acceptance: f(x_k), x_k of the last iteration
     Vector ro_scale;     // roundoff acceptance: row scale at the call's start state
+    Vector ro_ax0, ro_tmp;   // its operands |x_0| and J_nl·|x_0|: no allocation per solve
     Real ro_x0_inf = 0;  // roundoff acceptance: |x_0|_inf of the call
     Vector ro_cand;      // roundoff acceptance: the last iterate that passed it in the loop
     std::unique_ptr<sparse::DirectSolver> solver;   // analysed for J
@@ -793,12 +794,15 @@ inline void solve_with_newton_in_place(
         // runs on. Read at a diverging iterate it grew with |x| and let a
         // 2.4e13 A state through (ll16_flyback_closed_loop on pwl).
         if (ro_on && !ro_scaled) {
-            const Vector ax0 = x.cwiseAbs();
-            w.ro_scale = L->cwiseAbs() * ax0;
+            // noalias + a separate J_nl product: the sums of the aliased temporaries, in the
+            // same order (bit-identical), into workspace buffers.
+            w.ro_ax0 = x.cwiseAbs();
+            w.ro_scale.noalias() = L->cwiseAbs() * w.ro_ax0;
             w.ro_scale += seg.b_constant.cwiseAbs() + b_extra.cwiseAbs()
                         + f_nl.cwiseAbs();
             if (J_nl.nonZeros() > 0) {
-                w.ro_scale += J_nl.cwiseAbs() * ax0;
+                w.ro_tmp.noalias() = J_nl.cwiseAbs() * w.ro_ax0;
+                w.ro_scale += w.ro_tmp;
             }
             w.ro_x0_inf = x.size() == 0 ? Real{0} : x.cwiseAbs().maxCoeff();
             ro_scaled = true;
