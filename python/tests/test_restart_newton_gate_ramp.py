@@ -282,9 +282,11 @@ def test_an_igbt_gate_ramp_share_meets_the_oracle(igbt, k, ts):
     kappa 100 +0.33 / +1.01 % (16), +0.17 / -0.44 % (64); full cap -0.01..-1.1 % (V_T 12 and
     k = 2, 4: docs). Bound 2 % per edge: 2x the largest measured, under the smallest defect.
     Wave 35: kappa 100 at the share read E_on +2.15 % (k = 8), -1.60 % (k = 3), -1.70 % (k = 4
-    half-step start) against the full cap's -1.23 / -1.44 / -1.49 %; a kappa above 10 now takes
-    the full cap (those numbers). The full cap's own E_on residual (-1.0..-1.7 % at k <= 16) is
-    pwl's outer step: -0.62 % at dt/4, -0.09 % at dt/16 (kappa 100, k = 8 ramp length).
+    half-step start) against the full cap's -1.23 / -1.44 / -1.49 %; a kappa above 15 now takes
+    the full cap (those numbers). The full cap's own E_on residual (-1.0..-1.7 % at k <= 16) was
+    measured with an energy window ending off the pwl grid (pwl stops at the last grid point
+    <= t_end: -1.5..-3.2 % from that alone, review of the last push), so it is at least partly
+    that artifact; at dt/4 -0.62 %, at dt/16 -0.09 % (kappa 100, k = 8 ramp length).
     The fuzz plugin cannot perturb this circuit (no resistor, no capacitor)."""
     (p_off, p_on), (o_off, o_on) = _leg_edges(k, igbt, ts)
     assert p_off == pytest.approx(o_off, rel=0.02) and p_on == pytest.approx(o_on, rel=0.02), (p_off, p_on, o_off, o_on)

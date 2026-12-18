@@ -141,9 +141,14 @@ A number that only the state log holds is re-measured before any work is planned
   `python/tests/test_b_extra_and_branch_index_contract.py::test_a_per_step_b_extra_keeps_its_timing_inside_a_restart_window`
   (renamed `test_a_declared_linear_b_extra_keeps_its_timing_inside_a_restart_window`, no mark);
   `docs/known-limitations.md` row "Under the restart rule a `b_extra_fn` ..."; release notes.
-- [ ] 4.1 Design decision (mechanism measured, cure open): how a restart stage reads a per-step
+- [x] 4.1 Design decision (mechanism measured, cure open): how a restart stage reads a per-step
   input (hold the step-start value, interpolate between the two end values at the stage time,
   or another rule), with the order of accuracy of each on the pinned case
+  - 2026-12-18 measured (restart steps only; count ramp, dt 10 -> 1.25 us / 2 kHz sine, dt 2 ->
+    0.25 us): declared line 4.29e-7 -> 6.71e-9 / 5.22e-5 -> 8.16e-7 (order 2.00); undeclared call
+    0.500 -> 0.0625 / 1.26e-2 -> 1.57e-3 (order 1.00); hold step start 0.207 -> 0.0259 / 8.72e-3 ->
+    6.51e-4 (order 1.00, ~0.41x the call's error: the 0.2929 stage weight). The line is the only
+    second-order read; done.
   - partial: decided and landed. The engine cannot tell a sampled ramp from a held value that
     jumps, so the user declares it: `b_extra_fn.interpolate_between_steps = True` reads the line
     between the step-end values inside a step; the default still calls the function at the
@@ -471,14 +476,15 @@ passes with its mark removed, or the owner accepts it and the acceptance is a
 - [ ] 9.6 F-Y-5 (restart rule, branch-form switches, opt-in): the charge of a capacitor island
   over a jump step moves by 1.7205e-17 C of 1.0e-7 C (bound 1e-19 plus the 1e-18 C leak); the
   conductance form holds. Strict marks in `test_restart_jump_conservation.py` Re-measured 2026-12-17: charge moves 1.7205e-17 C against the bound 1.1e-18.
-- [ ] 9.7 F-Y-6 (`mode_selection='auto'`, opt-in): the restart's stage 1 after a jump that also
+- [x] 9.7 F-Y-6 (`mode_selection='auto'`, opt-in): the restart's stage 1 after a jump that also
   turns a diode on is refused (`UnsupportedError` at t = 2.002928932e-6 s, "no conduction state
   of the diodes (Dl) is consistent"); the settle records it. Strict marks in
-  `test_restart_jump_conservation.py`
+  `test_restart_jump_conservation.py`. Fixed 2026-12-18: diodes' and switches' g_off enter the
+  LCP's iscale (it sat at 1e-12 A with no resistor); dW 9.26949999715e-8 J (closed form 9.2695e-8).
 - [ ] 9.8 F-Y-7: the start record of one capacitor loop differs between `pwl` and the exact
   engine (pwl names no device and signs λ = -6e-6 C; exact names `V0` and +6e-6 C). Strict marks
   in `test_engine_conformance.py` Re-measured 2026-12-17: both engines now name ['V0'], sign still differs (pwl -1, exact +1).
-- [ ] 9.9 F-Y-8: an external Lauritzen diode and the built-in one differ by 8.86e-9 of scale from
+- [x] 9.9 F-Y-8 (fixed 2026-12-18: 8.86e-9 -> 3.6e-12; the probe rebuilt a later stage's q_M with the first stage's k0): an external Lauritzen diode and the built-in one differ by 8.86e-9 of scale from
   the first step under the restart rule (1.5e-11 without it): the consistent start is solved
   once for a stateful kind and once for an internal unknown. Strict marks in
   `test_external_device.py` Re-measured 2026-12-17: 8.86e-9 relative against the 1e-9 gate, unchanged.
@@ -803,10 +809,13 @@ queue. Items sourced only to the state log are re-measured first; no cause is st
   mask in the lines and checks the Python loss views (`losses.py`, `quadrature_overlay`) against
   the on/off pair it then shows. Also open: the nominal bridge's turn-off step at 5.981 ms reads
   1.39e-15 C off (crossing taken unmoved, `restart_crossings_unmoved`), the base's too. Re-measured 2026-12-17: 5.604e-7 C off C*dv with split off; 1.39e-15 C against 6.7e-16 by default.
-- [ ] 13.5 The floating-subnet tie's voltage bound: 1e-2 in use against a derived 6.2e-3 (state
+- [x] 13.5 The floating-subnet tie's voltage bound: 1e-2 in use against a derived 6.2e-3 (state
   log line 2418; not in the repository: re-measure and locate the bound in the code first).
   Done when: the bound in the code is the derived one, or the 1e-2 is justified in a comment
   with its derivation
+  - 2026-12-18: located at `test_recorders.py:435` (an event tie of D1 + D4 on the bridge's
+    leakage-held dn, not a common-mode tie); measured 3.03e-5 / 5.55e-4 / -3.04e-6 V; the 1e-2
+    is now commented as 1.6x the derived one-step bound 6.2e-3 (18x the measured worst).
 - [x] 13.10 Restart rule cost on Newton circuits: on `engine='pwl'`, the MOSFET Level-1 probe
   circuit (`openspec/changes/update-linear-time-assembly/probes/golden_baseline.py::mos_l1`,
   `dt` = 1e-7, 5e-4 s) takes 44,203 Newton solves / 120,739 iterations and 75.9 ms with the

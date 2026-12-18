@@ -442,7 +442,10 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
   the channel turns over a narrow band of the sweep, and the share read E_off +3.4 % (MOSFET,
   ramp over 2 steps) to +18 % (64 steps), E_on +2.15 % (IGBT kappa 100, 8 steps) against
   `trbdf2` at `rtol` 1e-8; with the full cap within 0.8 % (MOSFET) and -1.0..-1.7 % E_on
-  (IGBTs at ramps over <= 16 steps: `pwl`'s own outer step, -0.6 % at dt/4, -0.09 % at dt/16).
+  (IGBTs at ramps over <= 16 steps), measured with an energy window ending off the `pwl`
+  grid: `pwl` stops at the last grid point <= t_end, which alone reads E_on -1.5 % (ramp
+  starting mid-step) to -3.2 % (starting just before a grid point), so the residual is at
+  least partly that window artifact (-0.6 % at dt/4, -0.09 % at dt/16).
   Cured 2026-12-18 (wave 35): a gate ramp starting on a step boundary with a long pulse
   period (1 s), or any grid-aligned periodic ramp past about 7e7 steps, read E_off up to 17x
   off on `pwl` (MOSFET; IGBT +17 %): the pulse's snap band exceeded the restart window.
@@ -1214,3 +1217,21 @@ re-verified for this page. Its 2.0 engine section covers the
 
 The library follow-ups are tracked in
 `openspec/changes/add-ai-usage-guide/tasks.md`, section 12.
+
+## In-loop Recorder window statistics at a stored right limit (trbdf2 / esdirk43)
+
+The in-loop `Recorder` computes its window and period statistics in C++ while the run goes and
+copies the probe row into the window start at an event instant, not the stored right limit
+that `result.events` now reports. On the DCM buck of `test_pwl_dcm_turn_off_right_limit` the
+window average of v(sw) reads 16.540315 V against `res.avg` 16.665883 V (-0.75 %), and a window
+max on its RL = 100 case reads 24.0019 V on a 24 V rail. `res.avg`, `res.minmax` and the loss
+summary are right; use them for these readings. Measured 2026-12-18.
+
+## esdirk43 light-load bridge: a missed early recharge (1 mV droop)
+
+At R 1e6 (1 mF, droop ~1 mV per half-cycle) 16 of 61 round-off draws of the bridge in
+`test_trbdf2_bridge_light_load` miss one or two early recharges on esdirk43; v_C then catches
+up and a window from 20 ms reads the diodes' charge about 12 % above `dsed` (the reading is
+right for that v_C: KCL closes to 1e-3). Nominal values take every recharge. Measured
+2026-12-18.
+
