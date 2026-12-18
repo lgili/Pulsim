@@ -2842,6 +2842,9 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
     step at all; DIAG4's landing branches were not involved). 55a97ae5: cascade at the source breakpoint, single
     diode-ON trials when its probe fails. After: 14.853691 V (esdirk43 14.853682) vs pwl dt 2e-8 14.853685 V;
     61 of 61 fuzz seeds. Warning text corrected.
+    4156fe11: the source-corner flips recorded as commutation events; the cascade's settled probe counts as the
+    refresh probe (mosl1_trbdf2 golden digests bit-identical). Readings: only buck_mosfet_nonlinear and ll08_buck_mosfet
+    move (trbdf2 / esdirk43), to pwl's values (i_peak 214 A -> 8.07 / 2.89 A, min v(sw) -8.5 V -> -0.054 V).
   - [ ] Row 37 (gate referenced to ground): trbdf2 / esdirk43 now run it (14.85369 V, equal to row 38's oracle);
     pwl still aborts at 8 us (Newton two-cycle with D1 held OFF). Manifest entry kept "error" (no pwl value).
   - [ ] Row 39 (esdirk43 light-load bridge, diode charge 0.031 uC vs 52.59 uC): measured on 55a97ae5. Row 280 ->
