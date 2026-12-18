@@ -782,9 +782,12 @@ def test_dsed_summary_starts_each_step_from_the_right_limit():
     in the step, with the sign of a missing half-step of current
     (measured -4.22e-3, -2.15e-3 at the default step and dt = 5e-6).
     The result also stores the RIGHT limit at each event, and the
-    summary integrates every step from it: +1.39e-4 and +3.5e-5, second
-    order. Only the 10 samples where an event changed the state carry
-    a right limit."""
+    summary integrated every step from it: +1.39e-4 and +3.5e-5, second
+    order. It now reads each step's exact interval mean, so both grids
+    close on the node-voltage charge to round-off (seen 7e-14 .. 2.5e-12
+    on macOS, Linux and Windows; a ratio between the two is decided by
+    round-off and failed every Linux and Windows job). Only the 10
+    samples where an event changed the state carry a right limit."""
     raw, summ = [], []
     # legacy subject: the default step's own grid (output_rtol=0); the
     # release's output rule samples densely enough that the raw trapezoid
@@ -806,7 +809,7 @@ def test_dsed_summary_starts_each_step_from_the_right_limit():
             r.n_events, np.asarray(r.states).shape[1])
     assert raw[0] < 0 and raw[1] < 0, raw
     assert 0.35 < raw[1] / raw[0] < 0.65, raw
-    assert abs(summ[0]) < 3e-4 and abs(summ[1]) < 0.4 * abs(summ[0]), summ
+    assert abs(summ[0]) < 1e-9 and abs(summ[1]) < 1e-9, summ
 
 
 @pytest.mark.parametrize("engine", ENGINES + ("dsed",))
