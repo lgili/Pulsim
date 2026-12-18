@@ -6830,6 +6830,59 @@ inline SimulationResult run_transient_trbdf2(
                         cross_idx = d;
                     }
                 }
+                // A conduction window inside one step: an OFF diode, or an OFF series pair
+                // (whose sum a floating island's common mode does not enter), not clearly
+                // forward at t nor at t + h, whose parabola through those and the stage
+                // point peaks forward inside the step, with no crossing taken. A light-load
+                // bridge (R 3e5, 1 mF: 3.3 mV of overdrive, a 52 us window at the source
+                // peak) was crossed by 100 us steps: 8 of 10 recharges (and on 12 of 61 ulp
+                // draws a step from the window's start to its end read -4.7e-5 / +1.7e-4 V
+                // on the pair, under its bound: 9 of 10). Halved, the step cannot jump the
+                // window again: an end lands in it or before it.
+                if (cross_idx == Size(-1) && opts.mode_selection != 2 && !nl_effective
+                    && h > h_lo * Real{1.0001} && h_pt > Real{0} && h_pt < h) {
+                    const auto& ents = diodes.entries();
+                    const Real ug = h_pt / h;
+                    bool hump = false;
+                    // the parabola's forward vertex inside the step (-inf without one)
+                    const auto vertex = [&](Real s0, Real sg, Real s1) {
+                        // s(u) = s0 + b u + c u^2, u = (tau - t) / h
+                        const Real c = ((sg - s0) / ug - (s1 - s0)) / (ug - Real{1});
+                        const Real b = (s1 - s0) - c;
+                        const Real uv = c < Real{0} ? -b / (Real{2} * c) : Real{-1};
+                        return uv > Real{0} && uv < Real{1} ? s0 + b * uv + c * uv * uv
+                                                            : -std::numeric_limits<Real>::infinity();
+                    };
+                    std::vector<std::array<Real, 3>> sv(ents.size());
+                    std::vector<char> off(ents.size(), 0);   // an OFF diode, read
+                    std::vector<Real> htv(ents.size(), Real{0});
+                    for (Size d = 0; d < ents.size() && !hump; ++d) {
+                        if (ents[d].is_on) continue;
+                        sv[d] = {detail_trbdf2::crossing_signal(diodes, d, x_sig),
+                                 detail_trbdf2::crossing_signal(diodes, d, x_g),
+                                 detail_trbdf2::crossing_signal(diodes, d, x_1)};
+                        off[d] = 1;
+                        const Real ht = htv[d] = detail_trbdf2::held_tolerance(diodes, d, x_1);
+                        const Real pv = vertex(sv[d][0], sv[d][1], sv[d][2]);
+                        if (pv > ht) {   // the noise bound (a solve) only past the cheap one
+                            const Real bd = std::max(ht, noise_at(d));
+                            hump = pv > bd && sv[d][0] <= bd && sv[d][2] <= bd;
+                        }
+                    }
+                    for (Size d = 0; d < ents.size() && !hump; ++d)
+                        for (Size e = d + 1; e < ents.size() && !hump; ++e)
+                            if (off[d] && off[e]) {
+                                const Real bd = htv[d] + htv[e];
+                                hump = vertex(sv[d][0] + sv[e][0], sv[d][1] + sv[e][1],
+                                              sv[d][2] + sv[e][2]) > bd
+                                    && sv[d][0] + sv[e][0] <= bd && sv[d][2] + sv[e][2] <= bd;
+                            }
+                    if (hump) {
+                        h = std::max(Real{0.5} * h, h_lo);
+                        ++st.n_reject;
+                        return step::Verdict::Reject;
+                    }
+                }
                 if (cross_idx != Size(-1)) {
                     // Conditioning floor for localization solves:
                     // a trap at dt below this has g_eq = 2C/dt in
