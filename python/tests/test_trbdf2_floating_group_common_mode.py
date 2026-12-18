@@ -67,13 +67,10 @@ def test_the_bus_common_mode_meets_the_cut_set_kcl(integrator, tight):
     breach = np.abs(s - vn / RG)
     assert breach.max() < 1e-6, (breach.max(), r.times[int(np.argmax(breach))])
     # v(n) follows the lowest phase (100 V) plus the start-up LC overshoot (161 V measured
-    # on all four runs); the spikes it guards were 3-97 kV. Not on esdirk43 at the default
-    # rtol: on 21 of 61 ulp draws a commutation cascade turns ~10 diodes off at once with
-    # ~2e-4 A left in their inductors, whose nodes kick to i/g_off ~ 1e5 V for a few 2e-13 s
-    # steps; the inductors keep the volt-seconds, and the bus common mode then reads
-    # 200-860 V, consistent with the KCL above (an event-location defect, not round-off).
-    if tight or integrator == "trbdf2":
-        assert np.abs(vn).max() < 200.0
+    # on all four runs); the spikes it guards were 3-97 kV. esdirk43 at the default rtol was
+    # exempt (wave 23: on 21 of 61 ulp draws ~10 diodes turned off at once with ~2e-4 A left,
+    # bus 200-860 V); 2026-12-18, tools/fuzzplug.py seeds 0..60: 61 of 61 below 200 V.
+    assert np.abs(vn).max() < 200.0
 
 
 @pytest.mark.parametrize("integrator", ["trbdf2", "esdirk43"])

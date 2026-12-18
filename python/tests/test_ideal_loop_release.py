@@ -351,10 +351,16 @@ def test_trbdf2_lcp_and_loop_release_diagnostics(trbdf2_runs):
         "chosen": "legacy",
         "reason": "engine 'trbdf2' (no 'auto' rule there yet)",
     }
-    assert np.array_equal(np.asarray(r_auto.times), np.asarray(r_leg.times))
-    assert np.array_equal(y_auto, y_leg)
-    # legacy vs lcp parity on a uniform grid
+    # ... and takes legacy's steps. Not bit for bit: each run builds its own circuit, and under
+    # 1e-12 input fuzz (tools/fuzzplug.py) the two differ by a few ulp per element, which moved
+    # clamp's v(n) by <= 9.7e-8 V of 25.4 V (3.8e-9 relative, seeds 1-13 read) with the same step
+    # count; 61 of 61 seeds pass the bound (2026-12-18; bit equality failed 55 of 61). Bound 1e-7 relative: lcp's own grid sits 4.4e-6 V (1.7e-7) off legacy's.
     t_grid = np.linspace(0.0, float(r_leg.times[-1]), 2001)
+    assert len(r_auto.times) == len(r_leg.times)
+    y_a = np.interp(t_grid, np.asarray(r_auto.times), y_auto)
+    y_l = np.interp(t_grid, np.asarray(r_leg.times), y_leg)
+    assert np.max(np.abs(y_a - y_l)) <= 1e-7 * np.max(np.abs(y_leg)), name
+    # legacy vs lcp parity on a uniform grid
     y0 = np.interp(t_grid, np.asarray(r_leg.times), y_leg)
     y1 = np.interp(t_grid, np.asarray(r_lcp.times), y_lcp)
     # clamp: the two selections take different steps since TR-BDF2's stage-point
