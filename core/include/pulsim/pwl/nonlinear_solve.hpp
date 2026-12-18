@@ -1087,7 +1087,11 @@ inline void solve_with_newton_in_place(
                 Vector& f_nl_trial = w.f_nl_trial;
                 f_nl_trial.setZero(static_cast<Index>(n));
                 bool accepted = false;
-                for (Size bt = 0; bt < Size{8}; ++bt) {
+                // 32 halvings, not 8: an emitter-follower IGBT's logistic channel (kappa 10-100,
+                // width ~0.1 V) beside only h/(2L) on its emitter proposes 2e6 V steps; 1/256 of
+                // that never lowers the residual, the full step was taken and Newton 2-cycled
+                // (trbdf2 diode probe, ground-referenced gate buck). A step taken within 8 is unchanged.
+                for (Size bt = 0; bt < Size{32}; ++bt) {
                     Vector& x_trial = w.x_trial;
                     x_trial = x + alpha * dx;
                     (void)refresh(x_trial, J_nl_trial, f_nl_trial,
