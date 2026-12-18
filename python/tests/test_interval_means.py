@@ -188,9 +188,11 @@ def test_esdirk43_step_from_a_gate_edge_probe_row_carries_its_mean():
     assert len(pr) > 0 and long_from_probe == []
     vc = np.asarray(r.v("nsn")) - np.asarray(r.v("vcc"))
     q = 100e-9 * (vc[-1] - vc[0])
-    # measured: off by 9e-12 C (the edges' ~1 ps probe slivers keep their line);
-    # without the probe rows' means 1.17e-7 C (avg i(Rsn) 7.8e-5 A for -4.9e-7)
-    assert r.integral("i(Rsn)") == pytest.approx(q, abs=1e-4 * 100e-9 * 20.0), (r.integral("i(Rsn)"), q)
+    # without the probe rows' means off by 1.17e-7 C (avg i(Rsn) 7.8e-5 A for -4.9e-7);
+    # with the sliver held at the probe row -9.26e-12 C (-0.5 s i_probe at each of 7 edges,
+    # avg 1.3 % off): the sliver now takes out its own row interval's line. The net charge
+    # is 7.3e-10 C; 1e-12 C is 0.14 % of it.
+    assert r.integral("i(Rsn)") == pytest.approx(q, abs=1e-12), (r.integral("i(Rsn)"), q)
 
 
 

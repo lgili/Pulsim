@@ -4877,14 +4877,20 @@ inline SimulationResult run_transient_trbdf2(
             const bool probe = !result.probe_rows.empty() && result.probe_rows.back() == nr - 1;
             return probe && s <= Real{1e-3} * h ? s : Real{-1};
         };
-        // ed_mean over [t0, t0 + h] -> over [t0 + s, t0 + h]: the sliver held at the probe
-        // row (consistent in the step's mode), an O(s^2) error
+        // ed_mean over [t0, t0 + h] -> over [t0 + s, t0 + h]: the sliver takes out what its
+        // own row interval books, the line from the row before the probe row, so the two
+        // intervals sum to the step's integral (held at the probe row, half of s * x_probe
+        // went missing: chopper snubber charge -9.3e-12 C over 7 edges, avg i(Rsn) 1.3 % off)
         auto ed_mean_cut = [&](Real s, Real h) {
             if (s <= Real{0}) return;
             const Size nr = result.times.size();
             const Index w = ed_mean.size();
-            ed_mean = (h * ed_mean - s * Eigen::Map<const Vector>(
-                result.states.data() + (nr - 1) * static_cast<Size>(w), w)) / (h - s);
+            const auto row = [&](Size k) {
+                return Eigen::Map<const Vector>(result.states.data() + k * static_cast<Size>(w), w);
+            };
+            const Size kp = nr >= 2 && result.times[nr - 2] >= result.times[nr - 1] - s * Real{1.000001}
+                ? nr - 2 : nr - 1;   // a row at t0 starts the sliver's interval
+            ed_mean = (h * ed_mean - Real{0.5} * s * (row(kp) + row(nr - 1))) / (h - s);
         };
         std::vector<pwl::HistoryEntry> ed_hist;
         bool ed_land = false;   // the pending landing was an ESDIRK step
