@@ -433,6 +433,12 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
   steps is integrated as before past them). A ramp spanning several steps gives each
   piece its share of the cap, `ceil(2^max_dt_halvings × piece / ramp)`, at least 2 (IGBT
   boost, 2 µs ramps at 100 ns: 4 per piece, V_out 19.7493 V against 19.7511 V `trbdf2`).
+  Runs with a level-1 MOSFET keep the full cap per piece: its channel turns over a narrow
+  band of the sweep, and the share read E_off +3.4 % (ramp over 2 steps) to +18 % (64
+  steps) against `trbdf2` at `rtol` 1e-8; with the full cap within 0.8 %.
+  Open, pre-existing (3.1.0 reads the same): a gate ramp that starts exactly on a step
+  boundary reads E_off 17x off for the MOSFET at a one-step ramp and 17 % off for the IGBT
+  on `pwl` (review 2026-12-18c, hard-switched leg, 100 V, 10 A, dt 10 ns).
   The pieces cost Newton solves: on the
   Level-1 MOSFET chopper (`mos_l1` in
   `openspec/changes/update-linear-time-assembly/probes/golden_baseline.py`, dt = 1e-7,

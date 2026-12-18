@@ -176,7 +176,7 @@ A number that only the state log holds is re-measured before any work is planned
 - Today: `docs/release-3.0-notes.md` "Cost" (the gate-ramp paragraph), `docs/known-limitations.md`
   (the gate-ramp bullet), counters `restart_gate_ramp_caps` / `restart_substeps`; claim row in
   `python/tests/test_examples_claims.py` (`near(19.75, 0.1)`).
-- [x] 5.1 Diagnosis first: per ramp piece, the sub-step count actually needed for the piece's (duplicate of 5.2, line 182)
+- [ ] 5.1 Diagnosis first: per ramp piece, the sub-step count actually needed for the piece's (unticked 2026-12-18 wave 33: the stop rule's MOSFET gate-ramp circuit was never refined per piece; measured instead: MOSFET leg at the share, E_off +3.4 / +3.6 / +5.1 / +18 % at k = 2 / 4 / 16 / 64 vs trbdf2 rtol 1e-8, so MOSFET runs keep 64, 121ebe34)
   error (refine one piece at 8 / 16 / 32 / 64 / 128 sub-steps against a 1024 sub-step run).
   Stop rule: 20 pieces of the IGBT boost and 20 of a MOSFET gate-ramp circuit; then decide
 - [ ] 5.2 Done when: `run_boost_realistic_igbt.py` reads V_out within 0.02 V of 19.751 V and
@@ -2364,7 +2364,7 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   vs 8e44abf6: flyback +1.2 %, hb +1.3 %, acf +0.4 %, cl_boost +0.8 %, VSI -6.1 % (old HEAD
   +37.2 / +28.8 / +3.6 / +2.0 / -6.5 %). Refinement counts back to base (116 / 302 / 438 / 0),
   VSI 8383 (unchanged). New test fails on the old build (32 730), fuzz 0..60: 61/61.
-- [x] (2) VSI 2 fuzz draws: NOT reached (lead: shift the weak group's common mode by (closed: 0 of 61 fuzz seeds store a row >10 V off the pole mean on 2026-12-18; likely 13865e3a)
+- [x] (2) VSI 2 fuzz draws: NOT reached (lead: shift the weak group's common mode by (closed: 0 of 61 fuzz seeds store a row >10 V off the pole mean on 2026-12-18; cause not bisected: 13865e3a, the floating-group cut-set KCL fix, is the unverified candidate)
   Σ_S r_i / Σ_{i,j∈S} J_ij after a refinement that ends above the floor; summing J over the
   group keeps h/(2L) that the factor loses).
 - [x] (3) Right-limit i(V) after a closure: same ill-conditioning family, not a solve defect. (duplicate of line 2540)
@@ -2739,7 +2739,7 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   3.1.0: 2155 / 50); M1 energy identical (1.8566892e-5 J; pwl 0.5 ns 1.85773e-5). 184 of today's 227 rejects are the
   stage-point interpolation test's (3.2, update-trbdf2-commutation-resolution), clustered after the turn-off (phase
   0.35-0.5). Today's run is marginally more right (~6 % on the between-row waveform), the cost (+30 % wall) left.
-- [ ] 4 (ten bridges fuzz): not reached (budget).
+- [x] 4 (ten bridges fuzz): 2026-12-18 wave 33, tools/fuzzplug.py seeds 0..60 on test_the_bus_common_mode_meets_the_cut_set_kcl[False-esdirk43] with the < 200 V bound now applied: 61 of 61 pass (box: 21 of 61 at 200-860 V); exemption removed, 147e6569.
 - Review 2026-12-17t: (M2, 99457f84 + f98d89e8) decimated in-loop windows take the means' pass (23.9994 V = res.avg);
   loop-only probes warned by name. (M1) sliver line fix 30fb3ca4 REVERTED (cd30b29d): exact on the test chopper
   (-9.26e-12 -> -6.5e-17 C) but 129 of 157 moved esdirk43 readings went away from dsed (chopper_with_rc_snubber.yaml
@@ -2804,3 +2804,30 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   full pytest 10349 passed 0 failed (161 skipped, 60 xfailed, 5 xpassed), readings vs base_0c1975b9 0 differing on all
   four engines. Fuzz 0..60 on the three new tests: 0 failures. Not run: cost gate (instructions per step), stubs
   --check (no binding change), Eigen 3.4.0 build.
+- Wave 33 (2026-12-18, fix/loop-charges-all-engines):
+  - [x] Review 2026-12-18c item 0: dadcecf2's per-piece share of the gate-ramp cap read MOSFET switching energy
+    high (leg 100 V / 10 A / dt 10 ns, mid-step ramp, vs trbdf2 rtol 1e-8: E_off +3.4 / +3.6 / +5.1 / +18 % at
+    k = 2 / 4 / 16 / 64). 121ebe34: runs with a level-1 MOSFET keep the full cap: E_off +0.77 / +0.29 / -0.07 /
+    -0.07 %, E_on +0.04 / -0.08 / -0.11 / -0.09 %; MOSFET boost dt 100 ns total device energy -0.05..-0.13 % (was
+    +1.9 / +2.3 %). IGBT runs keep the share: boost example 242,910 sub-steps, V_out 19.7493 V (19.7511 V trbdf2).
+    Pinned by test_a_mosfet_gate_ramp_keeps_the_full_cap_per_piece (61 seeds pass; the circuit has no R / C, so the
+    fuzz does not touch it). IGBT leg E_on -1.3 % at k = 2 / 4 is pre-existing (-1.4 % with the full cap).
+    Counter reminder: no re-freeze line when ceil(1.01 x got) equals the frozen value (ladder51 pwl 4 vs 5).
+  - [ ] Open, pre-existing (3.1.0 the same): a gate ramp starting exactly on a step boundary reads E_off 17x off
+    (MOSFET, k = 1) and 17 % off (IGBT) on pwl. Not taken (budget).
+  - [x] test_trbdf2_lcp_and_loop_release_diagnostics: bit equality of two separately built circuits replaced by
+    same step count + v within 1e-7 relative (61 of 61 fuzz seeds; was 55 of 61 failing), 147e6569.
+  - [ ] test_counter_gate[diode_bridge_rectifier] (trbdf2 n_diode_events 20 > 19 x 1.02 on fuzz seeds 9, 10, 16,
+    48, 50, 53, 59, 60): diagnosed, NOT cured, frozen value kept. The 20th event is a real wrong state, not a
+    reordering: at the pair turn-off (2.5586 ms, seed 9) D4 is located first and D1 is left ON with exactly zero
+    current; after it D1 carries reverse current growing from -3.5e-10 A to ~-1e-6 A and turns off only 0.3 ms
+    later, when it leaves the leakage band (held_tolerance g_off/g_on (1 + |v_D|)). Closed form: with D4 off, v_D1
+    = 2 g_off (V_s - v_out) / (g_on + 3 g_off), negative right after the turn-off, so D1 must turn off with D4.
+  - [ ] Row 18 (pwl bridge, Rtie 1 MOhm): measured seeds 0-5, D4 flips 8 / 8 / 8 / 12 / 8 / 6. The extra D4 blips
+    after the pair turn-off (5.986 / 5.992 ms) sit on a node whose voltage is set by Rtie against 2C/h: true v_dn
+    = 2 g_off (v_s - Vc) / (4 g_off + 1/Rtie) ~ -1.6e-7 V 4 us after the turn-off, while the solve's round-off on
+    it is ~ eps x (2C/h x Rtie) x 100 V ~ 4e-6 V; pwl has no predicate-noise band (trbdf2's predicate_noise).
+    Same family as the trbdf2 item above (a diode decided on a leakage-held signal), but two engines and two
+    mechanisms (ON diode at zero current kept ON; OFF diode flipped by solve round-off): no single tie rule.
+    Not cured (budget).
+

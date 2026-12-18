@@ -6,8 +6,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed (wave 33)
+- Tests decided by round-off: trbdf2 `mode_selection='auto'` vs legacy now asserts the same steps and v within 1e-7 relative instead of bit equality of two separately built circuits (failed 55 of 61 fuzz seeds); the ten-bridge `esdirk43` bus bound (< 200 V) now applies at the default `rtol` (61 of 61 fuzz seeds).
+- `benchmarks/tools/counters.py`: no re-freeze reminder when `ceil(1.01 x got)` equals the frozen value.
+
 ### Performance (wave 32)
-- Restart rule, level-1 MOSFET / IGBT gate ramps: a ramp that spans several steps now gives each piece its share of the `2^max_dt_halvings` cap, `ceil(cap × piece / ramp)` (at least 2), instead of the whole cap per piece; a ramp inside one step keeps the full cap. `examples/scripts/run_boost_realistic_igbt.py`: 5,042,306 -> 242,910 restart sub-steps, simulation 15.7 -> 2.9 s, peak memory 947 -> 128 MB; V_out 19.7511 -> 19.7493 V (`trbdf2` at `rtol` 1e-8: 19.7511 V).
+- Restart rule, level-1 MOSFET / IGBT gate ramps: a ramp that spans several steps now gives each piece its share of the `2^max_dt_halvings` cap, `ceil(cap × piece / ramp)` (at least 2), instead of the whole cap per piece; a ramp inside one step keeps the full cap. `examples/scripts/run_boost_realistic_igbt.py`: 5,042,306 -> 242,910 restart sub-steps, simulation 15.7 -> 2.9 s, peak memory 947 -> 128 MB; V_out 19.7511 -> 19.7493 V (`trbdf2` at `rtol` 1e-8: 19.7511 V). Runs with a level-1 MOSFET keep the full cap per piece: the share read E_off +3.4 / +5.1 / +18 % at ramps over 2 / 16 / 64 steps (hard-switched leg against `trbdf2` `rtol` 1e-8), the full cap +0.8 / -0.07 / -0.07 %.
 
 ### Performance (wave 31)
 - Newton: circuits with 32 or more unknowns order the nonlinear devices' columns last and, while the mask and dt hold, refactorise only those columns (`res.newton.partial_refactors`; bit for bit the full factorisation). Shockley rectifier ladder n = 1503: pwl 73.7 -> 37.7 ms, trbdf2 349 -> 191 ms; n = 483 / 51: 0.53-0.60x. The new order moves those runs' states by round-off only (<= 1.1e-10 rel, iterations equal per solve); circuits under 32 unknowns are bit-identical. The round-off acceptance's row scale no longer allocates per solve (Shockley buck -5 to -6 %, bit-identical).
