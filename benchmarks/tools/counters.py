@@ -31,6 +31,7 @@ from analytic import BY_ID  # noqa: E402
 import pulsim  # noqa: E402
 
 MANIFEST = ROOT / "manifests" / "perf_counters.yaml"
+NEWTON_FIELDS = ("factorizations", "factor_skips", "partial_refactors")
 SLACK = {"pwl": 1.0, "trbdf2": 1.02, "dsed": 1.02}
 CACHE_FIELDS = ("event_builds", "event_hits", "event_refactors", "rank1_hits",
                 "multi_bit_rank1_hits", "full_refactor_hits", "fallbacks", "segment_evictions")
@@ -93,6 +94,14 @@ SKIP = {
 }
 
 
+def _newton(res) -> dict:
+    """Newton factorisation work, for runs that iterate (speed plan item 4)."""
+    nw = res.newton
+    if not nw.iterations:
+        return {}
+    return {f"newton.{f}": int(getattr(nw, f)) for f in NEWTON_FIELDS}
+
+
 def count(name: str, engine: str) -> dict:
     """Counters of one run; raises the engine's refusal unchanged."""
     build, t_end, dt = CIRCUITS[name]
@@ -107,10 +116,10 @@ def count(name: str, engine: str) -> dict:
         out.update(n_steps=len(res.times), n_dt_retries=len(res.dt_retries),
                    n_event_iterations=int(sum(res.event_iteration_count)),
                    n_commutations=len(res.commutation_events))
-        return out
+        return {**out, **_newton(res)}
     if engine == "trbdf2":
         res = pulsim.simulate(b, t_end, engine="trbdf2", **kw)
-        return {f: int(res._trbdf2_stats[f]) for f in TRBDF2_FIELDS}
+        return {**{f: int(res._trbdf2_stats[f]) for f in TRBDF2_FIELDS}, **_newton(res)}
     res = pulsim.simulate(b, t_end, engine="dsed", integrator="rk45", **kw)
     return {f: int(getattr(res, f)) for f in DSED_FIELDS}
 
@@ -119,7 +128,7 @@ def check(frozen: dict, name: str, engine: str, got: dict) -> tuple:
     """(failures, reminders) for one cell."""
     bad, better = [], []
     for k, v in frozen.items():
-        g = sum(got[f] for f in k.split("+"))   # "a+b+c" bounds a sum (its split is a round-off draw)
+        g = sum(got.get(f, 0) for f in k.split("+"))   # "a+b+c" bounds a sum (its split is a round-off draw)
         limit = v * SLACK[engine]
         if g > limit:
             bad.append(f"{name} / {engine} / {k}: {g} > frozen {v}"
