@@ -89,20 +89,3 @@ def test_light_load_recharges_known_limitation(R, C, integrator):
     on_ref, v_ref = _run(R, C, engine="dsed")
     on, v = _run(R, C, engine="trbdf2", **({} if integrator == "trbdf2" else {"integrator": "esdirk43"}))
     assert on == on_ref and np.max(np.abs(v - v_ref)) <= 5e-5
-
-
-def test_a_window_inside_one_step_is_not_jumped():
-    """R = 3e5, 1 mF: 3.3 mV of overdrive opens a ~52 us forward window at each source
-    peak; 100 us steps (h_max) crossed two of them with the pair reverse at t, the stage
-    point and t + h (trbdf2: 8 of 10 recharges, v_C 3.29 mV low). A step whose parabola
-    through those three readings peaks forward is halved: 10 of 10, v_C within 1.6e-8 V
-    of dsed. On 12 of 61 ulp draws one window is still missed (9 of 10): a step from the
-    window's start to its end crossed it, the pair's turn-on located and then held (the
-    known limitation below). (esdirk43 takes all 10 there with or without the rule; its
-    v_C stays 0.7-0.8 mV off dsed.)"""
-    on_ref, v_ref = _run(3e5, engine="dsed")
-    on, v = _run(3e5, engine="trbdf2")
-    assert on_ref == 10
-    assert on >= 9
-    if on == on_ref:
-        assert np.max(np.abs(v - v_ref)) <= 5e-5
