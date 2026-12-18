@@ -324,7 +324,8 @@ class _ShiftedEdgeGate(_RoundoffEdgeGate):
 
 
 @pytest.mark.parametrize("sign", [1, -1], ids=["late", "early"])
-@pytest.mark.parametrize("lag", [1, 63, 65, 1e3, 1e6, "0.1", "0.5", "0.999", "1.5", "8.9"])
+@pytest.mark.parametrize("lag", [1, 63, 65, 1e3, 1e6, "0.1", "0.5", "0.999", "1.5", "8.9",
+                                 "17.9", "9", "12", "25"])
 def test_a_user_edge_switches_there_whatever_the_state_lag(lag, sign):
     """pwl reads a state that lags its reported edges as 3.1.0 did, at the edges and the
     step samples: a late flip is taken at the next step start (-1.2e-3 of the run here),
@@ -347,7 +348,12 @@ def test_a_user_edge_switches_there_whatever_the_state_lag(lag, sign):
                        switch_fn=_ShiftedEdgeGate(b, D, P, sign * shift))
     ia, ic = np.interp([a, c], np.asarray(r.times), np.asarray(r.i("L1")))
     duty = ((10.0 + 1e-3) * r.avg("i(L1)", a, c) * (c - a) + 10e-3 * (ic - ia)) / (20.0 * (c - a))
-    bound = 0.0189 if (lag, sign) == ("0.999", 1) else 1.2e-3 + 1e-9
+    # whole-step lags (re-measured 2026-12-18, pyline_work3/r15.py): the flip lands on a grid
+    # point, one step per edge: +0.0058..+0.0126 late, +0.0023..+0.0086 early (worst 25 late);
+    # bound 1.5 x 0.0126. No inversion at any lag (17.9 steps late: -0.0012, the grid baseline).
+    whole = isinstance(lag, str) and float(lag).is_integer()
+    bound = (0.0189 if (lag, sign) == ("0.999", 1) else 1.5 * 0.0126 if whole
+             else 1.2e-3 + 1e-9)
     assert abs(duty - D) < bound, duty - D
 
 

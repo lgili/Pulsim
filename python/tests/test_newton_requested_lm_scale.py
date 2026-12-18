@@ -8,6 +8,7 @@ import warnings
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 import pulsim as p
 
@@ -57,3 +58,29 @@ def test_requested_lm_that_spends_its_budget_is_retaken_plain():
             if lm:
                 assert r.newton.lm_plain_retakes > 0 and r.newton.lm_floor_accepts == 0, kw
         assert avg[1] == pytest.approx(avg[0], rel=1e-6), (kw, avg)
+
+
+# Requested LM on trbdf2 aborted on 8 references on 3.1.0 ("Newton failed ... h_min" / "LM: lambda
+# exceeded limit"); today 7 of 8 run (ll11 aborts with and without LM: its own row). Oracle: pwl
+# at a fine step (independent engine; converged: dt 2e-8 vs 5e-9 / 2.5e-8 vs 1e-8 agree to
+# 6e-10 / 1.3e-10 relative). Measured 2026-12-18, trbdf2 + LM average v(out) vs that oracle:
+# ll08 -1.05e-7, ll12 -7.4e-8 relative (LM retakes 4 / 19 steps plain, no floor accept).
+# Band: K = 20 x the worst (2.1e-6).
+@pytest.mark.parametrize("ref,path,node,dt_ref", [
+    ("ll08", "switching/buck/ll08_buck_mosfet.yaml", "out", 2e-8),
+    ("ll12", "switching/boost/ll12_pfc_boost_continuous.yaml", "vout", 2.5e-8),
+])
+def test_requested_lm_runs_the_references_that_aborted_on_3_1_0(ref, path, node, dt_ref):
+    sys.path[:0] = [str(ROOT / "benchmarks"), str(ROOT / "benchmarks/tools")]
+    import v1_reader  # noqa: PLC0415
+    case = v1_reader.load(ROOT / "benchmarks/circuits" / path)
+    out = []
+    for kw in (dict(engine="trbdf2", enable_newton_lm=True), dict(engine="pwl", dt=dt_ref)):
+        b, sfn, _ = case.build()
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            r = p.simulate(b, case.t_end, switch_fn=sfn, **kw)
+        assert r.times[-1] == pytest.approx(case.t_end, rel=1e-12), kw
+        out.append(r)
+    assert out[0].newton.lm_floor_accepts == 0
+    assert out[0].avg(f"v({node})") == pytest.approx(out[1].avg(f"v({node})"), rel=20 * 1.05e-7)
