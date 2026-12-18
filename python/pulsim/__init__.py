@@ -5619,7 +5619,10 @@ def _warn_right_limit_fallbacks(res) -> None:
     also counts located turn-offs solved through g_off, whose row IS stored
     (every diode half-wave rectifier has them): silent when every switch change
     has a row, and with store_every > 1, which stores no event rows at all (a
-    half-wave rectifier with V_f = 0.7 warned there with both rows computed)."""
+    half-wave rectifier with V_f = 0.7 warned there with both rows computed).
+    An inner event (a source edge or corner inside a step) whose right limit
+    failed keeps a NaN row in res.inner_events: named too (review 2026-12-18,
+    a pulse edge beside a floating capacitor island, no switch in the circuit)."""
     n = res.n_right_limit_fallbacks
     import numpy as _np
     try:   # missing rows: switch changes with neither a stored right limit nor an inner event
@@ -5634,9 +5637,12 @@ def _warn_right_limit_fallbacks(res) -> None:
         # k = 0 (the start's settle) is excluded: it is not one of the counted events
         miss = [t[k] for k in _np.flatnonzero(_np.any(ss[1:] != ss[:-1], axis=1))
                 if k and k not in rl and not _np.any((it > t[k]) & (it <= t[k + 1]))]
+        # inner events whose right limit is missing (NaN right states)
+        nan_ie = (it[_np.any(_np.isnan(_np.asarray(ie["right_states"], dtype=float)), axis=1)]
+                  .tolist() if it.size else [])
     except (AttributeError, TypeError, ValueError, IndexError, KeyError):  # a diagnostic never breaks a run
-        miss = None
-    if miss == []:
+        miss, nan_ie = None, []
+    if miss == [] and not nan_ie:
         return
     # the counter has no instants: name the switch changes without a stored row, a
     # superset of the fallbacks (an event where nothing jumps stores no row either)
@@ -5644,6 +5650,12 @@ def _warn_right_limit_fallbacks(res) -> None:
              f" Where to look: {len(miss)} switch change(s) have no stored event row, "
              "first at t = " + ", ".join(f"{x:.6g}" for x in miss[:5])
              + (", ..." if len(miss) > 5 else "") + " s.")
+    if nan_ie:
+        where += (f" {len(nan_ie)} inner event(s) (a source edge or corner inside a step) "
+                  "have no right limit (NaN rows in res.inner_events), first at t = "
+                  + ", ".join(f"{x:.6g}" for x in nan_ie[:5])
+                  + (", ..." if len(nan_ie) > 5 else "") + " s.")
+        where = where if where.startswith(" Where") else " Where to look:" + where
     _planning.emit("right_limit_fallbacks",
         f"simulate(): {n} event right limit(s) could not be computed "
         f"(res.n_right_limit_fallbacks): the solve for the value just after the "
