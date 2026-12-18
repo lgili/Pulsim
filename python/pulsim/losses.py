@@ -474,14 +474,17 @@ def _branch_i2(t, i_w, i_s_w, i2_w, i2_s_w, same_w) -> float:
 
 
 def _diode_integral_starts(builder, result, trace, bid: int, nodes, bit: int,
-                           states_s, masks_s, times):
+                           states_s, masks_s, times, mean_starts=False):
     """``(v_start, closed_start, current_start)`` a PWL diode's time
     integrals run each step from: the trace's (state values), or on a
     restart-rule run (``result.quadrature_starts``) the rows of
     ``states_s`` / ``masks_s`` (:func:`_result_views.quadrature_overlay`),
-    the method's quadrature starts."""
+    the method's quadrature starts; ``mean_starts``: those rows also carry
+    right limits ahead of interval means
+    (:func:`_result_views.mean_step_right_limits`)."""
     qs = getattr(result, "quadrature_starts", None)
-    if (qs is None or len(qs["after"]) == 0 or masks_s is None or bit < 0
+    if (((qs is None or len(qs["after"]) == 0) and not mean_starts)
+            or masks_s is None or bit < 0
             or masks_s.shape[0] != states_s.shape[0]):
         return trace.v_start, trace.closed_start, trace.current_start
     v_s = (_views.node_voltage_trace(states_s, int(nodes[0]))
@@ -602,22 +605,23 @@ def _window_conductance(win: "_views.TimeWindow", v: np.ndarray,
     same[1:] = gs[:-1] == g[1:]
     if flip is not None:
         same &= ~flip
-    if win.whole:
-        out = (win.times, i, i_s,
-               _branch_energy(win.times, v, g, vs, gs, same=same[1:]),
-               _branch_i2(win.times, i, i_s, i * i, i_s * i_s, same[1:]))
-        if v_mean is None or win.times.size < 2:
-            return out
-        use = same[1:] & np.isfinite(v_mean[1:])
-        if at_end is not None:
-            use &= ~at_end[1:]
-        h, gk = np.diff(win.times)[use], g[1:][use]
+    dE = dI2 = dQ = 0.0
+    use = _mean_use(win, v_mean, same, at_end)
+    if use is not None:
+        h = _mean_overlap(win, use)
+        gk = g[1:][use]
         a, c, m = vs[:-1][use], v[1:][use], v_mean[1:][use]
         ia, ic = i_s[:-1][use], i[1:][use]
         im = gk * m   # i = g·v on a one-stamp step
         dE = float(np.dot(h * gk, _quad_sq(a, c, m) - (a * a + a * c + c * c) / 3.0))
         dI2 = float(np.dot(h, _quad_sq(ia, ic, im) - (ia * ia + ia * ic + ic * ic) / 3.0))
         dQ = float(np.dot(h, im - 0.5 * (ia + ic)))
+    if win.whole:
+        out = (win.times, i, i_s,
+               _branch_energy(win.times, v, g, vs, gs, same=same[1:]),
+               _branch_i2(win.times, i, i_s, i * i, i_s * i_s, same[1:]))
+        if use is None:
+            return out
         return (*out[:3], out[3] + dE, out[4] + dI2,
                 _views.pl_integral(win.times, i, i_s) + dQ)
     t = win.times
@@ -633,7 +637,26 @@ def _window_conductance(win: "_views.TimeWindow", v: np.ndarray,
     trap = 0.5 * (p_s_w[:-1] + p_w[1:])
     E = float(np.dot(np.diff(t), np.where(same_w, lin, trap)))
     i2_w, i2_s_w = win.cont(i * i, i_s * i_s)
-    return t, i_w, i_s_w, E, _branch_i2(t, i_w, i_s_w, i2_w, i2_s_w, same_w)
+    return t, i_w, i_s_w, E + dE, _branch_i2(t, i_w, i_s_w, i2_w, i2_s_w, same_w) + dI2
+
+
+def _mean_use(win, v_mean, same, at_end):
+    """Per step (element ``k-1`` for ``(t[k-1], t[k]]``), whether its stored
+    interval mean applies (one stamp, a mean, not an at-end step), or None."""
+    if v_mean is None or win.times_full.size < 2:
+        return None
+    use = same[1:] & np.isfinite(v_mean[1:])
+    if at_end is not None:
+        use &= ~at_end[1:]
+    return use
+
+
+def _mean_overlap(win, use):
+    """Each used step's length inside the window: a whole step counts in full;
+    a step a bound cuts takes its mean correction pro rata.
+    shortcut: pro rata is exact only for a whole step; the two cut steps of a window
+    carry O(their share of the pulse) error, upgrade if a bound must sit mid-pulse."""
+    return win.overlap()[1:][use]
 
 
 def _window_offset_branch(win, v, g, vs, gs, off, off_s, i, i_s,
@@ -645,23 +668,26 @@ def _window_offset_branch(win, v, g, vs, gs, off, off_s, i, i_s,
     off_s = np.asarray(off_s, dtype=float)
     same = np.ones(v.size, dtype=bool)
     same[1:] = (gs[:-1] == g[1:]) & (off_s[:-1] == off[1:])
-    if win.whole:
-        out = (win.times, i, i_s,
-               _branch_energy(win.times, v, g, vs, gs, off, off_s),
-               _branch_i2(win.times, i, i_s, i * i, i_s * i_s, same[1:]))
-        if v_mean is None or win.times.size < 2:
-            return out
-        use = same[1:] & np.isfinite(v_mean[1:]) & (g[1:] != 0.0)
-        if at_end is not None:
-            use &= ~at_end[1:]
-        h, gk, o = np.diff(win.times)[use], g[1:][use], off[1:][use]
+    dE = dI2s = dQs = 0.0
+    use = _mean_use(win, v_mean, same, at_end)
+    if use is not None:
+        use &= g[1:] != 0.0
+        h = _mean_overlap(win, use)
+        gk, o = g[1:][use], off[1:][use]
         ia, ic = i_s[:-1][use], i[1:][use]
         im = gk * (v_mean[1:][use] - o)
         dI2 = _quad_sq(ia, ic, im) - (ia * ia + ia * ic + ic * ic) / 3.0
         dQ = im - 0.5 * (ia + ic)
-        return (*out[:3], out[3] + float(np.dot(h, o * dQ + dI2 / gk)),
-                out[4] + float(np.dot(h, dI2)),
-                _views.pl_integral(win.times, i, i_s) + float(np.dot(h, dQ)))
+        dE = float(np.dot(h, o * dQ + dI2 / gk))
+        dI2s, dQs = float(np.dot(h, dI2)), float(np.dot(h, dQ))
+    if win.whole:
+        out = (win.times, i, i_s,
+               _branch_energy(win.times, v, g, vs, gs, off, off_s),
+               _branch_i2(win.times, i, i_s, i * i, i_s * i_s, same[1:]))
+        if use is None:
+            return out
+        return (*out[:3], out[3] + dE, out[4] + dI2s,
+                _views.pl_integral(win.times, i, i_s) + dQs)
     t = win.times
     i_w, i_s_w = win.cont(i, i_s)
     if t.size < 2:
@@ -680,7 +706,7 @@ def _window_offset_branch(win, v, g, vs, gs, off, off_s, i, i_s,
     trap = 0.5 * (p_s_w[:-1] + p_w[1:])
     E = float(np.dot(np.diff(t), np.where(same_w, lin, trap)))
     i2_w, i2_s_w = win.cont(i * i, i_s * i_s)
-    return t, i_w, i_s_w, E, _branch_i2(t, i_w, i_s_w, i2_w, i2_s_w, same_w)
+    return t, i_w, i_s_w, E + dE, _branch_i2(t, i_w, i_s_w, i2_w, i2_s_w, same_w) + dI2s
 
 
 def _window_vi_branch(win: "_views.TimeWindow", v: np.ndarray,
@@ -2505,6 +2531,8 @@ def device_loss_summary(
     # the interval means (esdirk43, exact) per step: the conductance
     # branches read each one-stamp step as the quadratic through it
     states_m = _row_means(result, np.asarray(times, dtype=float), states.shape[1])
+    states_q, masks_q, mean_starts = _views.mean_step_right_limits(
+        result, states_q, masks_q, states_m)
     # The fixed engine's steps that start from a sample solved under another
     # mask (no right limit stored there): its trapezoidal rule takes such a
     # step half under each mask, so every current in it jumps at the step's
@@ -2931,7 +2959,7 @@ def device_loss_summary(
             g_D = np.where(d_trace.closed, g_on_d, g_off)
             v_q, c_q, i_q = _diode_integral_starts(
                 builder, result, d_trace, int(bid), (from_id, to_id),
-                switch_bits.get(int(bid), -1), states_q, masks_q, times)
+                switch_bits.get(int(bid), -1), states_q, masks_q, times, mean_starts)
             g_D_s = np.where(c_q, g_on_d, g_off)
             if has_fb_d:
                 br = _window_vi_branch(

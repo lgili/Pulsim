@@ -7252,7 +7252,9 @@ inline SimulationResult run_transient_trbdf2(
                         }
                         return true;
                     };
+                    bool b_moved = false;   // x_tb is still the step's own stage state
                     auto loc_moved = [&](events::BracketEnd e) {
+                            if (e == events::BracketEnd::B) b_moved = true;
                             (e == events::BracketEnd::A ? x_ta : x_tb) = x_trial;
                             (void)ed_ia; (void)ed_ib; (void)ed_it; (void)sdirk;   // captured outside kE (MSVC)
                             // the slots of the end that moved: its trial's stage 5
@@ -7317,13 +7319,31 @@ inline SimulationResult run_transient_trbdf2(
                     // cascade or a chatter break is not x_ta (reviewer on #18).
                     sa_raw = detail_trbdf2::crossing_signal(
                         diodes, cross_idx, x_ta);
-                    const bool interp_land = turn_off && !nl_effective
+                    const bool interp_floor = turn_off && !nl_effective
                         && !spike_ok(sb_raw) && sa_raw != sb_raw
                         && (sa_raw > Real{0}) != (sb_raw > Real{0})
                         // only a bracket at its floor: an abandoned or
                         // exhausted refinement still lands with a solve
                         && tb - ta <= Real{2} * dt_floor;
+                    // An SDIRK step's B end is its SDIRK stage while the trials are
+                    // trapezoidal: a sign change between the two at one instant is the
+                    // methods' gap, not a zero (a light-load bridge, h 15x the RC of its
+                    // conduction: the trapezoid +0.16 A, the SDIRK -0.06 A; interpolated,
+                    // its history carried 0.18 A into the OFF step, v_C 0.5 mV high and
+                    // the diode charge lost; landed on the trapezoid, v_C 0.6 mV low).
+                    // Retake shorter, where the two agree; at the floor, land on the
+                    // trapezoidal end with a solve.
+                    const bool methods_gap = kE && sdirk && !b_moved && interp_floor;
+                    if (methods_gap && h > Real{64} * h_min) {
+                        ++st.n_reject;
+                        h = std::max(Real{0.5} * h, h_min);
+                        return step::Verdict::Reject;
+                    }
+                    const bool interp_land = interp_floor && !methods_gap;
+                    if (methods_gap) dt_land = std::max(ta - t, dt_floor);
                     bool land_ok = true;
+                    bool interp_mean = false;   // an ESDIRK interpolated landing's mean is in ed_mean
+                    (void)interp_mean;
                     if constexpr (kE) ed_land = false;
                     if (interp_land) {
                         const Real th = sa_raw / (sa_raw - sb_raw);
@@ -7342,6 +7362,22 @@ inline SimulationResult run_transient_trbdf2(
                         x_trial = x_ta + thp * (x_tb - x_ta);
                         if constexpr (kE) ed_thp = thp;
                         if (dt_land > t_lin - t) ++st.n_interp_floor_landings;
+                        if constexpr (kE) {
+                            // its interval mean: one more ESDIRK solve over dt_land, for its
+                            // stages only (the state stays the bracket's). Without it the
+                            // row line from ~0 A to ~0 A dropped a conduction shorter than the
+                            // step (light-load bridge: diode charge 0.031 uC for 52.6 uC)
+                            if (!sdirk && ed_row_sliver(t, dt_land,
+                                                        static_cast<Size>(x_trial.size())) >= Real{0}) {
+                                Vector x_m = x_trial;
+                                try {
+                                    interp_mean = ed_stages(mask_step, dt_land, x_m, false)
+                                        && x_m.allFinite() && ed_mean_of(x_m);
+                                } catch (const std::runtime_error& e) {
+                                    if (!is_singular_error(e)) throw;
+                                }
+                            }
+                        }
                     } else if constexpr (kE) {
                         ed_land = !sdirk;
                         land_ok = ed_land ? ed_stages(mask_step, dt_land, x_trial, false)
@@ -7459,6 +7495,10 @@ inline SimulationResult run_transient_trbdf2(
                         if (ed_land && ed_tag_t == t && ed_tag_h == dt_land && ed_tag_out == &x_trial
                             && s_row >= Real{0}) {
                             land_mean = ed_mean_of(x_trial);
+                            ed_mean_cut(s_row, dt_land);
+                            land_mean_t0 = result.times[nr - 1];
+                        } else if (interp_mean && s_row >= Real{0}) {
+                            land_mean = true;
                             ed_mean_cut(s_row, dt_land);
                             land_mean_t0 = result.times[nr - 1];
                         }

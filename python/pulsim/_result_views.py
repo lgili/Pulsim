@@ -284,6 +284,42 @@ def step_start_states(result, states: np.ndarray,
     return _reinit_step_starts(result, states, masks, into=(st, mk))
 
 
+def mean_step_right_limits(result, st: np.ndarray, mk: "np.ndarray | None",
+                           means: "np.ndarray | None"):
+    """``(st, mk, changed)``: the time-integral step starts ``st`` / ``mk``
+    with a trbdf2 run's stored right limit put back at each row whose next
+    step has an interval mean (``means``, :func:`losses._row_means`;
+    esdirk43). Such a step was solved from the right limit and its mean's
+    quadratic starts there, as ``_mean_pass`` reads it; started from the
+    stored row instead, the step after a turn-on read as a flip step and its
+    mean was dropped (a light-load bridge's windowed diode loss -66 %).
+    Steps without a mean keep the stored row (:func:`step_start_states`)."""
+    idx = getattr(result, "right_limit_index", None)
+    rl = getattr(result, "right_limit_states", None)
+    if (means is None or idx is None or rl is None or st.ndim != 2
+            or getattr(result, "engine_used", None) != "trbdf2"):
+        return st, mk, False
+    idx = np.asarray(idx, dtype=np.int64)
+    n = st.shape[0]
+    if idx.size == 0 or means.shape[0] != n or idx.max() + 1 >= n + 1:
+        return st, mk, False
+    rl = np.asarray(rl, dtype=float).reshape(idx.size, -1)
+    if rl.shape[1] != st.shape[1]:
+        return st, mk, False
+    keep = (idx + 1 < n) & np.isfinite(means[np.minimum(idx + 1, n - 1), 0])
+    if not keep.any():
+        return st, mk, False
+    st = np.array(st, dtype=float, copy=True)
+    st[idx[keep]] = rl[keep]
+    sw = getattr(result, "right_limit_switch_states", None)
+    if mk is not None and sw is not None:
+        sw = np.asarray(sw, dtype=bool).reshape(idx.size, -1)
+        if sw.shape[1] == mk.shape[1]:
+            mk = np.array(mk, dtype=bool, copy=True)
+            mk[idx[keep]] = sw[keep]
+    return st, mk, True
+
+
 def _quadrature_rows(result, n: int):
     """``(rows, states, masks)``: the rows of ``result`` (``n`` of them; a
     :func:`with_inner_events` view's inner rows matched by time, a
