@@ -221,11 +221,13 @@ def test_inner_ramp_pieces_skip_the_consistent_start_probe():
 
 def test_a_ramp_spread_over_many_pieces_takes_its_share_of_the_cap():
     """update-3.0-follow-ups 5: the cap's 64 sub-steps resolve one whole gate sweep; a ramp
-    already cut by the step grid gives each piece its share, ceil(64 * 100 ns / 2 us) = 4
-    (3 extra). examples/boost_realistic_igbt.yaml to 0.5 ms, mean v(vout) over the last 40 %
-    against trbdf2 rtol 1e-9: 30.31516 V vs 30.31847 V (3.3e-3 V; at the full cap 5e-5 V,
-    5970 against 125370 extra sub-steps). A real miss (one unarmed piece, no crossing cut
-    inside a ramp) reads 30.2601 V, 0.058 V off; the bound is 3x the measured error."""
+    already cut by the step grid gives each piece its share, ceil(64 * 100 ns / 2 us) = 4,
+    floored at 8 (7 extra; the floor: see test_an_igbt_gate_ramp_share_meets_the_oracle).
+    examples/boost_realistic_igbt.yaml to 0.5 ms, mean v(vout) over the last 40 % against
+    trbdf2 rtol 1e-9: 30.31758 V vs 30.31847 V (8.9e-4 V, 13930 extra sub-steps for 1990
+    caps; share 4: 3.3e-3 V, 5970; full cap 5e-5 V, 125370). A real miss (one unarmed piece,
+    no crossing cut inside a ramp) reads 30.2601 V, 0.058 V off; the bound 0.01 V is 3x the
+    share-4 error."""
     from pathlib import Path
 
     yaml = Path(__file__).resolve().parents[2] / "examples" / "boost_realistic_igbt.yaml"
@@ -235,20 +237,52 @@ def test_a_ramp_spread_over_many_pieces_takes_its_share_of_the_cap():
         r = p.simulate(p.load_yaml_file(str(yaml)).builder, dt=1e-7, **kw)
         t = p.simulate(p.load_yaml_file(str(yaml)).builder, engine="trbdf2", rtol=1e-9, atol=1e-11, **kw)
     caps = r.counters["restart_gate_ramp_caps"]
-    assert caps >= 1000 and r.counters["restart_substeps"] <= 3 * caps, r.counters
+    assert caps >= 1000 and r.counters["restart_substeps"] <= 7 * caps, r.counters
     assert abs(r.avg("v(vout)", 3e-4, 5e-4) - t.avg("v(vout)", 3e-4, 5e-4)) <= 0.01
 
 
-def _leg(T, ts):
+def _leg(T, ts, igbt=None):
     b = p.CircuitBuilder()
     b.add_voltage_source("Vin", "vin", "gnd", 100.0)
     b.add_inductor("L", "vin", "sw", 1e-4, i0=10.0)
     b.add_diode("D", "sw", "vin", 1e3, 1e-6)
     b.add_pulse_voltage_source("Vg", "g", "gnd", 15.0, 0.0, t_start=ts, pulse_width=1e-6,
                                period=1.0, rise_time=T, fall_time=T)
-    b.add_mosfet_level1("Q", "sw", "gnd", "g", 50.0, 4.0)
+    if igbt is None:
+        b.add_mosfet_level1("Q", "sw", "gnd", "g", 50.0, 4.0)
+    else:
+        b.add_igbt_level1("Q", "sw", "gnd", "g", 1.5, 0.05, **({"V_T": 5.0} | igbt))
     b.set_device_losses("Q", Tj=25.0)
     return b
+
+
+def _leg_edges(k, igbt=None):
+    """(pwl, trbdf2 rtol 1e-8) energies of the turn-off edge and of the turn-on edge."""
+    dt, ts, T = 1e-8, 1.0047e-6, k * 1e-8
+    t1, t2 = ts + T + 0.3e-6, ts + 2 * T + 1.3e-6
+    e = {}
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        for eng, kw in (("pwl", dict(dt=dt)), ("trbdf2", dict(rtol=1e-8, atol=1e-12, dt_init=1e-15))):
+            a, c = (p.simulate(_leg(T, ts, igbt), t_end=te, engine=eng, **kw).device_energy("Q")["E_cond_electrical"]
+                    for te in (t1, t2))
+            e[eng] = (a, c - a)
+    return e["pwl"], e["trbdf2"]
+
+
+@pytest.mark.parametrize("k", [16, 64])
+@pytest.mark.parametrize("igbt", [{}, {"kappa": 100.0}], ids=["default", "kappa100"])
+def test_an_igbt_gate_ramp_share_meets_the_oracle(igbt, k):
+    """An IGBT ramp piece takes its share of the cap, at least 8 (the full cap where it covers
+    half the ramp or more). Same leg as the MOSFET test below, IGBT 1.5 V / 50 mOhm, V_T 5.
+    With at least 2 per piece (dadcecf2) the review of 90f2f9d7 read E_off / E_on +2.6 / +3.5 %
+    (default, k = 64), +2.0 / +4.9 % (kappa 100, k = 16), +4.1 / +14 % (kappa 100, k = 64).
+    Measured 2026-12-18 with the floor: default +0.07 / -0.70 % (16), -0.002 / -0.44 % (64);
+    kappa 100 +0.33 / +1.01 % (16), +0.17 / -0.44 % (64); full cap -0.01..-1.1 % (V_T 12 and
+    k = 2, 4: docs). Bound 2 % per edge: 2x the largest measured, under the smallest defect.
+    The fuzz plugin cannot perturb this circuit (no resistor, no capacitor)."""
+    (p_off, p_on), (o_off, o_on) = _leg_edges(k, igbt)
+    assert p_off == pytest.approx(o_off, rel=0.02) and p_on == pytest.approx(o_on, rel=0.02), (p_off, p_on, o_off, o_on)
 
 
 @pytest.mark.parametrize("k", [2, 4, 16, 64])

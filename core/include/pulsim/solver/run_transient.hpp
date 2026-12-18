@@ -2524,7 +2524,12 @@ inline SimulationResult run_transient(
         // IGBT runs only: a level-1 MOSFET's channel turns over a narrow band of the sweep, so a
         // share under the cap misses it (hard-switched leg, 100 V 10 A, dt 10 ns, mid-step ramp,
         // vs trbdf2 rtol 1e-8: E_off +3.4 % at k = 2 steps, +5.1 % at 16, +18 % at 64; full cap
-        // +0.8 % / -0.07 % / -0.07 %). IGBT leg at its share: E_off within 0.3 % up to k = 16.
+        // +0.8 % / -0.07 % / -0.07 %).
+        // At least 8 per piece, the full cap where a piece covers half the ramp or more: with 2
+        // per piece an IGBT leg (same set-up) read E_off / E_on +2.6 / +3.5 % at k = 64 (kappa
+        // 100: +4.1 / +14 %; V_T 12: +2.9 / +4.4 %), full cap -0.02 / -0.5 %. With this rule
+        // every edge of the three IGBTs at k = 2, 4, 16, 64 is within 1 % of trbdf2 or no
+        // further off than the full cap (kappa 100, k = 16: E_on +1.01 % against -1.11 %).
         const bool gate_share_ok = [&] {
             for (Index b = 0; b < graph.num_branches(); ++b) {
                 const auto& br = graph.branch(b);
@@ -2536,7 +2541,7 @@ inline SimulationResult run_transient(
         }();
         auto gate_ramp_pieces = [&](Real t, Real h, Real n_max) PULSIM_STEP_DRIVER -> Real {
             if (!gate_share_ok) return n_max;
-            Real n = Real{2};
+            Real n = Real{8};
             for (const Index b : gate_ramps) {
                 const auto& p = pool.pulse_voltage_source_params(b);
                 Real u = t - p.t_start;
@@ -2546,7 +2551,8 @@ inline SimulationResult run_transient(
                 for (int j = 0; j < 2; ++j) {
                     if (!(r1[j] > r0[j])) continue;
                     const Real ov = std::min(u + h, r1[j]) - std::max(u, r0[j]);
-                    if (ov > Real{0}) n = std::max(n, std::ceil(n_max * std::min(Real{1}, ov / (r1[j] - r0[j]))));
+                    const Real share = ov >= Real{0.5} * (r1[j] - r0[j]) ? Real{1} : ov / (r1[j] - r0[j]);
+                    if (ov > Real{0}) n = std::max(n, std::ceil(n_max * share));
                 }
             }
             return std::min(n, n_max);
