@@ -530,8 +530,9 @@ def test_b_extra_fn_is_called_once_per_solve_time_through_a_split():
 @pytest.mark.filterwarnings("ignore::UserWarning")
 def test_dt_retry_of_a_step_that_holds_an_edge():
     """The mains rectifier of test_hostile_circuits (a Newton diode) at
-    dt = 1 ms needs the dt-retry ladder on the steps ending at 21, 22 and
-    23 ms, with the rule as without it. A load switched in at 22.4 ms
+    dt = 1 ms with max_newton_iterations=6 needs the dt-retry ladder on the
+    steps ending at 6, 21, 22 and 23 ms (at the default 50 it needs none
+    since the 32-halving backtrack; before it, 21, 22 and 23 ms). A load switched in at 22.4 ms
     puts a gate edge inside a retried step: the ladder rolls back to the
     step snapshot and re-takes it WITHOUT the split (shortcut: interior
     events are ignored by a retry), the next step sees the new mask and
@@ -547,16 +548,17 @@ def test_dt_retry_of_a_step_that_holds_an_edge():
     b.add_switch("S", "vout", "x", GON, GOFF)
     b.add_resistor("R2", "x", "gnd", 5000.0)
     fn = _closing_at(b, "S", 22.4 * dt)
-    r = p.simulate(b, t_end=3.4e-2, dt=dt, switch_fn=fn, engine="pwl", **SPLIT)
-    assert [round(d.t / dt, 6) for d in r.dt_retries] == [21.0, 22.0, 23.0]
+    r = p.simulate(b, t_end=3.4e-2, dt=dt, switch_fn=fn, engine="pwl", max_newton_iterations=6,
+                   **SPLIT)
+    assert [round(d.t / dt, 6) for d in r.dt_retries] == [6.0, 21.0, 22.0, 23.0]
     assert r.n_split_steps == 0              # the edge's step was retried
     assert r.n_restart_steps == 3 + 3        # start window; the edge at 23 ms
     t = np.asarray(r.times)
     np.testing.assert_allclose(t, np.arange(len(t)) * dt, rtol=0, atol=1e-12)
     assert np.isfinite(np.asarray(r.states)).all()
-    # Moved off the retried steps (20.4 ms) the same edge is split.
-    r = p.simulate(b, t_end=3.4e-2, dt=dt, switch_fn=_closing_at(b, "S", 20.4 * dt),
-                   engine="pwl", **SPLIT)
+    # Moved off the retried steps (19.4 ms) the same edge is split.
+    r = p.simulate(b, t_end=3.4e-2, dt=dt, switch_fn=_closing_at(b, "S", 19.4 * dt),
+                   engine="pwl", max_newton_iterations=6, **SPLIT)
     assert r.n_split_steps == 1
 
 
