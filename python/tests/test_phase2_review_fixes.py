@@ -183,22 +183,28 @@ def test_the_partial_trace_can_resolve_names():
 # 1.12 W is booked to SW (total right, 8.176 W) and at T/5000 2.17 W of 8.18 W is missing;
 # trbdf2 closes the balance to 1e-3 W. The implausible-voltage warning does not fire at T/200;
 # the impulse-energy warning fires at every dt, so it carries the losses sentence (pwl only).
-@pytest.mark.parametrize("engine,said", [("pwl", True), ("trbdf2", False)])
-def test_an_unreset_forward_converter_warns_that_pwl_losses_are_not_reliable(engine, said):
+# synchronous_flyback (control): its cuts jump one node, and pwl books S_pri as dsed and
+# trbdf2 do over 2 ms (0.0081901 / 0.0081909 / 0.008171 J): the cut is named, no sentence.
+@pytest.mark.parametrize("circuit,engine,said", [("forward_converter", "pwl", True),
+                                                 ("forward_converter", "trbdf2", False),
+                                                 ("synchronous_flyback", "pwl", False)])
+def test_an_unreset_forward_converter_warns_that_pwl_losses_are_not_reliable(circuit, engine,
+                                                                             said):
     import sys
     from pathlib import Path
     bench = Path(__file__).resolve().parents[2] / "benchmarks"
     sys.path[:0] = [str(bench), str(bench / "tools")]
     import v1_reader
-    case = v1_reader.load(bench / "circuits/switching/isolated/forward_converter.yaml")
+    case = v1_reader.load(bench / f"circuits/switching/isolated/{circuit}.yaml")
     b, sfn, _ = case.build()
     kw = dict(dt=20e-6 / 200) if engine == "pwl" else {}
     with warnings.catch_warnings(record=True) as rec:
         warnings.simplefilter("always")
         p.simulate(b, 3 * 20e-6, switch_fn=sfn, engine=engine, **kw)
     msgs = [str(w.message) for w in rec]
-    if said:
+    if engine == "pwl":
         (m,) = [x for x in msgs if "instantaneous current cut" in x]
+    if said:
         assert "Device losses of such a run are not reliable on pwl" in m
         assert "engine='trbdf2'" in m and "'SW'" in m
     assert said == any("Device losses of such a run" in x for x in msgs)

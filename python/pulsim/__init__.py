@@ -2158,9 +2158,10 @@ def _warn_impulse_energy(res, builder, on_impulse, pwl=False) -> None:
     cuts): warned once per run by that energy, whatever dt, under
     on_impulse='record' / 'warn' ('error' refuses the run instead). The
     voltage check (voltage_sanity_factor) is a separate signal. ``pwl``: the
-    fixed engine's loss booking of such a run is not reliable (DIAG8 row 45:
-    the forward converter without a reset winding booked the rectifier's
-    1.12 W to the switch at T/200, lost 27 % of the total at T/5000)."""
+    fixed engine's loss booking of such a run is not reliable where the impulse
+    spans several nodes or devices (DIAG8 row 45: the forward converter without
+    a reset winding booked the rectifier's 1.12 W to the switch at T/200, lost
+    27 % of the total at T/5000); said only there."""
     if on_impulse == "error":
         return
     cuts = [r for r in (getattr(res, "reinit_records", None) or ())
@@ -2178,6 +2179,17 @@ def _warn_impulse_energy(res, builder, on_impulse, pwl=False) -> None:
     dev = max(by_dev, key=by_dev.get)
     states = sorted({s for r in hot for s in r.states})
     total = sum(r.dW for r in hot)
+    # Other devices can take part in the collapse only where its voltage impulse spans
+    # more than one node (areas past 1e-3 of the largest) or the cut opens more than one
+    # device. synchronous_flyback's cuts jump one node (S_pri's second area is 1e-6 of
+    # its first) and pwl books S_pri as dsed and trbdf2 do (0.0081901 / 0.0081909 /
+    # 0.008171 J); flyback_converter and forward_converter jump the secondary by 0.02 to
+    # 0.7 of the drain, where trbdf2, which integrates the collapse, books 2.9 / 2.2 mJ
+    # to the rectifier that pwl books to the switch.
+    shared = pwl and any(
+        len(r.devices) > 1 or (len(r.areas) > 1 and sum(
+            abs(a) > 1e-3 * max(abs(x) for x in r.areas) for a in r.areas) > 1)
+        for r in hot)
     _planning.emit("impulse_energy",
         f"simulate(): {len(hot)} instantaneous current cut(s) of "
         f"{', '.join(repr(s) for s in states)} destroyed {total:.4g} J "
@@ -2185,10 +2197,11 @@ def _warn_impulse_energy(res, builder, on_impulse, pwl=False) -> None:
         f"nothing gives the inductor current a path when it opens. "
         f"Add a freewheel diode or snubber; on_impulse='error' refuses the "
         f"run instead. See res.reinit_records."
-        + (f" Device losses of such a run are not reliable on pwl: the cut's energy "
-           f"is booked whole to '{dev}' even where other devices conduct during the "
-           f"collapse, and part of it is missed when dt nears the cut's L*g_off time "
-           f"constant; read losses from engine='trbdf2'." if pwl else ""),
+        + (f" Device losses of such a run are not reliable on pwl: the cut's voltage "
+           f"impulse reaches other devices, which can conduct during the collapse, but "
+           f"its energy is booked whole to '{dev}', and part of it is missed when dt "
+           f"nears the cut's L*g_off time constant; read losses from engine='trbdf2'."
+           if shared else ""),
         UserWarning, stacklevel=4)
 
 
