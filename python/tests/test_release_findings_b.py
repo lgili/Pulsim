@@ -210,10 +210,14 @@ def test_f54_keep_sites_hold_their_order_at_the_finest_step():
 
 def test_f62_exact_time_average_of_the_two_limit_trace_is_the_summary():
     """The right limit of each turn-on (13.6 A) is stored; read with it,
-    time_average equals the summary's i_avg (which integrates each step
-    from its right limit) and steady_state_stats reads it too. The stored
-    trace reads it within 4.3e-9 since F-X-7 stores the flow 2 ps past each
-    turn-on (the left limits alone read -0.21 % before)."""
+    the time average of the line through the two-limit trace is the
+    summary's i_avg to 2.6e-5 (measured 2026-12-18; banded 1e-4): the
+    summary also takes each exact step's stored interval mean, as
+    time_average(r, probe) does (rel 1e-9, measured 2e-14), and a capacitor
+    charge balance over the window agrees with it to 1e-8 (test_loss_window,
+    ..._out_exact). steady_state_stats reads the line. The stored trace reads
+    the line within 4.3e-9 since F-X-7 stores the flow 2 ps past each turn-on
+    (the left limits alone read -0.21 % before)."""
     b = p.CircuitBuilder()
     b.add_sine_voltage_source("Vac", "ac", "n", 0.0, 230 * np.sqrt(2), 50.0)
     b.add_resistor("Rline", "ac", "x", 0.1)
@@ -225,7 +229,9 @@ def test_f62_exact_time_average_of_the_two_limit_trace_is_the_summary():
     s = {e["name"]: e for e in _quiet(p.device_loss_summary, b, r, t_from=0.08)}
     v = p.with_event_limits(r)
     avg = p.time_average(v.times, v.i("BR__D1"), t_from=0.08)
-    assert avg == pytest.approx(s["BR__D1"]["i_avg"], rel=1e-9)
+    assert avg == pytest.approx(s["BR__D1"]["i_avg"], rel=1e-4)
+    assert p.time_average(r, "i(BR__D1)", t_from=0.08) == pytest.approx(
+        s["BR__D1"]["i_avg"], rel=1e-9)
     st = p.steady_state_stats(r, "BR__D1", t_from=0.08, kind="i")
     assert st.mean == pytest.approx(avg, rel=1e-12)
     raw = p.time_average(r.times, r.i("BR__D1"), t_from=0.08)

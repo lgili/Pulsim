@@ -117,9 +117,13 @@ def test_window_leaves_the_start_up_out_exact():
     """The test above on engine='exact', judged against the trace WITH each
     event's right limit: the stored row at a diode turn-on is its left
     limit, so a plain trapezoid of res.i draws the jump as a ramp to the
-    next row (-0.21 % on i_avg); over with_event_limits the time average is
-    the summary's i_avg (rel 1e-9, the tolerance of the release branch's
-    test_window_average_of_the_stored_trace_is_the_summary)."""
+    next row (-0.21 % on i_avg). The summary's i_avg is the result's own
+    average (``time_average(res, probe)``, which reads the stored interval
+    means: rel 1e-9, measured 2e-14). The line through with_event_limits
+    misses the curvature inside each exact step: 0.1610306 A against
+    0.1610263 A (rel 2.6e-5, 2026-12-18); the 0.1610263 is the oracle's,
+    C dv + int v/R over the window gives the pair 0.00644105325 C (summary
+    2 x 0.00322052666), pwl at dt = 1e-7 0.00322052665 C per diode."""
     b, res = _run_bridge("exact")
     run = _rows(b, res, conduction_specs=COND)["BR__D1"]
     win = _rows(b, res, conduction_specs=COND, t_from=0.08)["BR__D1"]
@@ -131,7 +135,9 @@ def test_window_leaves_the_start_up_out_exact():
     assert win["t_window_start"] == 0.08
     assert win["t_window_end"] == pytest.approx(0.1, abs=1e-15)
     assert win["i_avg"] == pytest.approx(
-        p.time_average(t, i, t_from=0.08), rel=1e-9, abs=1e-12)
+        p.time_average(res, "i(BR__D1)", t_from=0.08), rel=1e-9, abs=1e-12)
+    # the two-limit line: 2.6e-5 measured, banded at 1e-4
+    assert win["i_avg"] == pytest.approx(p.time_average(t, i, t_from=0.08), rel=1e-4)
 
 
 @pytest.mark.parametrize("engine", ["pwl", "auto"])
