@@ -906,7 +906,11 @@ def _warn_unlocated_edges(res):
       re-tries that failed, so the SDIRK stage 2 they were checking was
       kept (it may carry an overshoot of the diode mode change).
     """
-    c = getattr(res, "counters", None) or {}
+    # res.counters, not getattr(..., None) or {}: a pwl result always has the dict, and the
+    # 6 bytecodes saved pay for the right-limit check (test_simulate_overhead's pwl ceiling)
+    c = res.counters
+    if res.n_right_limit_fallbacks:
+        _warn_right_limit_fallbacks(res)
     n = c.get("unlocated_gate_steps", 0)
     if n:
         _planning.emit("unlocated_edges",
@@ -5442,8 +5446,6 @@ def _finalize(out, plan):
             stacklevel=3)
 
     _warn_newton_roundoff(res, "simulate()")
-    if res.n_right_limit_fallbacks:
-        _warn_right_limit_fallbacks(res)
     _warn_resolution(builder, res, dt)
     _warn_unlocated_edges(res)
     if on_impulse == "warn":
@@ -5645,7 +5647,7 @@ def _warn_right_limit_fallbacks(res) -> None:
         f"can miss the spike or jump. A floating capacitor island (tie it to "
         f"ground) and a cut inductor current at a Newton diode's node are known "
         f"causes; cross-check with engine='dsed' or a smaller dt.",
-        stacklevel=4)
+        stacklevel=5)
 
 
 def _set_run_info(res, engine: str, stats=None) -> None:
