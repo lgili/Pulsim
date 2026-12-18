@@ -209,3 +209,21 @@ def test_esdirk43_in_loop_recorder_window_reads_the_interval_means():
     per = r.recorded["w"].periods["v(d)"]
     k = len(per["avg"]) - 1
     assert per["avg"][k] == pytest.approx(r.avg("v(d)", per["t0"][k], per["t1"][k]), rel=1e-6)
+
+
+def test_esdirk43_in_loop_recorder_correction_is_never_silently_skipped():
+    # review 2026-12-17t: with store_every=2 the window stayed on the line (23.8250 V
+    # where res.avg reads 23.9994 V); a capacitor's i() (loop-only) stayed on the line
+    # with no word (its charge 1.10e-8 C for C·Δv 2.53e-8 C).
+    rec = p.Recorder("w", ["v(d)"], keep="none", windows=[(0.0, 4e-4)])
+    r, oracle = _run(engine="trbdf2", integrator="esdirk43", recorders=[rec], store_every=2)
+    got = r.recorded["w"].windows["v(d)"]["avg"][0]
+    assert got == pytest.approx(r.avg("v(d)"), rel=1e-6), (got, r.avg("v(d)"))
+    assert got == pytest.approx(oracle, rel=1e-6), (got, oracle)
+    b = _opencap()
+    fn = p.make_pwm_switch_fn(frequency=50e3, duty=0.3, switch_idx=0,
+                              num_switches=b.graph.num_switches)
+    rec = p.Recorder("c", ["v(d)", "i(Cp)"], keep="none", windows=[(0.0, 4e-4)])
+    with pytest.warns(RuntimeWarning, match=r"c:i\(Cp\)"):
+        p.simulate(b, 4e-4, switch_fn=fn, engine="trbdf2", integrator="esdirk43",
+                   recorders=[rec])

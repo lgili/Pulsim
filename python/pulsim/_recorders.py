@@ -1306,6 +1306,7 @@ def _loop_interval_means(res, recs) -> None:
     import dataclasses
     if getattr(res, "interval_means", None) is None:
         return
+    left = []   # (recorder, probe) still on the line: warned by name, never silent
     for r in recs:
         if not (r.windows or r.period):
             continue
@@ -1316,16 +1317,29 @@ def _loop_interval_means(res, recs) -> None:
                 a = record_result(res, one, stream=False)[r.name]
                 m = record_result(res, one, stream=False, flips=True)[r.name]
             except (UnsupportedError, ValueError):
+                left.append(f"{r.name}:{pr}")
                 continue
             for kind in ("windows", "periods"):
                 g, x, y = (getattr(o, kind)[pr] for o in (got, a, m))
                 if g["avg"].shape != x["avg"].shape:
+                    left.append(f"{r.name}:{pr}")
                     continue
+                # a decimated run's line is not the stored rows': there the window takes
+                # the stored pass with the means outright, what res.avg reads (store_every
+                # 2: 23.8250 -> 23.9994 V)
                 ok = np.abs(g["avg"] - x["avg"]) <= 1e-9 * np.abs(x["rms"])
                 for f in ("integral", "avg"):
-                    g[f] = np.where(ok, g[f] + (y[f] - x[f]), g[f])
+                    g[f] = np.where(ok, g[f] + (y[f] - x[f]), y[f])
                 g["rms"] = np.where(ok, np.sqrt(np.maximum(
-                    g["rms"] ** 2 + y["rms"] ** 2 - x["rms"] ** 2, 0.0)), g["rms"])
+                    g["rms"] ** 2 + y["rms"] ** 2 - x["rms"] ** 2, 0.0)), y["rms"])
+    if left:
+        import warnings
+        warnings.warn(
+            "esdirk43 in-loop recorders: the window / period statistics of "
+            f"{sorted(set(left))} read the straight line between steps (the stored pass "
+            "cannot read these probes, e.g. a capacitor's i() / p()), not the interval "
+            "means res.avg uses; read them from res instead",
+            RuntimeWarning, stacklevel=4)
 
 
 def _simulate_selected(simulate, kw: dict, sel, rest) -> Any:
