@@ -69,6 +69,7 @@
 #include <set>
 #include <span>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 namespace pulsim::sparse {
@@ -127,6 +128,8 @@ public:
     [[nodiscard]] bool analyze(const MatrixType& M) override {
         analyzed_   = false;
         factorized_ = false;
+        trail_ok_   = false;
+        k0_         = 0;
         l_col_ptr_.clear();
         l_row_idx_.clear();
         u_col_ptr_.clear();
@@ -168,6 +171,8 @@ public:
                 Pinv_col_[static_cast<std::size_t>(Pcol_[k])] = k;
             }
         }
+        // 2b. Trailing columns last (set_trailing_columns), in the order above otherwise.
+        partition_trailing_(adj);
 
         // 3. Elimination tree on the permuted symmetric structure.
         etree_parent_ = compute_etree_(adj);
@@ -254,157 +259,15 @@ public:
         pstack.assign(nz, Index{0});
         visit.assign(nz, Index{-1});
 
-        const Index*  Ap = M.outerIndexPtr();
-        const Index*  Ai = M.innerIndexPtr();
-        const Scalar* Ax = M.valuePtr();
+        trail_ok_ = false;
+        if (!eliminate_(M, 0)) return false;
 
-        constexpr Real PIVOT_TOL = Real{1e-14};
-
-        for (Index k = 0; k < n_; ++k) {
-            Index top = n_;   // xi[top..n) will hold the reach pattern
-
-            // ---- Step 1: scatter + DFS reach ------------------------
-            const Index orig_col = Pcol_[static_cast<std::size_t>(k)];
-            for (Index p = Ap[orig_col]; p < Ap[orig_col + 1]; ++p) {
-                const Index r0 = Ai[p];
-                x[static_cast<std::size_t>(r0)] = Ax[p];
-                if (visit[static_cast<std::size_t>(r0)] == k) continue;
-                // Iterative DFS from r0 over the partially-built L.
-                Index head = 0;
-                rstack[0] = r0;
-                while (head >= 0) {
-                    const Index r = rstack[static_cast<std::size_t>(head)];
-                    const Index j = pinv[static_cast<std::size_t>(r)];
-                    if (visit[static_cast<std::size_t>(r)] != k) {
-                        visit[static_cast<std::size_t>(r)] = k;
-                        pstack[static_cast<std::size_t>(head)] =
-                            (j < 0) ? Index{0}
-                                     : l_col_ptr_[static_cast<std::size_t>(j)];
-                    }
-                    bool done = true;
-                    if (j >= 0) {
-                        const Index pend =
-                            l_col_ptr_[static_cast<std::size_t>(j + 1)];
-                        for (Index q = pstack[static_cast<std::size_t>(head)];
-                             q < pend; ++q) {
-                            const Index rr =
-                                l_row_idx_[static_cast<std::size_t>(q)];
-                            if (visit[static_cast<std::size_t>(rr)] != k) {
-                                pstack[static_cast<std::size_t>(head)] = q + 1;
-                                ++head;
-                                rstack[static_cast<std::size_t>(head)] = rr;
-                                done = false;
-                                break;
-                            }
-                        }
-                    }
-                    if (done) {
-                        xi[static_cast<std::size_t>(--top)] = r;
-                        --head;
-                    }
-                }
-            }
-
-            // ---- Step 2: sparse elimination in topological order ----
-            for (Index p = top; p < n_; ++p) {
-                const Index r = xi[static_cast<std::size_t>(p)];
-                const Index j = pinv[static_cast<std::size_t>(r)];
-                if (j < 0) continue;              // un-pivoted row: leaf
-                const Scalar xj = x[static_cast<std::size_t>(r)];
-                if (xj == Scalar{0}) continue;
-                for (Index q = l_col_ptr_[static_cast<std::size_t>(j)];
-                     q < l_col_ptr_[static_cast<std::size_t>(j + 1)]; ++q) {
-                    x[static_cast<std::size_t>(
-                        l_row_idx_[static_cast<std::size_t>(q)])] -=
-                        l_values_[static_cast<std::size_t>(q)] * xj;
-                }
-            }
-
-            // ---- Step 3: pivot among un-pivoted pattern rows --------
-            Index ipiv    = Index{-1};
-            Real  max_abs = Real{0};
-            for (Index p = top; p < n_; ++p) {
-                const Index r = xi[static_cast<std::size_t>(p)];
-                if (pinv[static_cast<std::size_t>(r)] >= 0) continue;
-                const Real a = std::abs(x[static_cast<std::size_t>(r)]);
-                if (a > max_abs ||
-                    (a == max_abs && ipiv >= 0 &&
-                     (r == orig_col || (ipiv != orig_col && r < ipiv)))) {
-                    max_abs = a;
-                    ipiv    = r;
-                }
-            }
-            // Diagonal preference on exact ties handled above; plain
-            // largest-magnitude otherwise (matches the historical
-            // pivoting criterion).
-            if (ipiv < 0 || max_abs < PIVOT_TOL) {
-                numeric_singular_ = true;
-                // v2.0 Phase 1 (audit finding
-                // `singular-errors-dont-name-the-node`): remember
-                // WHERE it failed so the caller can name the node or
-                // device instead of only printing a mask bitstring.
-                //
-                // Both indices are ALREADY in ORIGINAL matrix space:
-                // `orig_col = Pcol_[k]` was resolved at the top of
-                // this k-loop, and the sparse workspace / reach stack
-                // are indexed by original row id (see the workspace
-                // comment above), so `ipiv` needs NO permutation.
-                // Do NOT map either through Prow_/Pinv_row_ — those
-                // are only partially written at this point (Pinv_row_
-                // is rebuilt after the loop) and would name the wrong
-                // unknown.
-                singular_column_ = orig_col;
-                singular_row_    = ipiv;   // -1 = no candidate at all
-                singular_pivot_magnitude_ = max_abs;
-                // Clear workspace for a clean retry after refactor.
-                for (Index p = top; p < n_; ++p) {
-                    x[static_cast<std::size_t>(
-                        xi[static_cast<std::size_t>(p)])] = Scalar{0};
-                }
-                return false;
-            }
-            const Scalar pivot     = x[static_cast<std::size_t>(ipiv)];
-            const Scalar inv_pivot = Scalar{1} / pivot;
-
-            // ---- Step 4: harvest U(:,k) and L(:,k) ------------------
-            for (Index p = top; p < n_; ++p) {
-                const Index r = xi[static_cast<std::size_t>(p)];
-                const Index j = pinv[static_cast<std::size_t>(r)];
-                const Scalar xr = x[static_cast<std::size_t>(r)];
-                if (j >= 0) {
-                    // already pivotal → U entry at pivotal row j
-                    if (xr != Scalar{0}) {
-                        u_row_idx_.push_back(j);
-                        u_values_.push_back(xr);
-                    }
-                } else if (r != ipiv) {
-                    // stays below the diagonal → L entry (ORIGINAL row
-                    // id for now; relabelled after the k-loop)
-                    if (xr != Scalar{0}) {
-                        l_row_idx_.push_back(r);
-                        l_values_.push_back(xr * inv_pivot);
-                    }
-                }
-                x[static_cast<std::size_t>(r)] = Scalar{0};  // clear
-            }
-            // U's diagonal entry is stored LAST (solve() relies on it),
-            // and the above-diagonal entries are sorted ascending for
-            // deterministic storage.
-            {
-                const auto ub =
-                    static_cast<std::size_t>(u_col_ptr_[nzk_(k)]);
-                sort_col_pairs_(u_row_idx_, u_values_, ub,
-                                 u_row_idx_.size());
-            }
-            u_row_idx_.push_back(k);
-            u_values_.push_back(pivot);
-            u_col_ptr_[static_cast<std::size_t>(k + 1)] =
-                static_cast<Index>(u_row_idx_.size());
-            l_col_ptr_[static_cast<std::size_t>(k + 1)] =
-                static_cast<Index>(l_row_idx_.size());
-
-            pinv[static_cast<std::size_t>(ipiv)] = k;
-            Prow_[static_cast<std::size_t>(k)]   = ipiv;
+        // Trailing mode: keep the leading columns' L as the loop left it (original row ids,
+        // push order) for refactor_trailing, which must replay the loop on the same arrays.
+        if (k0_ < n_) {
+            const auto qe = static_cast<std::size_t>(l_col_ptr_[nzk_(k0_)]);
+            l_pre_row_.assign(l_row_idx_.begin(), l_row_idx_.begin() + qe);
+            l_pre_val_.assign(l_values_.begin(), l_values_.begin() + qe);
         }
 
         // ---- Final pass: relabel L rows original → pivotal and sort.
@@ -427,6 +290,74 @@ public:
                 Prow_[static_cast<std::size_t>(i)])] = i;
         }
 
+        if (k0_ < n_) {
+            // Leading columns' entries in rows pivoted at >= k0_ sit at each column's end
+            // (sorted pivotal ids): the only labels a trailing refactor can change.
+            tail_rng_.clear();
+            for (Index k = 0; k < k0_; ++k) {
+                const Index b = l_col_ptr_[nzk_(k)];
+                Index q = l_col_ptr_[nzk_(k + 1)];
+                const Index e = q;
+                while (q > b && l_row_idx_[static_cast<std::size_t>(q - 1)] >= k0_) --q;
+                if (q < e) tail_rng_.push_back({q, e});
+            }
+            trail_ok_ = true;
+        }
+        factorized_ = true;
+        return true;
+    }
+
+    void set_trailing_columns(std::span<const Index> cols) override {
+        trailing_.assign(cols.begin(), cols.end());
+    }
+    [[nodiscard]] bool trailing_active() const noexcept override {
+        return analyzed_ && k0_ < n_;
+    }
+
+    /// Redo columns k0_..n-1 of the last factorisation for `M`, whose leading columns
+    /// (positions < k0_) must hold the values last factorised. Left-looking LU: the leading
+    /// columns of L, U and their pivots depend on the leading columns of M only, so this
+    /// replays factorize's loop from k0_ on the same arrays (l_pre_*: the loop's own
+    /// order) and gives factorize(M)'s factor bit for bit.
+    [[nodiscard]] bool refactor_trailing(const MatrixType& M) override {
+        if (!trail_ok_ || !factorized_ || M.rows() != n_ || M.cols() != n_) return false;
+        trail_ok_         = false;   // restored only by a completed refactor
+        factorized_       = false;
+        numeric_singular_ = false;
+        singular_column_  = kInvalidIndex;
+        singular_row_     = kInvalidIndex;
+        singular_pivot_magnitude_ = Real{0};
+        const auto nz = static_cast<std::size_t>(n_);
+        const auto t0 = static_cast<std::size_t>(k0_);
+        auto& pinv = fw_pinv_;
+        old_tail_.assign(Prow_.begin() + static_cast<std::ptrdiff_t>(t0), Prow_.end());
+        for (const Index r : old_tail_) pinv[static_cast<std::size_t>(r)] = Index{-1};
+        fw_visit_.assign(nz, Index{-1});   // stamps k >= k0_ of the last loop are stale
+        l_row_idx_.resize(static_cast<std::size_t>(l_col_ptr_[t0]));
+        l_values_.resize(l_row_idx_.size());
+        u_row_idx_.resize(static_cast<std::size_t>(u_col_ptr_[t0]));
+        u_values_.resize(u_row_idx_.size());
+        if (!eliminate_(M, k0_)) return false;
+        // Final pass, as factorize's: the new columns whole, the leading columns' tails.
+        for (auto q = static_cast<std::size_t>(l_col_ptr_[t0]); q < l_row_idx_.size(); ++q) {
+            l_row_idx_[q] = pinv[static_cast<std::size_t>(l_row_idx_[q])];
+        }
+        for (Index k = k0_; k < n_; ++k) {
+            sort_col_pairs_(l_row_idx_, l_values_, static_cast<std::size_t>(l_col_ptr_[nzk_(k)]),
+                            static_cast<std::size_t>(l_col_ptr_[nzk_(k + 1)]));
+        }
+        for (const auto& [b, e] : tail_rng_) {
+            for (Index q = b; q < e; ++q) {
+                auto& r = l_row_idx_[static_cast<std::size_t>(q)];
+                r = pinv[static_cast<std::size_t>(old_tail_[static_cast<std::size_t>(r - k0_)])];
+            }
+            sort_col_pairs_(l_row_idx_, l_values_, static_cast<std::size_t>(b),
+                            static_cast<std::size_t>(e));
+        }
+        for (Index i = k0_; i < n_; ++i) {
+            Pinv_row_[static_cast<std::size_t>(Prow_[nzk_(i)])] = i;
+        }
+        trail_ok_   = true;
         factorized_ = true;
         return true;
     }
@@ -523,6 +454,8 @@ public:
             return false;
         }
         n_ = static_cast<Index>(n);
+        trail_ok_     = false;
+        k0_           = n_;   // a shared analysis has no trailing columns
         Pcol_         = sym.col_perm;
         Pinv_col_     = sym.col_perm_inv;
         etree_parent_ = sym.etree;
@@ -536,6 +469,253 @@ public:
     }
 
 private:
+    /// The Gilbert-Peierls column loop of `factorize`, from column `kb` on. Columns
+    /// below `kb` are read from `l_pre_row_` / `l_pre_val_` (refactor_trailing: the loop's
+    /// own arrays of the last factorisation), so the loop is the full one's, step for step.
+    /// False on a singular pivot (singular_* set, workspace cleared).
+    [[nodiscard]] bool eliminate_(const MatrixType& M, const Index kb) {
+        auto& pinv   = fw_pinv_;
+        auto& x      = fw_x_;
+        auto& xi     = fw_xi_;
+        auto& rstack = fw_rstack_;
+        auto& pstack = fw_pstack_;
+        auto& visit  = fw_visit_;
+        const Index*  Ap = M.outerIndexPtr();
+        const Index*  Ai = M.innerIndexPtr();
+        const Scalar* Ax = M.valuePtr();
+        constexpr Real PIVOT_TOL = Real{1e-14};
+
+        for (Index k = kb; k < n_; ++k) {
+            Index top = n_;   // xi[top..n) will hold the reach pattern
+
+            // ---- Step 1: scatter + DFS reach ------------------------
+            const Index orig_col = Pcol_[static_cast<std::size_t>(k)];
+            for (Index p = Ap[orig_col]; p < Ap[orig_col + 1]; ++p) {
+                const Index r0 = Ai[p];
+                x[static_cast<std::size_t>(r0)] = Ax[p];
+                if (visit[static_cast<std::size_t>(r0)] == k) continue;
+                // Iterative DFS from r0 over the partially-built L.
+                Index head = 0;
+                rstack[0] = r0;
+                while (head >= 0) {
+                    const Index r = rstack[static_cast<std::size_t>(head)];
+                    const Index j = pinv[static_cast<std::size_t>(r)];
+                    if (visit[static_cast<std::size_t>(r)] != k) {
+                        visit[static_cast<std::size_t>(r)] = k;
+                        pstack[static_cast<std::size_t>(head)] =
+                            (j < 0) ? Index{0}
+                                     : l_col_ptr_[static_cast<std::size_t>(j)];
+                    }
+                    bool done = true;
+                    if (j >= 0) {
+                        const Index* lrow = j < kb ? l_pre_row_.data() : l_row_idx_.data();
+                        const Index pend =
+                            l_col_ptr_[static_cast<std::size_t>(j + 1)];
+                        for (Index q = pstack[static_cast<std::size_t>(head)];
+                             q < pend; ++q) {
+                            const Index rr =
+                                lrow[static_cast<std::size_t>(q)];
+                            if (visit[static_cast<std::size_t>(rr)] != k) {
+                                pstack[static_cast<std::size_t>(head)] = q + 1;
+                                ++head;
+                                rstack[static_cast<std::size_t>(head)] = rr;
+                                done = false;
+                                break;
+                            }
+                        }
+                    }
+                    if (done) {
+                        xi[static_cast<std::size_t>(--top)] = r;
+                        --head;
+                    }
+                }
+            }
+
+            // ---- Step 2: sparse elimination in topological order ----
+            for (Index p = top; p < n_; ++p) {
+                const Index r = xi[static_cast<std::size_t>(p)];
+                const Index j = pinv[static_cast<std::size_t>(r)];
+                if (j < 0) continue;              // un-pivoted row: leaf
+                const Scalar xj = x[static_cast<std::size_t>(r)];
+                if (xj == Scalar{0}) continue;
+                const Index*  lrow = j < kb ? l_pre_row_.data() : l_row_idx_.data();
+                const Scalar* lval = j < kb ? l_pre_val_.data() : l_values_.data();
+                for (Index q = l_col_ptr_[static_cast<std::size_t>(j)];
+                     q < l_col_ptr_[static_cast<std::size_t>(j + 1)]; ++q) {
+                    x[static_cast<std::size_t>(
+                        lrow[static_cast<std::size_t>(q)])] -=
+                        lval[static_cast<std::size_t>(q)] * xj;
+                }
+            }
+
+            // ---- Step 3: pivot among un-pivoted pattern rows --------
+            Index ipiv    = Index{-1};
+            Real  max_abs = Real{0};
+            for (Index p = top; p < n_; ++p) {
+                const Index r = xi[static_cast<std::size_t>(p)];
+                if (pinv[static_cast<std::size_t>(r)] >= 0) continue;
+                const Real a = std::abs(x[static_cast<std::size_t>(r)]);
+                if (a > max_abs ||
+                    (a == max_abs && ipiv >= 0 &&
+                     (r == orig_col || (ipiv != orig_col && r < ipiv)))) {
+                    max_abs = a;
+                    ipiv    = r;
+                }
+            }
+            // Diagonal preference on exact ties handled above; plain
+            // largest-magnitude otherwise (matches the historical
+            // pivoting criterion).
+            if (ipiv < 0 || max_abs < PIVOT_TOL) {
+                numeric_singular_ = true;
+                // v2.0 Phase 1 (audit finding
+                // `singular-errors-dont-name-the-node`): remember
+                // WHERE it failed so the caller can name the node or
+                // device instead of only printing a mask bitstring.
+                //
+                // Both indices are ALREADY in ORIGINAL matrix space:
+                // `orig_col = Pcol_[k]` was resolved at the top of
+                // this k-loop, and the sparse workspace / reach stack
+                // are indexed by original row id (see the workspace
+                // comment above), so `ipiv` needs NO permutation.
+                // Do NOT map either through Prow_/Pinv_row_ — those
+                // are only partially written at this point (Pinv_row_
+                // is rebuilt after the loop) and would name the wrong
+                // unknown.
+                singular_column_ = orig_col;
+                singular_row_    = ipiv;   // -1 = no candidate at all
+                singular_pivot_magnitude_ = max_abs;
+                // Clear workspace for a clean retry after refactor.
+                for (Index p = top; p < n_; ++p) {
+                    x[static_cast<std::size_t>(
+                        xi[static_cast<std::size_t>(p)])] = Scalar{0};
+                }
+                return false;
+            }
+            const Scalar pivot     = x[static_cast<std::size_t>(ipiv)];
+            const Scalar inv_pivot = Scalar{1} / pivot;
+
+            // ---- Step 4: harvest U(:,k) and L(:,k) ------------------
+            for (Index p = top; p < n_; ++p) {
+                const Index r = xi[static_cast<std::size_t>(p)];
+                const Index j = pinv[static_cast<std::size_t>(r)];
+                const Scalar xr = x[static_cast<std::size_t>(r)];
+                if (j >= 0) {
+                    // already pivotal → U entry at pivotal row j
+                    if (xr != Scalar{0}) {
+                        u_row_idx_.push_back(j);
+                        u_values_.push_back(xr);
+                    }
+                } else if (r != ipiv) {
+                    // stays below the diagonal → L entry (ORIGINAL row
+                    // id for now; relabelled after the k-loop)
+                    if (xr != Scalar{0}) {
+                        l_row_idx_.push_back(r);
+                        l_values_.push_back(xr * inv_pivot);
+                    }
+                }
+                x[static_cast<std::size_t>(r)] = Scalar{0};  // clear
+            }
+            // U's diagonal entry is stored LAST (solve() relies on it),
+            // and the above-diagonal entries are sorted ascending for
+            // deterministic storage.
+            {
+                const auto ub =
+                    static_cast<std::size_t>(u_col_ptr_[nzk_(k)]);
+                sort_col_pairs_(u_row_idx_, u_values_, ub,
+                                 u_row_idx_.size());
+            }
+            u_row_idx_.push_back(k);
+            u_values_.push_back(pivot);
+            u_col_ptr_[static_cast<std::size_t>(k + 1)] =
+                static_cast<Index>(u_row_idx_.size());
+            l_col_ptr_[static_cast<std::size_t>(k + 1)] =
+                static_cast<Index>(l_row_idx_.size());
+
+            pinv[static_cast<std::size_t>(ipiv)] = k;
+            Prow_[static_cast<std::size_t>(k)]   = ipiv;
+        }
+
+        return true;
+    }
+
+    /// analyze(): put `trailing_` last. Two leading orders are tried: the fill-reducing
+    /// order above (stable partition), and the same columns by descending graph distance
+    /// from the trailing set (ties: the order above), which keeps the trailing columns'
+    /// etree reach short where the first one eliminates toward them from both sides (a
+    /// ladder: ~n/2 columns per refactor_trailing). Kept: the smaller reach whose symbolic
+    /// fill is within 1.2x of the unconstrained order's; neither -> trailing mode off
+    /// (k0_ = n_; also when unset, invalid, or more than half the columns).
+    void partition_trailing_(const std::vector<std::vector<Index>>& adj) {
+        k0_ = n_;
+        const auto m = static_cast<Index>(trailing_.size());
+        // Below 32 unknowns a full factorisation costs about what the bookkeeping of a
+        // trailing one does, and the reordering would only move rounding (the small Newton
+        // circuits whose stalls and aborts are decided at round-off keep their order).
+        constexpr Index kMinN = 32;
+        if (m == 0 || 2 * m > n_ || n_ < kMinN) return;
+        const auto nz = static_cast<std::size_t>(n_);
+        std::vector<Index> level(nz, Index{-1});
+        std::vector<Index> bfs;
+        for (const Index c : trailing_) {
+            if (c < 0 || c >= n_ || level[static_cast<std::size_t>(c)] >= 0) return;
+            level[static_cast<std::size_t>(c)] = 0;
+            bfs.push_back(c);
+        }
+        for (std::size_t h = 0; h < bfs.size(); ++h) {
+            for (const Index v : adj[static_cast<std::size_t>(bfs[h])]) {
+                if (level[static_cast<std::size_t>(v)] < 0) {
+                    level[static_cast<std::size_t>(v)] = level[static_cast<std::size_t>(bfs[h])] + 1;
+                    bfs.push_back(v);
+                }
+            }
+        }
+        const auto fill_reach = [&](const std::vector<Index>& order, Index k0) {
+            Pcol_ = order;
+            for (Index k = 0; k < n_; ++k) Pinv_col_[static_cast<std::size_t>(Pcol_[nzk_(k)])] = k;
+            etree_parent_ = compute_etree_(adj);
+            compute_symbolic_pattern_(adj);
+            const auto fill = static_cast<double>(l_row_idx_.size() + u_row_idx_.size());
+            Index reach = 0;
+            std::vector<char> in(nz, 0);
+            for (const Index c : trailing_) {
+                for (const Index v : adj[static_cast<std::size_t>(c)]) {
+                    for (Index i = Pinv_col_[static_cast<std::size_t>(v)]; i >= 0 && i < k0 && !in[nzk_(i)];
+                         i = etree_parent_[nzk_(i)]) {
+                        in[nzk_(i)] = 1;
+                        ++reach;
+                    }
+                }
+            }
+            return std::pair<double, Index>{fill, reach};
+        };
+        const std::vector<Index> base = Pcol_;
+        const Index k0 = n_ - m;
+        const double fill0 = fill_reach(base, n_).first;
+        std::vector<Index> a = base;
+        std::stable_partition(a.begin(), a.end(),
+                              [&](Index c) { return level[static_cast<std::size_t>(c)] != 0; });
+        std::vector<Index> b = a;   // unreachable columns (level -1) first, then far to near
+        std::stable_sort(b.begin(), b.begin() + k0, [&](Index x, Index y) {
+            const Index lx = level[static_cast<std::size_t>(x)], ly = level[static_cast<std::size_t>(y)];
+            return (lx < 0 ? std::numeric_limits<Index>::max() : lx)
+                 > (ly < 0 ? std::numeric_limits<Index>::max() : ly);
+        });
+        const auto [fa, ra] = fill_reach(a, k0);
+        const auto [fb, rb] = fill_reach(b, k0);
+        const bool ok_a = fa <= 1.2 * fill0, ok_b = fb <= 1.2 * fill0;
+        if (ok_b && (!ok_a || rb < ra)) {
+            Pcol_ = std::move(b);
+        } else if (ok_a) {
+            Pcol_ = std::move(a);
+        } else {
+            Pcol_ = base;
+            for (Index k = 0; k < n_; ++k) Pinv_col_[static_cast<std::size_t>(Pcol_[nzk_(k)])] = k;
+            return;
+        }
+        for (Index k = 0; k < n_; ++k) Pinv_col_[static_cast<std::size_t>(Pcol_[nzk_(k)])] = k;
+        k0_ = k0;
+    }
+
     // Thread-local solve workspace (v2.0 Phase 1, audit finding
     // `per-step-heap-allocations`; review ZA-1: an instance member
     // corrupted concurrent same-cache solves).
@@ -634,6 +814,7 @@ public:
     [[nodiscard]] bool partial_refactor(
         const MatrixType& new_M,
         std::span<const Index> changed_cols) override {
+        trail_ok_ = false;   // rewrites L/U in place: refactor_trailing's arrays go stale
         if (!factorized_) {
             return false;  // need a prior factor to refactor over
         }
@@ -1410,6 +1591,17 @@ private:
     std::vector<Index>  fw_pinv_, fw_xi_, fw_rstack_, fw_pstack_, fw_visit_;
     std::vector<Scalar> fw_x_;
     std::vector<char>   fw_in_pattern_;   // partial_refactor's marker
+
+    // Trailing mode (set_trailing_columns / refactor_trailing). k0_: first trailing
+    // position (n_ = off); l_pre_*: leading columns' L in the loop's order and labels;
+    // tail_rng_: leading-column L ranges in rows pivoted at >= k0_; old_tail_: scratch.
+    std::vector<Index>  trailing_;
+    Index               k0_ = 0;
+    bool                trail_ok_ = false;
+    std::vector<Index>  l_pre_row_;
+    std::vector<Scalar> l_pre_val_;
+    std::vector<std::pair<Index, Index>> tail_rng_;
+    std::vector<Index>  old_tail_;
 
     bool analyzed_         = false;
     bool factorized_       = false;

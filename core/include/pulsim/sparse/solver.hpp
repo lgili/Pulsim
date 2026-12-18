@@ -229,6 +229,19 @@ public:
         rhs = -(a + c);
         solve(rhs, x);
     }
+
+    /// Newton speed plan item 6 (update-newton-persistent-solver 5.3): order these ORIGINAL
+    /// columns last at the next `analyze` (a stable partition of the fill-reducing order), so
+    /// `refactor_trailing` can redo only them. Default: ignored.
+    virtual void set_trailing_columns([[maybe_unused]] std::span<const Index> cols) {}
+    /// Did the last `analyze` put the trailing columns last? Default: no.
+    [[nodiscard]] virtual bool trailing_active() const noexcept { return false; }
+    /// Refactorise `M` when only its trailing columns' values changed since the last
+    /// successful factorisation: bit for bit what `factorize(M)` would produce. False (and
+    /// the factor invalid) when not possible or on a singular pivot: call `factorize`.
+    [[nodiscard]] virtual bool refactor_trailing([[maybe_unused]] const MatrixType& M) {
+        return false;
+    }
 };
 
 // Backward-compat alias: every Layer 1-9 consumer that uses

@@ -90,6 +90,7 @@ struct NewtonWorkspace {
     std::uint64_t analyses       = 0;   // symbolic analyses (plain path)
     std::uint64_t factorizations = 0;   // numeric factorisations (plain path)
     std::uint64_t factor_skips   = 0;   // factorisations skipped: same bits as the last one
+    std::uint64_t partial_refactors = 0;   // only the device (trailing) columns redone
     std::uint64_t lm_attempts    = 0;   // LM factorisation attempts
     std::uint64_t lm_floor_accepts = 0; // LM solves accepted at their floor (see NewtonCounters)
     std::uint64_t lm_plain_retakes = 0; // requested-LM solves a plain retake finished
@@ -103,6 +104,7 @@ struct NewtonWorkspace {
         c.analyses = analyses;
         c.factorizations = factorizations;
         c.factor_skips = factor_skips;
+        c.partial_refactors = partial_refactors;
         c.lm_attempts = lm_attempts;
         c.lm_floor_accepts = lm_floor_accepts;
         c.lm_plain_retakes = lm_plain_retakes;
@@ -140,11 +142,38 @@ struct NewtonWorkspace {
             ++factor_skips;
             return true;
         }
+        // Only the device columns changed (pwl: same mask and dt): redo those columns of
+        // the factor, bit for bit factorize's (speed plan item 6, B2).
+        if (fact_ok_ && fact_solver_ == solver.get() && fact_vals_.size() == nnz
+            && !trail_rng_.empty() && leading_same_(A) && solver->refactor_trailing(A)) {
+            ++partial_refactors;
+            for (const auto& [b, e] : trail_rng_) {
+                std::copy(A.valuePtr() + b, A.valuePtr() + e, fact_vals_.data() + b);
+            }
+            return true;
+        }
         ++factorizations;
         fact_ok_ = solver->factorize(A);
         fact_solver_ = solver.get();
         if (fact_ok_) fact_vals_.assign(A.valuePtr(), A.valuePtr() + nnz);
         return fact_ok_;
+    }
+    /// Analyse `A` (= L + N) with N's columns ordered last (B1), so `factorize_or_reuse`
+    /// can redo only them while L's values hold.
+    [[nodiscard]] bool analyze(const sparse::Matrix& A, const sparse::Matrix& N) {
+        trail_cols_.clear();
+        for (Index c = 0; c < N.outerSize(); ++c) {
+            if (N.outerIndexPtr()[c + 1] > N.outerIndexPtr()[c]) trail_cols_.push_back(c);
+        }
+        solver->set_trailing_columns(trail_cols_);
+        trail_rng_.clear();
+        if (!solver->analyze(A)) return false;
+        if (solver->trailing_active()) {
+            for (const Index c : trail_cols_) {
+                trail_rng_.push_back({A.outerIndexPtr()[c], A.outerIndexPtr()[c + 1]});
+            }
+        }
+        return true;
     }
     /// A new solver (analysis) was made: its factor is not the remembered one.
     void forget_factor() { fact_ok_ = false; }
@@ -190,6 +219,20 @@ private:
     bool fact_ok_ = false;
     const sparse::DirectSolver* fact_solver_ = nullptr;
     std::vector<Real> fact_vals_;
+    std::vector<Index> trail_cols_;                    // N's columns, ordered last
+    std::vector<std::pair<Index, Index>> trail_rng_;   // their value ranges in J
+    // Every value outside the trailing columns equals the last factorised one.
+    bool leading_same_(const sparse::Matrix& A) const {
+        const Real* a = A.valuePtr();
+        Index p = 0;
+        for (const auto& [b, e] : trail_rng_) {
+            if (std::memcmp(fact_vals_.data() + p, a + p, static_cast<std::size_t>(b - p) * sizeof(Real)) != 0)
+                return false;
+            p = e;
+        }
+        const auto nnz = static_cast<Index>(fact_vals_.size());
+        return std::memcmp(fact_vals_.data() + p, a + p, static_cast<std::size_t>(nnz - p) * sizeof(Real)) == 0;
+    }
     std::vector<Index> l_outer_, l_inner_, n_outer_, n_inner_, l2j_, n2j_;
 
     static bool same_pattern_(const sparse::Matrix& A,
@@ -444,7 +487,7 @@ inline bool newton_direct_form_iterate(
             w.solver = sparse::make_default_solver(n, w.backend);
             w.forget_factor();
             ++w.analyses;
-            if (!w.solver->analyze(w.J)) break;
+            if (!w.analyze(w.J, J_nl)) break;
         }
         // the tie node's diagonal is in J's pattern: the tie resistor stamps it
         if (tie != nullptr) {
@@ -977,7 +1020,7 @@ inline void solve_with_newton_in_place(
                 w.solver = sparse::make_default_solver(n, w.backend);
                 w.forget_factor();
                 ++w.analyses;
-                const bool analyzed = w.solver->analyze(J_combined);
+                const bool analyzed = w.analyze(J_combined, J_nl);
                 if (!analyzed && enable_lm) {
                     w.solver.reset();          // a finishing step: LM keeps it
                     lm_finish_failed = true;
