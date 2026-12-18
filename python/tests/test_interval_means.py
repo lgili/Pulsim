@@ -293,21 +293,18 @@ def test_esdirk43_readings_match_dsed_where_interval_means_are_missing(ref, volt
         assert _e(be, re, dev) == pytest.approx(_e(bd, rd, dev), rel=_LOSS_BAND), dev
 
 
-# Windowed loss summaries (t_from / t_to) on esdirk43 do NOT take the interval means: they
-# integrate the line between stored rows (O(h^2)), whether or not the window's edges fall in
-# an uncovered interval (same numbers with edges inside covered intervals). Measured
-# 2026-12-18, window 0.3..0.8 t_end, esdirk43 default vs dsed: diode_rectifier D1 -2.79e-2
-# (worst), ACF S_clamp -2.40e-2, D_rect -4.35e-3, S_main -3.95e-3; at rtol 1e-7 -5.0e-3 /
-# -2.6e-3; D1 at rtol 1e-10 -1.9e-4 (trbdf2 rtol 1e-10 +2.5e-5, pwl dt 1e-8 +3.8e-4: dsed is
-# the right value). Whole-run summaries read 100-500x closer (above). Pinned so it cannot
-# grow; band K = 1.5 x the worst.
+# Windowed loss summaries (t_from / t_to) on esdirk43 take the steps' own means since wave 36
+# (a369f96c); before, they integrated the line between stored rows and read a diode up to
+# 2.79e-2 low (diode_rectifier D1, window 0.3..0.8 t_end, against dsed). Measured 2026-12-18
+# on the same window, esdirk43 default vs dsed: D1 +1.72e-4 (worst), ACF S_clamp -1.41e-4,
+# D_fw +5.4e-5, Rload -4.5e-5. Band = the whole-run band above (4.4 x the worst).
 @pytest.mark.parametrize("ref,devices", [
     ("active_clamp_forward", ["S_main", "S_clamp", "D_rect", "D_fw", "Rload"]),
     ("diode_rectifier", ["D1", "Rload"]),
 ])
-def test_esdirk43_windowed_loss_summary_keeps_the_line(ref, devices):
+def test_esdirk43_windowed_loss_summary_matches_dsed(ref, devices):
     t_end, ((be, re), (bd, rd)) = _bench_pair(ref)
     w = dict(t_from=0.3 * t_end, t_to=0.8 * t_end)
     for dev in devices:
         assert _e(be, re, dev, **w) == pytest.approx(_e(bd, rd, dev, **w),
-                                                     rel=1.5 * 2.79e-2), dev
+                                                     rel=_LOSS_BAND), dev

@@ -1235,3 +1235,25 @@ up and a window from 20 ms reads the diodes' charge about 12 % above `dsed` (the
 right for that v_C: KCL closes to 1e-3). Nominal values take every recharge. Measured
 2026-12-18.
 
+## Forward converter without a reset path: pwl device losses
+
+On `pwl`, a circuit where an inductor current is forced through a switch's or diode's
+off-conductance (no clamp, reset winding or snubber: a megavolt spike decaying in L*g_off)
+books that cut's energy whole to the switch. The total is right only when dt is >= ~50x or
+<= ~0.1x that time constant, and the split between devices only at the fine end. On the
+benchmarks' `forward_converter` (L_m g_off = 2e-10 s) at dt 1e-7..2e-8 the total is right
+(8.176 W) but the rectifier's 1.12 W is booked to the switch; at dt 4e-9, 2.17 W of 8.18 W
+(27 %) is missing. Voltages and currents are right at every dt, and buck, boost and the
+unclamped flyback with the same devices close their balance. 3.1.0 behaves the same. The
+impulse-energy warning says so. Add the reset path, clamp or snubber, or read losses from
+`engine='trbdf2'` (balance closed to 1e-3 W at default tolerance). Measured 2026-12-18.
+
+## Round-off-decided refusals (measured 2026-12-18)
+
+- `pwl` on the hysteretic-primary full bridge at dt 1 ns refuses on 16 of 24 round-off draws
+  (the consistent restart cannot carry a Jiles-Atherton core's flux jump); 4 ns and 2 ns run
+  on every draw. No other engine runs this circuit, so its step error is known only by
+  extrapolation (2.6e-4 V at 4 ns).
+- `dsed` on `active_clamp_forward` refuses on 20 of 61 round-off draws
+  (`DiodeModeInconsistentError`, D_fw ON at -11.5 mA at 0.639 ms); nominal values run.
+
