@@ -2341,15 +2341,26 @@ def test_f_y_7_the_start_record_points_at_each_engines_first_post_pulse_row():
             assert (k, t[k]) == (0, rec.t)
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "OPEN, release finding F-Y-7 (re-measured 2026-12-02, release defaults explicit): pwl's "
-    "start record names no device (it names only switches / Newton devices at the dominant "
-    "state's terminals; the exact engine names the loop's constraint devices, ['V0']) and its "
-    "lambda has the opposite sign (pwl: the charge moved INTO the dominant state, -6e-6 C, as "
-    "the exact engine's own event-projection records; the exact engine's constraint record "
-    "signs it along the constraint, +6e-6 C)"))
-def test_f_y_7_the_start_record_names_the_source_and_agrees_on_the_sign():
-    """Release finding F-Y-7, the devices and the sign (see the sample test above)."""
-    (_, a), (_, e) = _f_y_7_runs()
-    assert a.devices == ["V0"] == e.devices
-    assert np.sign(a.lambda_) == np.sign(e.lambda_)
+def test_f_y_7_the_start_record_names_the_source_and_agrees_on_the_signed_charge():
+    """Release finding F-Y-7, the devices and the sign (see the sample test above).
+
+    Measured 2026-12-18: both engines name ['V0'] and book `charges` +6e-6 C through V0
+    from a to b (C1 -> C2, the physical direction). `lambda_` alone is NOT comparable:
+    its sign is fixed only together with the dependency row K of the documented
+    projection (solver/result.hpp: x+ = x- - M^-1 K^T lambda, dW = lambda (K x- - d)/2),
+    and the record does not expose K. The exact engine orients K along V0 (K x- = +8 V,
+    lambda +6e-6); pwl orients it +1 on its dominant state C2 (K x- = -8 V, lambda
+    -6e-6). Both satisfy the formula. What is fixed is K^T lambda, checked here with
+    K = sign(lambda) * (1, -1) on (C1, C2), d = 0, x- = the given 8 V / 0 V."""
+    # bands: rel 1e-6 = 100x the worst measured deviation (pwl charges 6.00000006e-6, 1e-8)
+    for _, rec in _f_y_7_runs():
+        assert list(rec.devices) == ["V0"]
+        # the signed, documented field: charge through V0 from a to b (closed form 6e-6 C)
+        (q,) = rec.charges
+        assert q == pytest.approx(6e-6, rel=1e-6)
+        k_row = np.sign(rec.lambda_) * np.array([1.0, -1.0])
+        x_minus, c = np.array([8.0, 0.0]), 1.5e-6
+        x_plus = x_minus - k_row * rec.lambda_ / c
+        # closed form: the shared charge, 4 V on both (pwl's stored sample is a step later)
+        assert x_plus == pytest.approx([4.0, 4.0], abs=1e-6 * 8.0)
+        assert rec.lambda_ * (k_row @ x_minus) / 2 == pytest.approx(rec.dW, rel=1e-6)
