@@ -5754,7 +5754,7 @@ def _held_diode_names(builder, res) -> str:
         from . import _diode_state
         return ", ".join(repr(tr.name) for tr in _diode_state.diode_state_traces(
             builder, res).values() if tr.n_rule_violations)
-    except Exception:  # never break a good run on a diagnostic
+    except (AttributeError, TypeError, ValueError, IndexError, RuntimeError):  # a diagnostic never breaks a run
         return ""
 
 

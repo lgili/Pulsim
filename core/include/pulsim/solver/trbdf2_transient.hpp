@@ -8034,7 +8034,14 @@ inline SimulationResult run_transient_trbdf2(
                             if (mode_site(t, t + hp, bits0, settled, h, gates_decided, flips)) {
                                 x_sig = x_trial;
                             }
+                            const auto& es = diodes.entries();
+                            for (Size d = 0; d < es.size(); ++d) {
+                                if (es[d].is_on == bits0[d]) continue;
+                                result.commutation_events.push_back({t, es[d].branch_id, es[d].is_on});
+                                ++st.n_diode_events;
+                            }
                         }
+                        if (settled) ++st.n_refresh_probes;   // the cascade's last probe refreshes
                         restart_after_gate_event(settled, t + hp, hp,
                                                  /*commit=*/true);
                     } else if (pending_gate_slot >= 0 && !reinit_step) {
