@@ -2451,6 +2451,7 @@ inline SimulationResult run_transient(
                 Index g = -1;
                 if (k == SK::MosfetLevel1) g = pool.mosfet_level1_gate_node(br.id);
                 else if (k == SK::IgbtLevel1 && !pool.igbt_has_tail(br.id)) g = pool.igbt_level1_gate_node(br.id);
+                else if (k == SK::ShockleyDiode) {}   // ungated: its fast mode is the gate-created one
                 else if (br.kind == topology::BranchKind::Nonlinear || k == SK::SaturableInductor ||
                          k == SK::NonlinearCapacitor || k == SK::LauritzenDiode || k == SK::IgbtLevel1 ||
                          k == SK::ExternalDevice || k == SK::PmsmMna || k == SK::InductionMachineMna) {

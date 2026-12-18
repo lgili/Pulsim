@@ -972,7 +972,11 @@ def test_fq_device_matches_the_default_composite_on_a_resistive_switching_cell(e
         b.add_power_mosfet("Q1", "d", "gnd", "drv", K=1.43, V_T=3.0, lambda_=0.0, kappa=15.0,
                            C_gs=1e-9, C_gd=100e-12, C_ds=300e-12, R_g=3.0,
                            body_diode={"model": "shockley"}, fq_device=fq)
-        kw = dict(dt=1e-10) if engine == "pwl" else {}
+        # max_dt_halvings 5 keeps both forms on one path: the composite (Shockley body diode)
+        # now has its gate ramp sub-stepped and the external law does not; at the default the
+        # two read 9.9e-5 of scale apart, both inside pwl's own dt error (energy vs trbdf2
+        # rtol 1e-10: composite -9.35e-5, fq_device -8.05e-5; at dt 1e-11 -8.5e-7 / -7.3e-7)
+        kw = dict(dt=1e-10, max_dt_halvings=5) if engine == "pwl" else {}
         r = p.simulate(b, t_end=1e-6, engine=engine, **kw)
         return np.asarray(r.times), np.asarray(r.v("d")), np.asarray(r.i("Rl"))
     (ta, va, ia), (tc, vc, ic) = run(True), run(False)

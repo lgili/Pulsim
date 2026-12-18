@@ -241,15 +241,18 @@ def test_a_ramp_spread_over_many_pieces_takes_its_share_of_the_cap():
     assert abs(r.avg("v(vout)", 3e-4, 5e-4) - t.avg("v(vout)", 3e-4, 5e-4)) <= 0.01
 
 
-def _leg(T, ts, igbt=None):
+def _leg(T, ts, igbt=None, shockley=False):
     b = p.CircuitBuilder()
     b.add_voltage_source("Vin", "vin", "gnd", 100.0)
     b.add_inductor("L", "vin", "sw", 1e-4, i0=10.0)
-    b.add_diode("D", "sw", "vin", 1e3, 1e-6)
+    if shockley:
+        b.add_shockley_diode("D", "sw", "vin")
+    else:
+        b.add_diode("D", "sw", "vin", 1e3, 1e-6)
     b.add_pulse_voltage_source("Vg", "g", "gnd", 15.0, 0.0, t_start=ts, pulse_width=1e-6,
                                period=1.0, rise_time=T, fall_time=T)
     if igbt is None:
-        b.add_mosfet_level1("Q", "sw", "gnd", "g", 50.0, 4.0)
+        b.add_mosfet_level1("Q", "sw", "gnd", "g", 50.0, 4.0, with_body_diode=not shockley)
     else:
         b.add_igbt_level1("Q", "sw", "gnd", "g", 1.5, 0.05, **({"V_T": 5.0} | igbt))
     b.set_device_losses("Q", Tj=25.0)
@@ -310,6 +313,29 @@ def test_a_mosfet_gate_ramp_keeps_the_full_cap_per_piece(k):
                       for te in (t1, t2)]
     (p1, p2), (o1, o2) = e["pwl"], e["trbdf2"]
     assert p1 == pytest.approx(o1, rel=0.01) and p2 - p1 == pytest.approx(o2 - o1, rel=0.01), (e, k)
+
+
+@pytest.mark.parametrize("igbt,k,band", [(None, 2, 0.05), (None, 16, 0.02), ({}, 4, 0.02), ({}, 16, 0.02)],
+                         ids=["mosfet-k2", "mosfet-k16", "igbt-k4", "igbt-k16"])
+def test_a_shockley_freewheel_diode_keeps_the_gate_ramp_sub_stepping(igbt, k, band):
+    """The same leg with a Shockley (Newton) freewheel diode: it is not gated, the fast mode is
+    the gate-created one, so the ramp is sub-stepped as with a PWL diode. Before (no sub-steps)
+    E_off / E_on read -72 / -25 % (MOSFET k = 2), +167 / +343 % (16), IGBT -2.4 / -6.8 % (4),
+    -6.8 / -11.3 % (16). Measured 2026-12-18 at the default cap: MOSFET -3.3 / -1.8 % (2),
+    -0.13 / -0.15 % (16); IGBT +0.17 / -1.08 % (4), -0.18 / +0.23 % (16). The residual is the
+    cap's: max_dt_halvings 8 reads -0.25 / -0.002 % (MOSFET k = 2), 10 reads -0.08 / -0.09 %.
+    Bound: about 1.5-2x the largest measured, far under the defect. Windows end on the pwl grid
+    (an off-grid end reads E_on 1.5-3 % low by itself). No resistor or capacitor to fuzz."""
+    dt, ts, T = 1e-8, 1.0047e-6, k * 1e-8
+    t1, t2 = (round(t / dt) * dt for t in (ts + T + 0.3e-6, ts + 2 * T + 1.3e-6))
+    e = {}
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        for eng, kw in (("pwl", dict(dt=dt)), ("trbdf2", dict(rtol=1e-8, atol=1e-12, dt_init=1e-15))):
+            e[eng] = [p.simulate(_leg(T, ts, igbt, shockley=True), t_end=te, engine=eng, **kw)
+                      .device_energy("Q")["E_cond_electrical"] for te in (t1, t2)]
+    (p1, p2), (o1, o2) = e["pwl"], e["trbdf2"]
+    assert p1 == pytest.approx(o1, rel=band) and p2 - p1 == pytest.approx(o2 - o1, rel=band), (e, k)
 
 
 @pytest.mark.parametrize("delta", [0.0, 1.3e-14], ids=["on-grid", "inside-snap-band"])
