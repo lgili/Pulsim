@@ -81,8 +81,11 @@ def test_rectifier_right_states_obey_the_post_event_mode(eng):
         kcl_dp = i["D1"] + i["D2"] - i_rl
         kcl_dn = i_rl - i["D3"] - i["D4"] - i_tie
         scale = max(abs(i["D1"]) + abs(i["D2"]) + abs(i_rl), 1e-12)
-        assert abs(kcl_dp) <= 1e-9 * scale, (eng, k, kcl_dp)
-        assert abs(kcl_dn) <= 1e-9 * scale, (eng, k, kcl_dn)
+        # floor 1e-15 A (1e-3 of the 1e-12 A current floor): at the 10 ms zero crossing every
+        # current is <= 1.2e-16 A and trbdf2's stored right limit, now the row's right state,
+        # leaves 1.3e-19 A at dn (measured; its D3 drop off by 1.3e-22 V); 7.7e3x margin
+        assert abs(kcl_dp) <= max(1e-9 * scale, 1e-15), (eng, k, kcl_dp)
+        assert abs(kcl_dn) <= max(1e-9 * scale, 1e-15), (eng, k, kcl_dn)
     assert set(ev.resolution.tolist()) <= {"exact", "settled", "within_dt"}
     assert np.all(ev.t_right >= ev.t)
     at_t = ev.resolution != "within_dt"

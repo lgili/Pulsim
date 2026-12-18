@@ -395,6 +395,22 @@ class EventRows:
                 kind = np.concatenate([kind, np.full(ks.size, 2, np.intp)])
                 o = np.argsort(t_ev, kind="stable")
                 left, right, t_ev, t_r, kind = left[o], right[o], t_ev[o], t_r[o], kind[o]
+        # the variable-step engines' in-loop event row carries a probe value;
+        # where the run stored the right limit at that instant under the same
+        # mask, that limit is the row's right state (pwl's rows already equal it)
+        rli = getattr(result, "right_limit_index", None)
+        if rli is not None and len(rli) and st.ndim == 2 and t_ev.size:
+            rli = np.asarray(rli, dtype=np.int64)
+            t_rl = times[rli]
+            rs = np.asarray(result.right_limit_states, dtype=float).reshape(rli.size, w)
+            rm = np.asarray(result.right_limit_switch_states, dtype=bool).reshape(rli.size, -1)
+            j = np.minimum(np.searchsorted(t_rl, t_ev), rli.size - 1)
+            hit = (t_rl[j] == t_ev) & (t_r == t_ev) & (rm.shape[1] == nb)
+            if nb and hit.any():
+                hit &= np.all(rm[j] == (right[:, w:] > 0.5), axis=1)
+            if hit.any():
+                right = right.copy()   # never write into the feed's buffer
+                right[hit, :w] = rs[j[hit]]
         res = np.asarray(_RESOLUTION, dtype=object)[kind]
         return cls(t_ev, t_r, res, left[:, :w], right[:, :w],
                    left[:, w:] > 0.5, right[:, w:] > 0.5, times)
