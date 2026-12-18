@@ -338,10 +338,9 @@ def test_a_grid_aligned_periodic_gate_ramp_late_in_a_run_is_sub_stepped():
     the boundary case): E +268 % at t0 = 0.75 s vs +0.74 % at t0 = 0, oracle trbdf2 rtol 1e-8.
     Cured: +0.745 % at both. Band 2 %: 2.7x the cured reading, 130x under the defect."""
     dt, per, t0 = 1e-8, 1e-5, 0.75
-    b = lambda: _periodic_leg(dt, t0, per)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        e = [p.simulate(b(), t_start=t0, t_end=t0 + 2 * per, **kw).device_energy("Q")["E_cond_electrical"]
+        e = [p.simulate(_periodic_leg(dt, t0, per), t_start=t0, t_end=t0 + 2 * per, **kw).device_energy("Q")["E_cond_electrical"]
              for kw in (dict(engine="pwl", dt=dt), dict(engine="trbdf2", rtol=1e-8, atol=1e-12, dt_init=1e-15))]
     assert e[0] == pytest.approx(e[1], rel=0.02), e
 
