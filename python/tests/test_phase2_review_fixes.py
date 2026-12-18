@@ -174,3 +174,31 @@ def test_the_partial_trace_can_resolve_names():
     v = np.asarray(partial.v("vout"))
     assert len(v) == partial.num_steps()
     assert np.isfinite(v).all()
+
+
+# Forward converter with no reset winding (benchmarks forward_converter.yaml, DIAG8 row 45):
+# each turn-off drives the full primary current (3.56 A) through SW's g_off = 1e-6 S, a 3.6 MV
+# spike decaying in L_m g_off = 2e-10 s. Measured 2026-12-18 over 2 ms against the run's own
+# energy balance: pwl voltages converge at every dt, but at T/200 and T/1000 the rectifier's
+# 1.12 W is booked to SW (total right, 8.176 W) and at T/5000 2.17 W of 8.18 W is missing;
+# trbdf2 closes the balance to 1e-3 W. The implausible-voltage warning does not fire at T/200;
+# the impulse-energy warning fires at every dt, so it carries the losses sentence (pwl only).
+@pytest.mark.parametrize("engine,said", [("pwl", True), ("trbdf2", False)])
+def test_an_unreset_forward_converter_warns_that_pwl_losses_are_not_reliable(engine, said):
+    import sys
+    from pathlib import Path
+    bench = Path(__file__).resolve().parents[2] / "benchmarks"
+    sys.path[:0] = [str(bench), str(bench / "tools")]
+    import v1_reader
+    case = v1_reader.load(bench / "circuits/switching/isolated/forward_converter.yaml")
+    b, sfn, _ = case.build()
+    kw = dict(dt=20e-6 / 200) if engine == "pwl" else {}
+    with warnings.catch_warnings(record=True) as rec:
+        warnings.simplefilter("always")
+        p.simulate(b, 3 * 20e-6, switch_fn=sfn, engine=engine, **kw)
+    msgs = [str(w.message) for w in rec]
+    if said:
+        (m,) = [x for x in msgs if "instantaneous current cut" in x]
+        assert "Device losses of such a run are not reliable on pwl" in m
+        assert "engine='trbdf2'" in m and "'SW'" in m
+    assert said == any("Device losses of such a run" in x for x in msgs)

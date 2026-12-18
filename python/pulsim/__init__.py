@@ -2153,11 +2153,14 @@ def _largest_stored_energy(res, builder) -> float:
     return w
 
 
-def _warn_impulse_energy(res, builder, on_impulse) -> None:
+def _warn_impulse_energy(res, builder, on_impulse, pwl=False) -> None:
     """A cut-set record destroys energy (dW = L i^2 / 2 of the current it
     cuts): warned once per run by that energy, whatever dt, under
     on_impulse='record' / 'warn' ('error' refuses the run instead). The
-    voltage check (voltage_sanity_factor) is a separate signal."""
+    voltage check (voltage_sanity_factor) is a separate signal. ``pwl``: the
+    fixed engine's loss booking of such a run is not reliable (DIAG8 row 45:
+    the forward converter without a reset winding booked the rectifier's
+    1.12 W to the switch at T/200, lost 27 % of the total at T/5000)."""
     if on_impulse == "error":
         return
     cuts = [r for r in (getattr(res, "reinit_records", None) or ())
@@ -2181,7 +2184,11 @@ def _warn_impulse_energy(res, builder, on_impulse) -> None:
         f"(largest stored energy {w_max:.4g} J; '{dev}' cut {by_dev[dev]:.4g} J of it): "
         f"nothing gives the inductor current a path when it opens. "
         f"Add a freewheel diode or snubber; on_impulse='error' refuses the "
-        f"run instead. See res.reinit_records.",
+        f"run instead. See res.reinit_records."
+        + (f" Device losses of such a run are not reliable on pwl: the cut's energy "
+           f"is booked whole to '{dev}' even where other devices conduct during the "
+           f"collapse, and part of it is missed when dt nears the cut's L*g_off time "
+           f"constant; read losses from engine='trbdf2'." if pwl else ""),
         UserWarning, stacklevel=4)
 
 
@@ -5451,7 +5458,7 @@ def _finalize(out, plan):
     if on_impulse == "warn":
         _warn_impulses(res)
     if getattr(res, "reinit_records", None):
-        _warn_impulse_energy(res, builder, on_impulse)
+        _warn_impulse_energy(res, builder, on_impulse, pwl=True)
 
     _guards = list(getattr(res, "inductor_guard_actions", []) or [])
     if _guards:
