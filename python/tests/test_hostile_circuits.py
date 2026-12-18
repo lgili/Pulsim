@@ -367,6 +367,20 @@ def mains_rectifier(vpk=400.0, kappa=100.0):
     return b
 
 
+def capless_rectifier():
+    """The legacy subject of the retry tests: the mains rectifier converges without the
+    retry since the 32-halving backtrack (vout max 399.24 V at dt 2e-4, no retry); the same
+    diode at 170 V, kappa 20 with no capacitor still needs one (169.24 V, one retry) and
+    fails with max_dt_halvings=0."""
+    b = p.CircuitBuilder()
+    b.add_sine_voltage_source("Vac", "ac", "gnd", 0.0, 170.0, 60.0)
+    q = p.IdealDiodeParams()
+    q.kappa = 20.0
+    b.add_nonlinear_diode("D", "ac", "vout", q, allow_non_passive=True)
+    b.add_resistor("R", "vout", "gnd", 50.0)
+    return b
+
+
 def test_a_mains_rectifier_runs_at_all():
     """The circuit every power-electronics course opens with. The
     peak must land one diode drop below the source peak."""
@@ -426,12 +440,12 @@ def test_a_mains_rectifier_runs_at_a_coarse_dt():
     assert v.max() == pytest.approx(399.3, abs=2.0)
     assert len(res.dt_retries) == 0
     # legacy subject: the restart-less step (pre-release default) needs the retry
-    res = _run(mains_rectifier(), t_end=1.7e-2, dt=2e-4, discontinuity_restart=False)
+    res = _run(capless_rectifier(), t_end=1.7e-2, dt=2e-4, discontinuity_restart=False)
     v = np.asarray(res.v("vout"))
     assert np.isfinite(v).all()
-    assert v.max() == pytest.approx(399.3, abs=2.0)
+    assert v.max() == pytest.approx(169.3, abs=1.0)
     assert len(res.dt_retries) >= 1
-    assert max(d.halvings for d in res.dt_retries) <= 3
+    assert max(d.halvings for d in res.dt_retries) <= 4   # capless subject: 4 measured
 
 
 def test_the_retry_does_not_move_a_single_sample():
@@ -440,7 +454,7 @@ def test_the_retry_does_not_move_a_single_sample():
     reason store_every was made a pure stride in Phase 1."""
     dt = 2e-4
     # legacy subject: the retry happens on the restart-less step only
-    res = _run(mains_rectifier(), t_end=1.7e-2, dt=dt, discontinuity_restart=False)
+    res = _run(capless_rectifier(), t_end=1.7e-2, dt=dt, discontinuity_restart=False)
     t = np.asarray(res.times)
     assert len(res.dt_retries) >= 1
     np.testing.assert_allclose(t, np.arange(len(t)) * dt,
@@ -450,7 +464,7 @@ def test_the_retry_does_not_move_a_single_sample():
 
 
 def test_opting_out_restores_the_hard_failure():
-    # legacy subject: only the restart-less step fails here without the retry
+    # legacy subject (capless_rectifier): only the restart-less step fails without the retry
     with pytest.raises(RuntimeError, match="converge"):
-        _run(mains_rectifier(), t_end=1.7e-2, dt=2e-4,
+        _run(capless_rectifier(), t_end=1.7e-2, dt=2e-4,
              max_dt_halvings=0, discontinuity_restart=False)
