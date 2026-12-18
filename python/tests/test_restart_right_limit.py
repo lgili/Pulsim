@@ -1365,7 +1365,7 @@ def test_a_set_no_conductance_touches_shares_its_flux_in_the_row(choke, form):
         assert rs[ix["V(n)"]] == pytest.approx(5250.0 * i, rel=1e-3), i
 
 
-def _island_buck(island):
+def _island_buck(island, store_every=1):
     """DIAG 2026-12-18c row 21 (diag_work/d7_island.py, L2 20 uH, reversed D2):
     a floating capacitor island makes the step-start right limit's eps solve
     singular at the 50.0012 us turn-off (1 fallback, max event view 719.7 V
@@ -1393,21 +1393,29 @@ def _island_buck(island):
 
     with warnings.catch_warnings(record=True) as cw:
         warnings.simplefilter("always")
-        r = p.simulate(b, t_end=52e-6, dt=1e-8, engine="pwl", switch_fn=fn)
+        r = p.simulate(b, t_end=52e-6, dt=1e-8, engine="pwl", switch_fn=fn,
+                       store_every=store_every)
     return r, [str(w.message) for w in cw if "right limit(s) could not" in str(w.message)]
 
 
+@pytest.mark.parametrize("store_every", [1, 2, 5])
 @pytest.mark.parametrize("island", [True, False])
-def test_missing_right_limits_are_named(island):
+def test_missing_right_limits_are_named(island, store_every):
     """A run that ends with n_right_limit_fallbacks > 0 says so by name, with
-    the instant of the missing event row; a run with 0 says nothing."""
-    r, msgs = _island_buck(island)
+    the instant of the missing event row; a run with 0 says nothing. Thinned
+    storage keeps no event rows but still warns: at store_every 5 the peak v(sw)
+    reads 5.68 V where the closed form gives 3925.8 V, and it was silent."""
+    r, msgs = _island_buck(island, store_every)
     if not island:
         assert r.n_right_limit_fallbacks == 0 and not msgs
         return
     assert r.n_right_limit_fallbacks == 1
     (m,) = msgs
-    assert "1 event right limit(s) could not be computed" in m and "first at t = 5e-05 s" in m and "1 switch change(s)" in m
+    assert "1 event right limit(s) could not be computed" in m
+    if store_every == 1:
+        assert "first at t = 5e-05 s" in m and "1 switch change(s)" in m
+    else:
+        assert "rerun with store_every=1" in m
     assert "Distrust the event-row values" in m
 
 

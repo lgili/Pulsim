@@ -5618,35 +5618,46 @@ def _warn_right_limit_fallbacks(res) -> None:
     (res.n_right_limit_fallbacks; DIAG 2026-12-18c rows 14, 21). The counter
     also counts located turn-offs solved through g_off, whose row IS stored
     (every diode half-wave rectifier has them): silent when every switch change
-    has a row, and with store_every > 1, which stores no event rows at all (a
-    half-wave rectifier with V_f = 0.7 warned there with both rows computed).
+    has a row. store_every > 1 stores no event rows: there it warns only on more
+    fallbacks than split steps (a half-wave rectifier with V_f = 0.7, both rows
+    computed, stays silent; the island below, 1 fallback and no split step, warns).
     An inner event (a source edge or corner inside a step) whose right limit
     failed keeps a NaN row in res.inner_events: named too (review 2026-12-18,
     a pulse edge beside a floating capacitor island, no switch in the circuit)."""
     n = res.n_right_limit_fallbacks
     import numpy as _np
-    try:   # missing rows: switch changes with neither a stored right limit nor an inner event
-        if res.store_every != 1:
+    miss, nan_ie = None, []
+    if res.store_every != 1:
+        # No event rows to check. A counted row that IS solved is a located diode
+        # turn-off, one per split step (the V_f = 0.7 rectifier: 1 fallback, 2 split
+        # steps); more fallbacks than split steps are failed solves (the island: 1, 0).
+        # shortcut: a failed solve on a run with at least as many split steps as
+        # fallbacks is not named; upgrade with a kernel counter of failed solves alone.
+        if n <= res.n_split_steps:
             return
-        t = _np.asarray(res.times, dtype=float)
-        ss = _np.asarray(res.switch_states)
-        rl = set(_np.asarray(res.right_limit_index if res.right_limit_index
-                             is not None else [], dtype=int).tolist())
-        ie = res.inner_events
-        it = _np.asarray(ie["times"] if ie else [], dtype=float)
-        # k = 0 (the start's settle) is excluded: it is not one of the counted events
-        miss = [t[k] for k in _np.flatnonzero(_np.any(ss[1:] != ss[:-1], axis=1))
-                if k and k not in rl and not _np.any((it > t[k]) & (it <= t[k + 1]))]
-        # inner events whose right limit is missing (NaN right states)
-        nan_ie = (it[_np.any(_np.isnan(_np.asarray(ie["right_states"], dtype=float)), axis=1)]
-                  .tolist() if it.size else [])
-    except (AttributeError, TypeError, ValueError, IndexError, KeyError):  # a diagnostic never breaks a run
-        miss, nan_ie = None, []
+    else:
+        try:   # missing rows: switch changes with neither a stored right limit nor an inner event
+            t = _np.asarray(res.times, dtype=float)
+            ss = _np.asarray(res.switch_states)
+            rl = set(_np.asarray(res.right_limit_index if res.right_limit_index
+                                 is not None else [], dtype=int).tolist())
+            ie = res.inner_events
+            it = _np.asarray(ie["times"] if ie else [], dtype=float)
+            # k = 0 (the start's settle) is excluded: it is not one of the counted events
+            miss = [t[k] for k in _np.flatnonzero(_np.any(ss[1:] != ss[:-1], axis=1))
+                    if k and k not in rl and not _np.any((it > t[k]) & (it <= t[k + 1]))]
+            # inner events whose right limit is missing (NaN right states)
+            nan_ie = (it[_np.any(_np.isnan(_np.asarray(ie["right_states"], dtype=float)), axis=1)]
+                      .tolist() if it.size else [])
+        except (AttributeError, TypeError, ValueError, IndexError, KeyError):  # a diagnostic never breaks a run
+            miss, nan_ie = None, []
     if miss == [] and not nan_ie:
         return
     # the counter has no instants: name the switch changes without a stored row, a
     # superset of the fallbacks (an event where nothing jumps stores no row either)
-    where = ("" if not miss else
+    where = (" Where to look: store_every > 1 stores no event rows, so the instants are "
+             "not known; rerun with store_every=1 to name them." if res.store_every != 1
+             else "" if not miss else
              f" Where to look: {len(miss)} switch change(s) have no stored event row, "
              "first at t = " + ", ".join(f"{x:.6g}" for x in miss[:5])
              + (", ..." if len(miss) > 5 else "") + " s.")
