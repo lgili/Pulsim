@@ -110,7 +110,9 @@ circuits:
   circuits/switching/boost/two_phase_interleaved_boost.yaml: {status: runs}
   circuits/switching/buck/buck_dcm.yaml: {status: runs}
   circuits/switching/buck/buck_hard_switching_reference.yaml: {status: runs}
-  circuits/switching/buck/buck_igbt.yaml: {status: error, match: "solve_with_newton: failed to converge", reason: "pwl: SimulationAborted: run_transient: the step ending at t = 7.8e-06 could not be taken, even split into 64 sub-steps of 3.125e-09 s (dt/64). La"}
+  # was error (pwl Newton 2-cycle at 7.8e-6 s); runs since the 32-halving backtrack: V(out) average over
+  # the second half 15.488641 V against trbdf2 15.488854 V (1.4e-5)
+  circuits/switching/buck/buck_igbt.yaml: {status: runs}
   circuits/switching/buck/buck_mosfet_nonlinear.yaml: {status: runs}
   circuits/switching/buck/buck_pmos.yaml: {status: skipped, reason: "component type 'pmos'"}
   circuits/switching/buck/buck_switching.yaml: {status: runs}
