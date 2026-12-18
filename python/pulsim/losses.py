@@ -637,7 +637,10 @@ def _window_conductance(win: "_views.TimeWindow", v: np.ndarray,
     trap = 0.5 * (p_s_w[:-1] + p_w[1:])
     E = float(np.dot(np.diff(t), np.where(same_w, lin, trap)))
     i2_w, i2_s_w = win.cont(i * i, i_s * i_s)
-    return t, i_w, i_s_w, E + dE, _branch_i2(t, i_w, i_s_w, i2_w, i2_s_w, same_w) + dI2
+    # The charge takes the same interval-mean correction as E and I2, or i_avg
+    # contradicts E_total (light-load bridge on esdirk43: charge 31 % low).
+    return (t, i_w, i_s_w, E + dE, _branch_i2(t, i_w, i_s_w, i2_w, i2_s_w, same_w) + dI2,
+            _views.pl_integral(t, i_w, i_s_w) + dQ)
 
 
 def _mean_use(win, v_mean, same, at_end):
@@ -706,7 +709,8 @@ def _window_offset_branch(win, v, g, vs, gs, off, off_s, i, i_s,
     trap = 0.5 * (p_s_w[:-1] + p_w[1:])
     E = float(np.dot(np.diff(t), np.where(same_w, lin, trap)))
     i2_w, i2_s_w = win.cont(i * i, i_s * i_s)
-    return t, i_w, i_s_w, E + dE, _branch_i2(t, i_w, i_s_w, i2_w, i2_s_w, same_w) + dI2s
+    return (t, i_w, i_s_w, E + dE, _branch_i2(t, i_w, i_s_w, i2_w, i2_s_w, same_w) + dI2s,
+            _views.pl_integral(t, i_w, i_s_w) + dQs)
 
 
 def _window_vi_branch(win: "_views.TimeWindow", v: np.ndarray,

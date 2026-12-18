@@ -120,11 +120,26 @@ def test_esdirk43_light_load_diode_charge_and_loss(R):
         q_kcl = 2 * (1e-3 * (v1 - v0) + (r.integral("v(p)", 0.02, 0.1)
                                          - r.integral("v(n)", 0.02, 0.1)) / R)
         P = sum(e["P_avg"] for e in L if str(e["name"]).startswith("D"))
-        out[eng] = (q, q_kcl, P, np.interp(0.0175 + 0.01 * np.arange(9), t, vc))
-    (q_ref, _, P_ref, v_ref), (q, q_kcl, P, v) = out["dsed"], out["esdirk43"]
+        # The windowed entry's own charge, i_avg·T: it skipped the interval-mean
+        # correction E_total takes (esdirk43 36.2 vs dsed 52.6 uC at 3e5, -46 % at 5e5).
+        q_avg = 0.08 * sum(e["i_avg"] for e in L if str(e["name"]).startswith("D"))
+        # Windows add up to the whole run (each cut where the whole-run integral is
+        # linear), so two halves' charges sum to the whole-run entry's.
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            halves = [(t_b - t_a) * sum(e["i_avg"] for e in device_loss_summary(
+                b, r, t_from=t_a, t_to=t_b) if str(e["name"]).startswith("D"))
+                for t_a, t_b in ((0.0, 0.05), (0.05, 0.1))]
+            whole = 0.1 * sum(e["i_avg"] for e in device_loss_summary(b, r)
+                              if str(e["name"]).startswith("D"))
+        assert sum(halves) == pytest.approx(whole, rel=1e-9)
+        out[eng] = (q, q_kcl, P, np.interp(0.0175 + 0.01 * np.arange(9), t, vc), q_avg)
+    (q_ref, _, P_ref, v_ref, _), (q, q_kcl, P, v, q_avg) = out["dsed"], out["esdirk43"]
     assert abs(q - q_kcl) <= 1e-3 * q_kcl
+    assert abs(q_avg - q_kcl) <= 1e-3 * q_kcl
     if np.max(np.abs(v - v_ref)) > 5e-5:   # a missed recharge (>= 1 mV droop at 1e6)
         pytest.xfail("a recharge missed (test_light_load_recharges_known_limitation): "
                      "the window holds the catch-up, the charge is right for this v_C")
     assert abs(q - q_ref) <= 1e-2 * q_ref
+    assert abs(q_avg - q_ref) <= 1e-2 * q_ref
     assert abs(P - P_ref) <= 3e-2 * P_ref
