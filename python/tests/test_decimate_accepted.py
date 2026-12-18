@@ -64,10 +64,14 @@ def test_no_event_row_is_dropped(full_and_decimated):
 
 
 def test_in_loop_statistics_see_every_step(full_and_decimated):
-    """The recorder is fed every accepted step: its averages are unchanged."""
+    """The recorder is fed every accepted step: its averages are unchanged. On
+    esdirk43 the decimated window takes the stored pass with the merged means and
+    the full one its line plus the means' correction: the two sums agree to
+    round-off (1.1e-12 rel measured; an aliased line is off by percent)."""
     f, d = full_and_decimated
     for pr in ("v(out)", "i(L)"):
-        assert f.recorded["ev"].windows[pr]["avg"][0] == d.recorded["ev"].windows[pr]["avg"][0]
+        assert f.recorded["ev"].windows[pr]["avg"][0] == pytest.approx(
+            d.recorded["ev"].windows[pr]["avg"][0], rel=1e-6)
 
 
 def test_stored_row_average_within_the_quadrature_bound(full_and_decimated):
