@@ -2830,4 +2830,26 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
     Same family as the trbdf2 item above (a diode decided on a leakage-held signal), but two engines and two
     mechanisms (ON diode at zero current kept ON; OFF diode flipped by solve round-off): no single tie rule.
     Not cured (budget).
-
+- Wave 34 (2026-12-18, fix/loop-charges-all-engines):
+  - [x] Review of 90f2f9d7 item 0: IGBT gate-ramp share read E_off / E_on +2.6 / +3.5 % (k = 64), kappa 100
+    +2.0 / +4.9 % (16) and +4.1 / +14 % (64), V_T 12 +2.9 / +4.4 % (64). 2b7ad5bd: at least 8 per piece, the full
+    cap from half a ramp: all edges within 1 % of trbdf2 rtol 1e-8 or no further off than the full cap, except
+    kappa 100 k = 2 E_on -1.62 % vs full cap -1.54 % (the k = 2 quarter pieces get 16). MOSFET leg unchanged.
+    Boost example 562,869 sub-steps, V_out 19.7505 V. Pinned by test_an_igbt_gate_ramp_share_meets_the_oracle
+    (no R / C: fuzz cannot perturb). Clamp diagnostics band: derivation written (comment only).
+  - [x] Row 38 (buck_igbt, gate referenced to the emitter, trbdf2 -3.7e6 V, V(out) 5.71 V vs pwl 14.85 V):
+    traced, the turn-off came at a source breakpoint whose restart committed its probe with D1 OFF (no crossing
+    step at all; DIAG4's landing branches were not involved). 55a97ae5: cascade at the source breakpoint, single
+    diode-ON trials when its probe fails. After: 14.853691 V (esdirk43 14.853682) vs pwl dt 2e-8 14.853685 V;
+    61 of 61 fuzz seeds. Warning text corrected.
+  - [ ] Row 37 (gate referenced to ground): trbdf2 / esdirk43 now run it (14.85369 V, equal to row 38's oracle);
+    pwl still aborts at 8 us (Newton two-cycle with D1 held OFF). Manifest entry kept "error" (no pwl value).
+  - [ ] Row 39 (esdirk43 light-load bridge, diode charge 0.031 uC vs 52.59 uC): measured on 55a97ae5. Row 280 ->
+    281 is an ON step (bits 1001 at 281) whose two stored ends carry ~0 A (7e-10 A, -6.5e-7 A) while v_C rose
+    2.69 mV: no interval mean built from those ends can hold the 2.7 uC, so "always store a mean at landings" would
+    not cure it; the step's own stage quadrature has to be stored (engine change, not taken). 282 -> 283 (+0.54 mV,
+    bits 0000): D1 is held OFF forward there (res.i warns, 6 samples from 25.0056 ms, up to 2.58 V). Not cured.
+  - [ ] Items not reached (budget): bridge D1 reverse current after D4 (counter gate seeds), dsed lcp tie cap
+    (row 13), missing-right-limit warning (rows 14 / 21), snubbed-diode xfail bands (row 6).
+  - Recorded (pre-existing, 3.1.0 the same): IGBT with a Shockley freewheel diode has no ramp sub-stepping, E_off
+    -6.8 % / E_on -12 % at k = 16; MOSFET boost per edge at k = 4 -1.3 % / +1.6 %.

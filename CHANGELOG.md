@@ -6,6 +6,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed (wave 34)
+- `trbdf2` / `esdirk43`: the diodes are decided at a source corner (a PWM / pulse source jump), as at a gate edge. A PWM source driving an IGBT's gate turned it off there with the freewheel diode kept OFF: sw at -i_L/g_off (-3.7e6 V) and part of the inductor current lost at every turn-off; `buck_igbt` with the drive referenced to the emitter read V(out) 5.71 V where `pwl` at dt 2e-8 reads 14.8537 V, now 14.85369 V. When the probe there fails under the held bits, each OFF diode is tried ON alone. Two MOSFET bucks' trbdf2 readings move to `pwl`'s (current peak 214 A -> 8.07 A). The same circuit with the gate referenced to ground now runs on `trbdf2` (14.85369 V); `pwl` still aborts on it.
+- The implausible-voltage warning no longer says "nothing in the solver is wrong" when the run also held a diode against its commutation rule.
+- `pwl`, IGBT gate ramps spread over several steps: each piece now takes at least 8 sub-steps, and the full cap where it covers half the ramp or more (was at least 2: E_off / E_on up to +4.1 / +14 % at a ramp over 64 steps against `trbdf2` at `rtol` 1e-8; now within 1 % or no further off than the full cap). `run_boost_realistic_igbt.py`: 562,869 restart sub-steps (was 242,910; full cap 5.04 M), V_out 19.7505 V (`trbdf2` 19.7511 V).
+
 ### Fixed (wave 33)
 - Tests decided by round-off: trbdf2 `mode_selection='auto'` vs legacy now asserts the same steps and v within 1e-7 relative instead of bit equality of two separately built circuits (failed 55 of 61 fuzz seeds); the ten-bridge `esdirk43` bus bound (< 200 V) now applies at the default `rtol` (61 of 61 fuzz seeds).
 - `benchmarks/tools/counters.py`: no re-freeze reminder when `ceil(1.01 x got)` equals the frozen value.

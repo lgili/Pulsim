@@ -431,8 +431,13 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
   caused by the device, as before. Only ramps inside the restart's steps
   are sub-stepped (a gate ramp longer than the restart window's three
   steps is integrated as before past them). A ramp spanning several steps gives each
-  piece its share of the cap, `ceil(2^max_dt_halvings × piece / ramp)`, at least 2 (IGBT
-  boost, 2 µs ramps at 100 ns: 4 per piece, V_out 19.7493 V against 19.7511 V `trbdf2`).
+  piece its share of the cap, `ceil(2^max_dt_halvings × piece / ramp)`, at least 8, and the
+  full cap where a piece covers half the ramp or more (IGBT boost, 2 µs ramps at 100 ns: 8
+  per piece, V_out 19.7505 V against 19.7511 V `trbdf2`; at least 2 read IGBT E_off / E_on
+  +2.6 / +3.5 % at a ramp over 64 steps, +4.1 / +14 % for kappa 100).
+  Pre-existing (3.1.0 the same), recorded 2026-12-18: an IGBT with a Shockley freewheel
+  diode gets no ramp sub-stepping at all and reads E_off -6.8 % / E_on -12 % at a ramp over
+  16 steps; the MOSFET boost per edge at a ramp over 4 steps reads -1.3 % / +1.6 %.
   Runs with a level-1 MOSFET keep the full cap per piece: its channel turns over a narrow
   band of the sweep, and the share read E_off +3.4 % (ramp over 2 steps) to +18 % (64
   steps) against `trbdf2` at `rtol` 1e-8; with the full cap within 0.8 %.
