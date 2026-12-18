@@ -1081,7 +1081,9 @@ queue. Items sourced only to the state log are re-measured first; no cause is st
   3 MV variant 22 of 25 (15 before). Circuits and scripts: `review_2026-12-11b/cir/ll13_*.yaml`,
   `.scratch/r11/gridbig.py` in the C++ worktree. Done when: no draw stores a row above 3.1.0's
   largest on these three cases without fewer runs completing.
-- [ ] 13.20 Open (2026-12-11): the stage-point interpolation test of
+- [x] 13.20 (closed 2026-12-17 wave 30 for pulse-source ramps, 991b2a1b: esdirk43 tests its c = 1/2 stage on steps inside a
+  pulse source's ramp; leg +544.5 % -> +0.19 %, whole +26.8 % -> +0.02 %; a commutation driven by anything else is still
+  outside the test on esdirk43, known-limitations) Was open (2026-12-11): the stage-point interpolation test of
   `update-trbdf2-commutation-resolution` is TR-BDF2-only (it reads the trapezoidal stage;
   ESDIRK43 has none), so on `integrator='esdirk43'` a capacitance-free switch node is still
   crossed in one or two steps: the IGBT leg's worst Q1 edge +545 %, whole run +27 %
@@ -2717,3 +2719,33 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   dsed; ACF rms v(n_lo) 13.388 -> 13.3945, dsed 13.3906), 3 no ref. Wall ratio vs base (single
   sweep): esdirk43 0.96-1.01 on 4 refs (total 1.02), trbdf2 1.00-1.09 (rows identical: noise),
   pwl 1.00. Stubs --check not run (no binding change).
+
+### Handover (wave 30, 2026-12-17)
+- [x] 1 (13.20, 991b2a1b): ramp corners were already step boundaries; ESDIRK43 ran its c = 1/2 chord test only after
+  a fast-mode gate edge. A step whose midpoint lies in a pulse voltage source's rise / fall now takes it. esdirk43
+  before -> after: IGBT leg worst edge +544.5 -> +0.19 %, whole +26.84 -> +0.02 % (rows 1103 -> 1486); buck_l1
+  +28.4 -> +0.91 %; gate_ramp +20.8 -> +0.04 %; mos_l1 +24.4 -> +0.68 %. Sweep: 109/113 esdirk43 refs row-identical,
+  4 linear refs move <= 2.3e-9; trbdf2 / pwl / dsed rows identical. Test fails without (+544.5 %); fuzz 61/61.
+  The brief's "first step inside a ramp at a fraction of it" was not needed (the test's rejects size it).
+- [ ] 2 (light-load bridge R 3e5): NOT landed. Cause confirmed: trbdf2's step 24.970 -> 25.070 ms (100 us, h_max)
+  jumps the pair's forward window 24.974 -> 25.026 ms; the stage point (25.0286) falls 2.6 us past it. Tried (94d88e06,
+  reverted 96632fc4): halve a step whose parabola through (t, stage, t + h) of an OFF diode / OFF pair sum peaks
+  forward with no crossing taken. Nominal 8 -> 10 (v_C 3.29 mV -> 1.6e-8 V off dsed), but 12 of 61 ulp draws still 9
+  (a step from the window's start to its end: pair -4.7e-5 / +1.7e-4 V, the turn-on located then held), and the full
+  suite failed 4 tests: DCM buck body diode turned on (trbdf2 + esdirk43, RL 100), floating bridge with choke held
+  BR__D3 211 V, buck_trbdf2 interp_tol=0 golden moved. The rule needs to tell a conduction window from a ring.
+- [x] 3 (ll08 rejects): readings of today vs 3.1.0 agree to 3e-8 rel; against pwl dt 0.5 ns the row-interpolated
+  v(sw) error is max 0.463 V / mean 3.51e-5 V today vs 0.492 / 3.70e-5 with interp_tol=0 (2150 rows, 43 rejects;
+  3.1.0: 2155 / 50); M1 energy identical (1.8566892e-5 J; pwl 0.5 ns 1.85773e-5). 184 of today's 227 rejects are the
+  stage-point interpolation test's (3.2, update-trbdf2-commutation-resolution), clustered after the turn-off (phase
+  0.35-0.5). Today's run is marginally more right (~6 % on the between-row waveform), the cost (+30 % wall) left.
+- [ ] 4 (ten bridges fuzz): not reached (budget).
+- Review 2026-12-17t: (M2, 99457f84 + f98d89e8) decimated in-loop windows take the means' pass (23.9994 V = res.avg);
+  loop-only probes warned by name. (M1) sliver line fix 30fb3ca4 REVERTED (cd30b29d): exact on the test chopper
+  (-9.26e-12 -> -6.5e-17 C) but 129 of 157 moved esdirk43 readings went away from dsed (chopper_with_rc_snubber.yaml
+  avg i(Rsn) -4.85441e-7 = dsed -> -4.79269e-7; ll09 S_lo i_rms 6.9293e-4 = dsed -> 7.2869e-4): the row before the
+  probe row is not the sliver's start on every edge kind; open. (L3) windowed V_f loss summaries: not reached.
+- Checks at cd30b29d (last code change): build -j1, ctest 1161/1161, ruff + openspec 60/60 + no raw __attribute__,
+  full pytest 10343 passed 0 failed (161 skipped, 60 xfailed, 5 xpassed), readings vs base_0c1975b9 0 differing on all
+  four engines; wall ratio (single sweep) trbdf2 1.000, esdirk43 1.027 (interleaved off/on 1.012), pwl 1.004, dsed
+  1.003. Stubs --check not run (no binding change).

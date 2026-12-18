@@ -6,6 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed (wave 30)
+- `integrator='esdirk43'`: steps inside a pulse source's rise / fall ramp now take the stage-point interpolation test (on the c = 1/2 stage), so a gate ramp at a capacitance-free switch node is no longer crossed in one step. IGBT leg (100 ns ramps) worst Q1 edge energy +544.5 % -> +0.19 %, whole run +26.8 % -> +0.02 %; Level-1 buck worst edge +28.4 % -> +0.91 %; stateless gate ramp +20.8 % -> +0.04 %; Level-1 MOSFET chopper +24.4 % -> +0.68 % (TR-BDF2 references +0.18 / +1.00 / +0.04 / +0.12 %). Readings of the 113 references: none moves by 1e-6 (4 linear references move rows, <= 2.3e-9 rel); default `trbdf2` unchanged.
+- `integrator='esdirk43'` in-loop recorders: a decimated run (`store_every > 1`) now takes the windows' and periods' statistics from the interval means (`res.avg`'s value: 23.8250 -> 23.9994 V on the review's switched node); a probe the stored pass cannot read (a capacitor's `i()` / `p()`) is named in a `RuntimeWarning` instead of staying silently on the straight line.
+
 ### Fixed (wave 29)
 - `integrator='esdirk43'`: the step after a turn-on gate edge stores its interval mean too (its row interval starts at the post-edge probe row ~1 ps after the step; the probe's sliver is cut out of the mean). chopper_with_rc_snubber avg snubber-resistor current 7.8e-5 -> -4.92e-7 A (truth -4.9e-7; charge balance 1.17e-7 -> 9e-12 C).
 - `integrator='esdirk43'`: an in-loop `Recorder(windows=..., period=...)` now reads the interval means as `res.avg` does (it integrated the line between steps: 23.825 V where `res.avg` reads 23.999384 V; now 23.999384). Plain trbdf2 and `store_every > 1` runs unchanged.
