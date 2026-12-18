@@ -2749,3 +2749,25 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   full pytest 10343 passed 0 failed (161 skipped, 60 xfailed, 5 xpassed), readings vs base_0c1975b9 0 differing on all
   four engines; wall ratio (single sweep) trbdf2 1.000, esdirk43 1.027 (interleaved off/on 1.012), pwl 1.004, dsed
   1.003. Stubs --check not run (no binding change).
+
+### Handover (wave 31, 2026-12-18)
+- Speed block, Newton path (plan `diag/speed/PLAN.md`). Already on 93ce0ca7 before this wave: factor skip
+  (c17b2296), union-find path halving (089084fe), macOS reference smoke folded into the 3.12 leg.
+- e83a208e: the round-off acceptance row scale uses workspace buffers (no allocation per solve; bit-identical on the
+  Shockley buck and rectifier n = 51 / 483 / 1503, pwl + trbdf2). Shockley buck pwl 10.62 -> 9.98 ms, trbdf2
+  7.13 -> 6.77 ms (medians of 7 interleaved runs).
+- 63c02f29: stage B of update-newton-persistent-solver (5.3-5.5 ticked, 5.1 / 1.5 partial). Rectifier n = 1503 pwl
+  73.7 -> 37.7 ms, trbdf2 349 -> 191 ms; B1 alone (ordering) is ~4 % of it. Off below 32 unknowns: the small
+  Newton circuits whose stalls / aborts are round-off draws (`test_newton_stall_and_mask_chatter.py`,
+  `test_newton_roundoff_floor.py`) failed with the reordering on and pass with the 32 rule. Fresh-context reviewer:
+  no defect. `benchmarks/goldens/trbdf2/trbdf2_identity.json` was already 0/9 at 93ce0ca7 (stale local gate), not
+  re-recorded.
+- 06509947: macOS builds -j3, LTO off except the 3.12 Python leg: untested until a CI run.
+- 5ca2246b: perf_counters.yaml bounds the Newton cells' factorisation work (round-off spread in its header).
+- 44a964d0: review item 5 (decimated plain trbdf2 wording + mid-run window test against pwl at 2 ns).
+- Open: fuzz seeds 6/9/15/25/33/36/45/48/52 fail the existing `test_counter_gate[diode_bridge_rectifier]`
+  (trbdf2 n_diode_events 20 > 19 x 1.02), a linear cell this wave does not touch; Woodbury not tried.
+- Checks: the final gate did NOT complete: its -j1 build was stopped by diskguard at 95/152 objects (disk 397 MB free,
+  not this tree: build/ stayed 742 MB). Run before this wave's push: the targets touched were built and run
+  (layer0 [pulsim_lu] 37 cases, the Newton zero-alloc case), the Newton / golden / identity / counter pytest subset
+  (151 passed), test_decimate_accepted (10 passed), fuzz 0..60 on the new tests. Resume with the full gate_core run.

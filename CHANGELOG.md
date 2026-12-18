@@ -6,6 +6,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Performance (wave 31)
+- Newton: circuits with 32 or more unknowns order the nonlinear devices' columns last and, while the mask and dt hold, refactorise only those columns (`res.newton.partial_refactors`; bit for bit the full factorisation). Shockley rectifier ladder n = 1503: pwl 73.7 -> 37.7 ms, trbdf2 349 -> 191 ms; n = 483 / 51: 0.53-0.60x. The new order moves those runs' states by round-off only (<= 1.1e-10 rel, iterations equal per solve); circuits under 32 unknowns are bit-identical. The round-off acceptance's row scale no longer allocates per solve (Shockley buck -5 to -6 %, bit-identical).
+
 ### Fixed (wave 30)
 - `integrator='esdirk43'`: steps inside a pulse source's rise / fall ramp now take the stage-point interpolation test (on the c = 1/2 stage), so a gate ramp at a capacitance-free switch node is no longer crossed in one step. IGBT leg (100 ns ramps) worst Q1 edge energy +544.5 % -> +0.19 %, whole run +26.8 % -> +0.02 %; Level-1 buck worst edge +28.4 % -> +0.91 %; stateless gate ramp +20.8 % -> +0.04 %; Level-1 MOSFET chopper +24.4 % -> +0.68 % (TR-BDF2 references +0.18 / +1.00 / +0.04 / +0.12 %). Readings of the 113 references: none moves by 1e-6 (4 linear references move rows, <= 2.3e-9 rel); default `trbdf2` unchanged.
 - In-loop recorders on `integrator='esdirk43'` and on decimated plain `trbdf2` (a plain run with `store_every > 1` stores interval means too; a full-store plain run has none and is unchanged): a decimated run now takes the windows' and periods' statistics from the interval means (`res.avg`'s value: 23.8250 -> 23.9994 V on the review's switched node); a probe the stored pass cannot read (a capacitor's `i()` / `p()`) is named in a `RuntimeWarning` instead of staying silently on the straight line.

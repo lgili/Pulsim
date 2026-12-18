@@ -10,7 +10,7 @@ with the new time split; it is not waived.
 - [x] 1.2 Add counters `newton_solves`, `newton_iterations`, `newton_analyses`, `newton_factorizations`, `newton_lm_attempts` (no behaviour change; goldens pass) — on `NewtonWorkspace`; surfaced as `SimulationResult.newton` in stage 2 (DECISIONS.md 11)
 - [x] 1.3 Record, best of 3: ns/step for `perf/p4_newton.py` (rows 10–12) and `perf/p10_mos.py` (row 13), and the five counters per circuit — golden probe `perf`, interleaved base / pre-A1 / A1, best of 3
 - [x] 1.4 Record heap allocations per Newton iteration with the `test_zero_alloc` harness (operator-new count and Eigen malloc guard) on the Shockley buck — probe: 47.7 Eigen mallocs per iteration, 15 `operator new` per call
-- [ ] 1.5 Re-take the `sample` split for the Shockley buck and the n = 483 rectifier
+- [ ] 1.5 Re-take the `sample` split for the Shockley buck and the n = 483 rectifier — partial (wave 31): split taken on 2026-12-16 for the Shockley buck and the n = 1503 rectifier (`diag/speed/3_persistent_newton.md`) and after stage B for n = 1503 (substitute_ 972, eliminate_ 822 samples of the partial-only build); the n = 483 rectifier itself not sampled
 
 ## 2. Stage A1 — workspace and in-place Jacobian
 - [x] 2.1 `NewtonWorkspace`; optional trailing parameter on `solve_with_newton_b_extra`; `nullptr` keeps the current path
@@ -37,12 +37,12 @@ with the new time split; it is not waived.
 - [x] 4.5 Measure as in 1.3. Accept A2 when the Shockley buck is ≤ 0.3 × baseline and the n = 1503 rectifier ≤ 0.6 × baseline — Shockley buck 0.14 × baseline, rectifier n = 483 0.24 × (n = 1503 not in the golden set; DECISIONS.md 16)
 
 ## 5. Stage B — low-rank update (gated: starts only after 4 is merged) — measured 2026-11-13, not landed (DECISIONS 17)
-- [ ] 5.1 Baseline for stage B: counters and ns/step after A2; path length of the device columns on the rectifier ladder (`partial_refactor_count_path`)
+- [ ] 5.1 Baseline for stage B: counters and ns/step after A2; path length of the device columns on the rectifier ladder (`partial_refactor_count_path`) — partial (wave 31): counters and walls at 93ce0ca7 measured (n = 1503 pwl 73.7 ms, 1296 factorisations for 1321 iterations); the path length was not read with `partial_refactor_count_path` (stage B does not use the path refactor); the etree reach of the device columns is what `partition_trailing_` minimises, its value not recorded
 - [x] 5.2 Prototype `partial_refactor` on the device columns and Woodbury on the cached linear factor on the rectifier ladder; choose by measured time and by error against the A2 result
   - decided 2026-12-10 by the maintainer under the owner's delegation of 2026-12-10: done as a prototype task. Both low-rank variants (partial refactor and Woodbury) were prototyped and measured on the goldens with the Newton trace, as DECISIONS 17 records (table there; prototype `probes/stage_b_lowrank_prototype.patch`); the choice by measured time and error is neither (no variant passes both the gate and the 1.3x speed bar), so 5.3 and 5.4 stay open
-- [ ] 5.3 Implement the chosen update; full factorisation on mask or `dt` change and on pivot fault; counter `newton_partial_refactors`
-- [ ] 5.4 Gate: iteration counts equal to A2; states within 1e-9 relative; fallback ratio ≤ 20 % on the probe circuits
-- [ ] 5.5 Measure as in 1.3. Accept B when the n = 1503 rectifier is ≤ 0.15 × baseline
+- [x] 5.3 Implement the chosen update; full factorisation on mask or `dt` change and on pivot fault; counter `newton_partial_refactors` — wave 31 (63c02f29): device columns ordered last (B1, n >= 32), `refactor_trailing` replays the LU loop from them (B2, bit for bit `factorize`); any leading-value change or singular pivot -> full factorize; `res.newton.partial_refactors`; tests `test_pulsim_lu_solver.cpp` [trailing], `test_newton_persistent_solver.py`
+- [x] 5.4 Gate: iteration counts equal to A2; states within 1e-9 relative; fallback ratio ≤ 20 % on the probe circuits — wave 31: per-solve iteration traces equal on the rectifier n = 51 / 483 / 1503 (pwl, trbdf2); states within 1.1e-10 rel elementwise; full / (full + partial) 0.3 % (pwl), 2.7-4.6 % (trbdf2); circuits under 32 unknowns (Shockley buck, MOSFET L1) bit-identical
+- [x] 5.5 Measure as in 1.3. Accept B when the n = 1503 rectifier is ≤ 0.15 × baseline — wave 31: 94 us/step (37.7 ms / 400 steps, medians of 7 interleaved runs) = 0.05 x the 1.80 ms baseline; 0.51 x the pre-B tree (73.7 ms)
 
 ## 6. Docs
 - [x] 6.1 CHANGELOG (per stage; A2 and B under numerical changes)
