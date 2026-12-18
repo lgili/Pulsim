@@ -1257,3 +1257,19 @@ impulse-energy warning says so. Add the reset path, clamp or snubber, or read lo
 - `dsed` on `active_clamp_forward` refuses on 20 of 61 round-off draws
   (`DiodeModeInconsistentError`, D_fw ON at -11.5 mA at 0.639 ms); nominal values run.
 
+## pwl gate ramps of 2-3 steps beside a Shockley freewheel diode
+
+On `pwl` with a Shockley freewheel diode, a gate ramp of 2-3 steps reads E_off / E_on up to
+3.3 % low on a level-1 MOSFET, and an IGBT ramp of 4-8 steps reads E_on about 1.1 % low, at
+the default `max_dt_halvings = 6` (oracle: `trbdf2` rtol 1e-8, half-bridge leg 100 V / 10 A,
+dt 10 ns). The residual is the sub-step cap's: `max_dt_halvings = 8` reads within 0.25 %.
+Longer ramps are within 0.25 % at the default. An `add_power_mosfet` with `fq_device=True`
+(external law) gets no sub-steps. Measured 2026-12-18.
+
+## `steady_state_stats` on `dsed`: the line between rows
+
+`steady_state_stats` integrates the straight line through the stored two-limit trace. On an
+exact-engine run that ignores the curve inside each step: a bridge diode's mean current reads
+2.6e-5 high against the capacitor's charge balance. `device_loss_summary` and `res.avg` use the
+steps' own means and agree with the balance to 1e-8. Measured 2026-12-18.
+
