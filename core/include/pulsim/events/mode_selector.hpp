@@ -450,19 +450,6 @@ public:
                 if (cap < h) {
                     h = cap;
                     ++out.capped;
-                } else {
-                    // a tie held ON whose own current reaches zero inside the widened step is
-                    // a short conduction, not an undecided port: widen to half its departure
-                    // when that is still past the last pass (a boost diode's 54.5 ns turn-off
-                    // read at 1e4·h_e = 55 ns was decided OFF; tasks.md, dsed lcp short conduction)
-                    std::vector<char> on_mode(mode_.size()), all(mode_.size(), 1);
-                    for (std::size_t j = 0; j < mode_.size(); ++j) on_mode[j] = st_[j] >= 0 ? mode_[j] : 1;
-                    const Real cap_on = Real{0.5} * horizon(static_cast<const std::vector<char>&>(on_mode),
-                                                            static_cast<const std::vector<char>&>(all));
-                    if (cap_on > h_prev && cap_on < h) {
-                        h = cap_on;
-                        ++out.capped;
-                    }
                 }
                 if (!(h > h_prev)) break;   // nothing further to see before that event
                 ++out.widenings;
