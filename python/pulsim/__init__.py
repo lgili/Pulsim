@@ -5748,6 +5748,16 @@ def _trbdf2_warn_stats(res, builder, stats, engine_asked) -> None:
                 RuntimeWarning, stacklevel=4)
 
 
+def _held_diode_names(builder, res) -> str:
+    """Names of the event diodes the record holds against their commutation rule ('' if none)."""
+    try:
+        from . import _diode_state
+        return ", ".join(repr(tr.name) for tr in _diode_state.diode_state_traces(
+            builder, res).values() if tr.n_rule_violations)
+    except Exception:  # never break a good run on a diagnostic
+        return ""
+
+
 def _floating_subnets(builder) -> list:
     """Node-name groups that reach ground only through switch
     branches (switches, diodes, body diodes) and hold a capacitor or
@@ -6059,6 +6069,13 @@ def _auto_check_voltage_sanity(res, builder, factor, dt=None):
                 "inductor currents stay close. Check that instant on engine='dsed' or with "
                 "integrator='esdirk43' (docs/known-limitations.md, 'A phase current "
                 "crossing zero inside a dead band').")
+        elif cut >= 0 and (held := _held_diode_names(builder, res)):
+            # row 38: D1 held OFF across a source corner was the opened path (-i_L/g_off)
+            msg = msg[:cut] + (
+                f" Here the run also held diode(s) {held} in a "
+                "state their commutation rule forbids: an OFF diode is the path such a "
+                "voltage opens, so the engine's missed commutation, not the circuit, can be "
+                "the cause. Cross-check with engine='pwl' and a fixed dt.")
         _planning.emit("implausible_voltage", "simulate(): " + msg, stacklevel=4)
 
 

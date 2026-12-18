@@ -7999,7 +7999,43 @@ inline SimulationResult run_transient_trbdf2(
                         }
                         const Real hp =
                             std::max(h_probe_floor, h_done * Real{1e-6});
-                        restart_after_gate_event(false, t + hp, hp,
+                        // The diodes decided under the post-jump source, as at a gate
+                        // edge: a PWM source driving an IGBT's gate (row 38) turned Q1
+                        // off here, and the committed probe kept D1 OFF: sw at
+                        // -i_L/g_off = -3.7e6 V, a share h/(h + L*g_off) of i_L lost
+                        // per turn-off, V(out) 5.71 V where pwl reads 14.85 V.
+                        bool settled = false;
+                        if (has_diodes) {
+                            const std::vector<bool> bits0 = diodes.snapshot_on_bits();
+                            Size flips = 0;
+                            run_cascade(t, t + hp, hp, hp, "a source breakpoint,", false,
+                                        gates_decided, settled, flips);
+                            // A probe whose Newton failed under the held bits (the IGBT's
+                            // gate reads v(sw), which D1 OFF leaves at -i_L/g_off: Newton
+                            // two-cycles between cut off and fully on, 19 of 61 fuzz draws;
+                            // its last iterate does not tell which side): each OFF diode
+                            // turned on alone, kept when the cascade from there converges
+                            // and settles with it still ON.
+                            const Vector x_sig_bp = x_sig;
+                            for (Size d = 0; !last_probe_ok && d < diodes.entries().size(); ++d) {
+                                if (bits0[d]) continue;
+                                std::vector<bool> try_bits = bits0;
+                                try_bits[d] = true;
+                                diodes.restore_on_bits(try_bits);
+                                run_cascade(t, t + hp, hp, hp, "a source breakpoint,", false,
+                                            gates_decided, settled, flips);
+                                if (!(last_probe_ok && settled && diodes.entries()[d].is_on)) {
+                                    diodes.restore_on_bits(bits0);
+                                    x_sig = x_sig_bp;
+                                    last_probe_ok = false;
+                                    settled = false;
+                                }
+                            }
+                            if (mode_site(t, t + hp, bits0, settled, h, gates_decided, flips)) {
+                                x_sig = x_trial;
+                            }
+                        }
+                        restart_after_gate_event(settled, t + hp, hp,
                                                  /*commit=*/true);
                     } else if (pending_gate_slot >= 0 && !reinit_step) {
                         // Not from the re-init step: its estimate skips the
