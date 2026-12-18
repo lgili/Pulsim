@@ -484,7 +484,7 @@ passes with its mark removed, or the owner accepts it and the acceptance is a
 - [ ] 9.8 F-Y-7: the start record of one capacitor loop differs between `pwl` and the exact
   engine (pwl names no device and signs λ = -6e-6 C; exact names `V0` and +6e-6 C). Strict marks
   in `test_engine_conformance.py` Re-measured 2026-12-17: both engines now name ['V0'], sign still differs (pwl -1, exact +1).
-- [x] 9.9 F-Y-8 (fixed 2026-12-18: 8.86e-9 -> 3.6e-12; the probe rebuilt a later stage's q_M with the first stage's k0): an external Lauritzen diode and the built-in one differ by 8.86e-9 of scale from
+- [ ] 9.9 F-Y-8 (2026-12-18: a cure that carried the whole post-solve StatefulHistories state over the probe's restore read 3.6e-12, but moved a grid-shifted snapshot resume to 4.5e-9 of scale at the next edge; reverted. Cause measured: the probe rebuilds a later stage's q_M with the first stage's k0): an external Lauritzen diode and the built-in one differ by 8.86e-9 of scale from
   the first step under the restart rule (1.5e-11 without it): the consistent start is solved
   once for a stateful kind and once for an internal unknown. Strict marks in
   `test_external_device.py` Re-measured 2026-12-17: 8.86e-9 relative against the 1e-9 gate, unchanged.
