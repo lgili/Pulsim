@@ -2,6 +2,7 @@
 steps, and the chord between its stored rows read the average of a switched
 node 0.7 % off. res.avg takes the step's own stage quadrature instead, on which
 the inductor's volt-second balance holds as the method integrates it."""
+import functools
 import warnings
 
 import numpy as np
@@ -227,3 +228,86 @@ def test_esdirk43_in_loop_recorder_correction_is_never_silently_skipped():
     with pytest.warns(RuntimeWarning, match=r"c:i\(Cp\)"):
         p.simulate(b, 4e-4, switch_fn=fn, engine="trbdf2", integrator="esdirk43",
                    recorders=[rec])
+
+
+# Readings a user takes on esdirk43, against dsed (independent: exact per interval). Some
+# intervals carry no interval mean (measured 2026-12-18: active_clamp_forward 282 of 8294,
+# 9.2e-3 of t_end; diode_rectifier 199 of 2814, 1.6e-2), so "every interval covered" was the
+# open target; what matters is whether a reading moves. Measured (pyline_work3/r5w.py, r5x.py),
+# esdirk43 default minus dsed:
+#   res.avg of an inductor / capacitor voltage, whole run and window, / max|v| on dsed:
+#     ACF Lo <= 5.4e-7, C_clamp <= 1.63e-5, Co <= 2.74e-5; diode_rectifier Cfilter 1.42e-5
+#   device_loss_summary, whole run, relative: ACF S_clamp -3.79e-4 (worst), S_main -1.87e-4,
+#     D_rect -1.80e-4, Rload -7.4e-5; diode_rectifier D1 -5.11e-5, Rload -2.86e-5
+#   At rtol 1e-7 all of these fall 10-100x: the engine's own tolerance error, not the means.
+# Bands: K = 2 x the worst of each family.
+_AVG_BAND = 2 * 2.74e-5
+_LOSS_BAND = 2 * 3.79e-4
+
+
+@functools.lru_cache(maxsize=None)
+def _bench_pair(ref):
+    import sys
+    from pathlib import Path
+    bench = Path(__file__).resolve().parents[2] / "benchmarks"
+    sys.path[:0] = [str(bench), str(bench / "tools")]
+    import v1_reader
+    case = v1_reader.load(next(bench.glob(f"circuits/**/{ref}.yaml")))
+    out = []
+    for kw in (dict(engine="trbdf2", integrator="esdirk43"), dict(engine="dsed")):
+        b, sfn, _ = case.build()
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            try:
+                out.append((b, p.simulate(b, case.t_end, switch_fn=sfn, **kw)))
+            except p._pulsim.DiodeModeInconsistentError as e:
+                # dsed refuses active_clamp_forward on 20 of 61 ulp draws (D_fw ON at -11.5 mA,
+                # t = 0.639 ms; fuzz 2026-12-18): no reference on that draw, said by name
+                pytest.skip(f"the dsed reference refuses this draw: {e}")
+    return case.t_end, out
+
+
+def _e(b, r, dev, **w):
+    (e,) = [x for x in p.device_loss_summary(b, r, **w) if x["name"] == dev]
+    return e["E_total"] + e.get("E_impulse_total", 0.0)
+
+
+@pytest.mark.parametrize("ref,volts,devices,window", [
+    ("active_clamp_forward", [("n_lo", "out"), ("n_clamp", "sw_drain"), ("out", None)],
+     ["S_main", "S_clamp", "D_rect", "D_fw", "Rload"], (0.30, 0.80)),
+    ("diode_rectifier", [("out", None)], ["D1", "Rload"], (0.30, 0.80)),
+])
+def test_esdirk43_readings_match_dsed_where_interval_means_are_missing(ref, volts, devices,
+                                                                       window):
+    t_end, ((be, re), (bd, rd)) = _bench_pair(ref)
+    cov = set(np.asarray(re.interval_means["t1"]).tolist())
+    t = np.asarray(re.times)
+    assert any(x not in cov for x in t[1:])   # else the test proves nothing
+    a, b = window[0] * t_end, window[1] * t_end
+    for n1, n2 in volts:   # the inductors' and capacitors' own voltages
+        expr = f"v({n1})" + (f"-v({n2})" if n2 else "")
+        scale = np.max(np.abs(np.asarray(rd.v(n1)) - (np.asarray(rd.v(n2)) if n2 else 0.0)))
+        for w in ((None, None), (a, b)):
+            assert abs(re.avg(expr, *w) - rd.avg(expr, *w)) <= _AVG_BAND * scale, (expr, w)
+    for dev in devices:
+        assert _e(be, re, dev) == pytest.approx(_e(bd, rd, dev), rel=_LOSS_BAND), dev
+
+
+# Windowed loss summaries (t_from / t_to) on esdirk43 do NOT take the interval means: they
+# integrate the line between stored rows (O(h^2)), whether or not the window's edges fall in
+# an uncovered interval (same numbers with edges inside covered intervals). Measured
+# 2026-12-18, window 0.3..0.8 t_end, esdirk43 default vs dsed: diode_rectifier D1 -2.79e-2
+# (worst), ACF S_clamp -2.40e-2, D_rect -4.35e-3, S_main -3.95e-3; at rtol 1e-7 -5.0e-3 /
+# -2.6e-3; D1 at rtol 1e-10 -1.9e-4 (trbdf2 rtol 1e-10 +2.5e-5, pwl dt 1e-8 +3.8e-4: dsed is
+# the right value). Whole-run summaries read 100-500x closer (above). Pinned so it cannot
+# grow; band K = 1.5 x the worst.
+@pytest.mark.parametrize("ref,devices", [
+    ("active_clamp_forward", ["S_main", "S_clamp", "D_rect", "D_fw", "Rload"]),
+    ("diode_rectifier", ["D1", "Rload"]),
+])
+def test_esdirk43_windowed_loss_summary_keeps_the_line(ref, devices):
+    t_end, ((be, re), (bd, rd)) = _bench_pair(ref)
+    w = dict(t_from=0.3 * t_end, t_to=0.8 * t_end)
+    for dev in devices:
+        assert _e(be, re, dev, **w) == pytest.approx(_e(bd, rd, dev, **w),
+                                                     rel=1.5 * 2.79e-2), dev
