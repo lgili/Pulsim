@@ -1409,3 +1409,16 @@ def test_missing_right_limits_are_named(island):
     (m,) = msgs
     assert "1 event right limit(s) could not be computed" in m and "first at t = 5e-05 s" in m and "1 switch change(s)" in m
     assert "Distrust the event-row values" in m
+
+
+@pytest.mark.parametrize("store_every", [1, 2, 5])
+def test_right_limit_warning_is_silent_when_every_row_was_computed(store_every):
+    """Half-wave RL with V_f = 0.7: one counted fallback (a located turn-off solved
+    through g_off) whose row is stored. Thinned storage keeps no event rows, so
+    there is nothing to distrust there either: it warned at store_every 2 and 5."""
+    with warnings.catch_warnings(record=True) as cw:
+        warnings.simplefilter("always")
+        r = p.simulate(_half_wave_rl_with(V_f=0.7)[0], t_end=12e-3, dt=30e-6,
+                       engine="pwl", store_every=store_every)
+    assert r.n_right_limit_fallbacks >= 1
+    assert not [w for w in cw if "right limit(s) could not" in str(w.message)]

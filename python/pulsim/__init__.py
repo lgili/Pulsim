@@ -5611,22 +5611,22 @@ def _warn_right_limit_fallbacks(res) -> None:
     (res.n_right_limit_fallbacks; DIAG 2026-12-18c rows 14, 21). The counter
     also counts located turn-offs solved through g_off, whose row IS stored
     (every diode half-wave rectifier has them): silent when every switch change
-    has a row."""
+    has a row, and with store_every > 1, which stores no event rows at all (a
+    half-wave rectifier with V_f = 0.7 warned there with both rows computed)."""
     n = res.n_right_limit_fallbacks
     import numpy as _np
     try:   # missing rows: switch changes with neither a stored right limit nor an inner event
         if res.store_every != 1:
-            miss = None   # rows are thinned: the instants cannot be told apart
-        else:
-            t = _np.asarray(res.times, dtype=float)
-            ss = _np.asarray(res.switch_states)
-            rl = set(_np.asarray(res.right_limit_index if res.right_limit_index
-                                 is not None else [], dtype=int).tolist())
-            ie = res.inner_events
-            it = _np.asarray(ie["times"] if ie else [], dtype=float)
-            # k = 0 (the start's settle) is excluded: it is not one of the counted events
-            miss = [t[k] for k in _np.flatnonzero(_np.any(ss[1:] != ss[:-1], axis=1))
-                    if k and k not in rl and not _np.any((it > t[k]) & (it <= t[k + 1]))]
+            return
+        t = _np.asarray(res.times, dtype=float)
+        ss = _np.asarray(res.switch_states)
+        rl = set(_np.asarray(res.right_limit_index if res.right_limit_index
+                             is not None else [], dtype=int).tolist())
+        ie = res.inner_events
+        it = _np.asarray(ie["times"] if ie else [], dtype=float)
+        # k = 0 (the start's settle) is excluded: it is not one of the counted events
+        miss = [t[k] for k in _np.flatnonzero(_np.any(ss[1:] != ss[:-1], axis=1))
+                if k and k not in rl and not _np.any((it > t[k]) & (it <= t[k + 1]))]
     except (AttributeError, TypeError, ValueError, IndexError, KeyError):  # a diagnostic never breaks a run
         miss = None
     if miss == []:
