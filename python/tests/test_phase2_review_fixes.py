@@ -28,8 +28,9 @@ def _rect(vpk=400.0, kappa=100.0, cap=True):
 
 
 # The 400 V / kappa 100 / 100 uF rectifier converges without a retry since the 32-halving
-# backtrack; the cap-less 170 V / kappa 20 one still needs it (and aborts without it).
-_LEGACY = dict(vpk=170.0, kappa=20.0, cap=False)
+# backtrack; the cap-less 400 V / kappa 20 one still needs it (and aborts without it), the
+# cap-less 170 V one no longer since the 32 halvings follow a failed search only.
+_LEGACY = dict(vpk=400.0, kappa=20.0, cap=False)
 
 
 # --- A: a Python callback's exception is not a step-size problem ---

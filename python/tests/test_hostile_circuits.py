@@ -369,11 +369,12 @@ def mains_rectifier(vpk=400.0, kappa=100.0):
 
 def capless_rectifier():
     """The legacy subject of the retry tests: the mains rectifier converges without the
-    retry since the 32-halving backtrack (vout max 399.24 V at dt 2e-4, no retry); the same
-    diode at 170 V, kappa 20 with no capacitor still needs one (169.24 V, one retry) and
-    fails with max_dt_halvings=0."""
+    retry since the line search may take 32 halvings after a failed one (vout max 399.24 V
+    at dt 2e-4, no retry). Of 170/400/1000 V x kappa 20/100/1000 x C 0/10u/100u only this
+    one, 400 V, kappa 20, no capacitor, still needs one (399.18 V, one halving) and fails
+    with max_dt_halvings=0."""
     b = p.CircuitBuilder()
-    b.add_sine_voltage_source("Vac", "ac", "gnd", 0.0, 170.0, 60.0)
+    b.add_sine_voltage_source("Vac", "ac", "gnd", 0.0, 400.0, 60.0)
     q = p.IdealDiodeParams()
     q.kappa = 20.0
     b.add_nonlinear_diode("D", "ac", "vout", q, allow_non_passive=True)
@@ -443,9 +444,9 @@ def test_a_mains_rectifier_runs_at_a_coarse_dt():
     res = _run(capless_rectifier(), t_end=1.7e-2, dt=2e-4, discontinuity_restart=False)
     v = np.asarray(res.v("vout"))
     assert np.isfinite(v).all()
-    assert v.max() == pytest.approx(169.3, abs=1.0)
+    assert v.max() == pytest.approx(399.3, abs=2.0)
     assert len(res.dt_retries) >= 1
-    assert max(d.halvings for d in res.dt_retries) <= 4   # capless subject: 4 measured
+    assert max(d.halvings for d in res.dt_retries) <= 3   # capless subject: 1 measured
 
 
 def test_the_retry_does_not_move_a_single_sample():
