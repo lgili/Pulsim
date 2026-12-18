@@ -2856,3 +2856,36 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
     (row 13), missing-right-limit warning (rows 14 / 21), snubbed-diode xfail bands (row 6).
   - Recorded (pre-existing, 3.1.0 the same): IGBT with a Shockley freewheel diode has no ramp sub-stepping, E_off
     -6.8 % / E_on -12 % at k = 16; MOSFET boost per edge at k = 4 -1.3 % / +1.6 %.
+
+### Handover (wave 35, 2026-12-18)
+  - [x] Row 36 (pwl gate ramp on a step boundary, period 1 s): reproduced on 672c8eb7 (MOSFET E_off 4.1086e-6 J vs
+    trbdf2 rtol 1e-8 2.2899e-7 J, +1694 %; IGBT +17.2 %). Two links, both traced with a build: the half-open restart
+    check cancelled a corner "at" both window ends (snap band 1.42e-14 s > window 1e-14 s), and after that cure the
+    band +1.0..+1.42e-6 dt still read +951 %: `gate_ramp_at` / `gate_ramp_pieces` wrapped a corner just ahead of t
+    into the previous period with `snap`, not the pulse's band. c527d3b5: `source_jump_near` (closed window) at the
+    four centred sites, the gate-ramp tests widen snap to the pulse band. After: +2.77 % / +0.026 % over the whole
+    band; IGBT k = 2, 4 on the grid within 0.7 % (default, kappa 100, V_T 12). Prediction simulated by starting a run
+    at t_start = 0.75 s (dt 10 ns, 10 us periodic ramp, k = 1): 3.1.0 pwl +268 % vs +0.74 % at 0 s (pwl bit-identical
+    to 672c8eb7 at the boundary case); now +0.745 % at both. A hard PWM edge was not affected (-0.56 % at both on
+    3.1.0). pwl readings: 0 of 113 move.
+  - [x] IGBT gate-ramp share, steep channel (review of 672c8eb7): reproduced kappa 100 E_on +2.15 % (k=8), -1.60 %
+    (k=3), -1.70 % (k=4 and k=2, half-step start). Full cap here = 64 per piece (floor 64), not the review's raised
+    halvings, which over-resolve pieces past half a ramp. Floors 16 / 24 / 32 and a full cap from a quarter ramp all
+    left a kappa-100 case further off than the full cap (e.g. floor 24: -1.39 % vs -1.33 % at k=8 half-step). kappa
+    10 / V_T 12 at the share: every edge at k = 2, 3, 4, 8, 16, 32, 64, 128, mid- and half-step starts, within 1 % or
+    closer than the full cap (worst E_on -1.43 % vs -1.54 %, V_T 12 k=3 half-step). kappa 15 the same; kappa 30 ties at k=3 half-step
+    (-1.50 vs -1.50 %). Rule: kappa > 15 takes the full cap (kappa 100 now reads the full-cap numbers exactly). The
+    full cap's own E_on residual is pwl's outer step: kappa 100, k=8 length, -1.23 / -0.62 / -0.09 % at dt, dt/4,
+    dt/16. The boost example (kappa 15) keeps its share: restart sub-step test unchanged (19.7505 V not re-measured).
+  - Recorded: trbdf2 aborts ("zero-time diode cascade at a diode event ... no converged probe solve") on a buck
+    with a ground-referenced IGBT gate pulse with 100 ns ramps (24 V, 35 V drive, 47 uH, 100 uF, 10 Ohm), at
+    8.086 us, for kappa 10 AND 100; 3.1.0 aborts the same way, so not caused by the last push. pwl runs it (7.13 V).
+  - [ ] Row 39 (esdirk43 light-load bridge): reproduced 0.0312 uC vs 2 x KCL 53.39 uC. Traced with a print at the
+    landing commit: the conduction sits in ONE SDIRK trap landing [24.975981, 25.005611] ms under the ON mask
+    (sdirk=1, no mean stored). Both stored ends AND the right-limit row at 280 (ON, va - vp = 0.70000000) carry
+    ~0 A, yet v_C rose 2.69 mV in that trap solve: the trapezoid's start capacitor current is the history's, about
+    0.18 A (inferred from C dv = h (i0 + i1)/2, not printed), consistent with no stored row. A mean from the stored
+    ends cannot carry it; the mean that can is x_bar with G x_bar = b_bar - C (x1 - x0)/h under the landing's mask
+    (one extra solve per landing; G can be singular with capacitor-only nodes). Not cured.
+  - [ ] Not reached (budget): bridge D1 reverse current after D4 (fuzz seeds 10, 16, 48 re-confirmed failing at
+    n_diode_events 20 > 19; seed 9 passed in this run), row 37 pwl, row 3, row 18, row 13.

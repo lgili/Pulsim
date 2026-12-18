@@ -438,12 +438,14 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
   Pre-existing (3.1.0 the same), recorded 2026-12-18: an IGBT with a Shockley freewheel
   diode gets no ramp sub-stepping at all and reads E_off -6.8 % / E_on -12 % at a ramp over
   16 steps; the MOSFET boost per edge at a ramp over 4 steps reads -1.3 % / +1.6 %.
-  Runs with a level-1 MOSFET keep the full cap per piece: its channel turns over a narrow
-  band of the sweep, and the share read E_off +3.4 % (ramp over 2 steps) to +18 % (64
-  steps) against `trbdf2` at `rtol` 1e-8; with the full cap within 0.8 %.
-  Open, pre-existing (3.1.0 reads the same): a gate ramp that starts exactly on a step
-  boundary reads E_off 17x off for the MOSFET at a one-step ramp and 17 % off for the IGBT
-  on `pwl` (review 2026-12-18c, hard-switched leg, 100 V, 10 A, dt 10 ns).
+  Runs with a level-1 MOSFET, or an IGBT with `kappa` above 15, keep the full cap per piece:
+  the channel turns over a narrow band of the sweep, and the share read E_off +3.4 % (MOSFET,
+  ramp over 2 steps) to +18 % (64 steps), E_on +2.15 % (IGBT kappa 100, 8 steps) against
+  `trbdf2` at `rtol` 1e-8; with the full cap within 0.8 % (MOSFET) and -1.0..-1.7 % E_on
+  (IGBTs at ramps over <= 16 steps: `pwl`'s own outer step, -0.6 % at dt/4, -0.09 % at dt/16).
+  Cured 2026-12-18 (wave 35): a gate ramp starting on a step boundary with a long pulse
+  period (1 s), or any grid-aligned periodic ramp past about 7e7 steps, read E_off up to 17x
+  off on `pwl` (MOSFET; IGBT +17 %): the pulse's snap band exceeded the restart window.
   The pieces cost Newton solves: on the
   Level-1 MOSFET chopper (`mos_l1` in
   `openspec/changes/update-linear-time-assembly/probes/golden_baseline.py`, dt = 1e-7,

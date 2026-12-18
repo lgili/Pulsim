@@ -6,6 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed (wave 35)
+- `pwl`, pulse gate ramps: a ramp corner inside the pulse's own snap band (`64 eps max(period, |t|)`, larger than the restart window once the period is about 1 s or the run is past about 7e7 steps) is now landed and sub-stepped. A one-step ramp starting on a step boundary with period 1 s read MOSFET E_off +1694 % and IGBT +17 % against `trbdf2` at `rtol` 1e-8, now +2.77 % / +0.026 %; IGBT ramps over 2 and 4 steps starting on the grid read up to +50 %, now within 0.7 %. A 10 us periodic ramp started at 0.75 s read +268 % (3.1.0), now +0.745 % as at 0 s.
+- `pwl`, IGBT gate-ramp share: an IGBT with `kappa` above 15 keeps the full cap per piece, like the level-1 MOSFET (kappa 100 at the share read E_on +2.15 % at a ramp over 8 steps and -1.70 % at 4 steps starting half a step off the grid, against -1.23 / -1.49 % at the full cap). The default IGBT (kappa 10) and the boost example (kappa 15) keep the share.
+
 ### Fixed (wave 34)
 - `trbdf2` / `esdirk43`: the diodes are decided at a source corner (a PWM / pulse source jump), as at a gate edge. A PWM source driving an IGBT's gate turned it off there with the freewheel diode kept OFF: sw at -i_L/g_off (-3.7e6 V) and part of the inductor current lost at every turn-off; `buck_igbt` with the drive referenced to the emitter read V(out) 5.71 V where `pwl` at dt 2e-8 reads 14.8537 V, now 14.85369 V. When the probe there fails under the held bits, each OFF diode is tried ON alone. Two MOSFET bucks' trbdf2 readings move to `pwl`'s (current peak 214 A -> 8.07 A). The same circuit with the gate referenced to ground now runs on `trbdf2` (14.85369 V); `pwl` still aborts on it.
 - The implausible-voltage warning no longer says "nothing in the solver is wrong" when the run also held a diode against its commutation rule.
