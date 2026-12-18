@@ -2350,17 +2350,19 @@ def test_f_y_7_the_start_record_names_the_source_and_agrees_on_the_signed_charge
     projection (solver/result.hpp: x+ = x- - M^-1 K^T lambda, dW = lambda (K x- - d)/2),
     and the record does not expose K. The exact engine orients K along V0 (K x- = +8 V,
     lambda +6e-6); pwl orients it +1 on its dominant state C2 (K x- = -8 V, lambda
-    -6e-6). Both satisfy the formula. What is fixed is K^T lambda, checked here with
-    K = sign(lambda) * (1, -1) on (C1, C2), d = 0, x- = the given 8 V / 0 V."""
+    -6e-6). Both satisfy the formula. What is fixed is K^T lambda = (q, -q) on (C1, C2),
+    q the signed charge through V0: x+ and dW are checked through it (d = 0, x- = the
+    given 8 V / 0 V), so a flipped q reads x+ = (12, -4) V and dW < 0. lambda's own sign
+    cannot be checked without K (|lambda| is, in the sample test above)."""
     # bands: rel 1e-6 = 100x the worst measured deviation (pwl charges 6.00000006e-6, 1e-8)
     for _, rec in _f_y_7_runs():
         assert list(rec.devices) == ["V0"]
         # the signed, documented field: charge through V0 from a to b (closed form 6e-6 C)
         (q,) = rec.charges
         assert q == pytest.approx(6e-6, rel=1e-6)
-        k_row = np.sign(rec.lambda_) * np.array([1.0, -1.0])
+        kt_lambda = q * np.array([1.0, -1.0])   # K^T lambda: C1 gives q, C2 takes it
         x_minus, c = np.array([8.0, 0.0]), 1.5e-6
-        x_plus = x_minus - k_row * rec.lambda_ / c
+        x_plus = x_minus - kt_lambda / c
         # closed form: the shared charge, 4 V on both (pwl's stored sample is a step later)
         assert x_plus == pytest.approx([4.0, 4.0], abs=1e-6 * 8.0)
-        assert rec.lambda_ * (k_row @ x_minus) / 2 == pytest.approx(rec.dW, rel=1e-6)
+        assert kt_lambda @ x_minus / 2 == pytest.approx(rec.dW, rel=1e-6)
