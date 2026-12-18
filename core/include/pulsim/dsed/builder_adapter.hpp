@@ -2461,11 +2461,18 @@ public:
             case K::Diode: {
                 const auto& p = pool_.diode_params(b);
                 f.vs = std::max({f.vs, std::abs(p.V_f), std::abs(p.V_th)});
+                // g_off is a conductance in every mode, as a resistor's: a circuit with
+                // no resistor left iscale at its 1e-12 A floor while a diode had to take
+                // 14 A after a jump, and the port row sank under Lemke's pivot floor
+                // ("secondary ray"). shortcut: an ideal part (g_off = 0) adds nothing;
+                // upgrade with c_max*vscale/dt where the step is known.
+                f.gmax = std::max(f.gmax, std::abs(p.g_off));
                 f.gon_max = std::max(f.gon_max, std::abs(p.g_on));
                 break;
             }
             case K::Switch:
                 f.gon_max = std::max(f.gon_max, std::abs(pool_.switch_g_on(b)));
+                f.gmax = std::max(f.gmax, std::abs(pool_.switch_g_off(b)));   // as a diode's g_off
                 break;
             case K::CurrentSource:
                 f.is = std::max(f.is, std::abs(pool_.current_source_params(b).I));

@@ -257,13 +257,12 @@ def test_a_jump_whose_stage_1_also_turns_a_diode_is_recorded():
     _check_stage_1_diode(False)
 
 
-@pytest.mark.xfail(strict=True, raises=p.UnsupportedError, reason=(
-    "OPEN, release finding F-Y-6 (measured here 2026-11-25, release defaults explicit): "
-    "mode_selection='auto' refuses at t = 2.002928932e-06 s, 'no conduction state of the "
-    "diodes (Dl) is consistent (secondary ray)' (stage 1 after the jump); legacy records it"))
 def test_f_y_6_a_jump_whose_stage_1_turns_a_diode_under_the_release_defaults():
     """Release finding F-Y-6 with the release defaults passed explicitly (branch-form
-    switches and diode, mode_selection='auto', ...): the same circuit, the same truth."""
+    switches and diode, mode_selection='auto', ...): the same circuit, the same truth.
+    'auto' refused here (no resistor: the LCP's iscale sat at its 1e-12 A floor); the
+    diodes' and switches' g_off now enter it as a resistor's G. Record dW 9.26949999715e-8 J
+    against the closed form 9.2695e-8 J."""
     _check_stage_1_diode(True)
 
 
