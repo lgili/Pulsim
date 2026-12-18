@@ -16,6 +16,7 @@ pinned) its accept / reject / event counts.
 from __future__ import annotations
 
 import argparse
+import math
 import sys
 import time
 import warnings
@@ -158,7 +159,9 @@ def check(frozen: dict, name: str, engine: str, got: dict) -> tuple:
         if g > limit:
             bad.append(f"{name} / {engine} / {k}: {g} > frozen {v}"
                        + (f" x {SLACK[engine]}" if SLACK[engine] != 1.0 else ""))
-        elif v and g < 0.95 * v:
+        # a re-freeze moves the value only if ceil(1.01 x g) (the freeze rule) is below it:
+        # newton.factorizations 4 against frozen 5 = ceil(1.01 x 4) is no reminder
+        elif v and g < 0.95 * v and math.ceil(1.01 * g) < v:
             better.append(f"{name} / {engine} / {k}: {g} < 0.95 x frozen {v} - re-freeze")
     return bad, better
 

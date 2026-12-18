@@ -237,3 +237,35 @@ def test_a_ramp_spread_over_many_pieces_takes_its_share_of_the_cap():
     caps = r.counters["restart_gate_ramp_caps"]
     assert caps >= 1000 and r.counters["restart_substeps"] <= 3 * caps, r.counters
     assert abs(r.avg("v(vout)", 3e-4, 5e-4) - t.avg("v(vout)", 3e-4, 5e-4)) <= 0.01
+
+
+def _leg(T, ts):
+    b = p.CircuitBuilder()
+    b.add_voltage_source("Vin", "vin", "gnd", 100.0)
+    b.add_inductor("L", "vin", "sw", 1e-4, i0=10.0)
+    b.add_diode("D", "sw", "vin", 1e3, 1e-6)
+    b.add_pulse_voltage_source("Vg", "g", "gnd", 15.0, 0.0, t_start=ts, pulse_width=1e-6,
+                               period=1.0, rise_time=T, fall_time=T)
+    b.add_mosfet_level1("Q", "sw", "gnd", "g", 50.0, 4.0)
+    b.set_device_losses("Q", Tj=25.0)
+    return b
+
+
+@pytest.mark.parametrize("k", [2, 4, 16, 64])
+def test_a_mosfet_gate_ramp_keeps_the_full_cap_per_piece(k):
+    """A level-1 MOSFET's channel turns over a narrow band of its gate sweep, so a ramp piece's
+    share of the cap misses it (dadcecf2, the IGBT-only saving): hard-switched leg, 100 V,
+    10 A, dt 10 ns, ramp over k steps starting mid-step. Oracle trbdf2 rtol 1e-8. At the full
+    cap (measured 2026-12-18) E_off / E_on are within +0.8 % / +0.08 % (k = 2), +0.3 / -0.08 %
+    (4), -0.07 / -0.11 % (16), -0.07 / -0.09 % (64); at the share +3.4 / +2.0, +3.6 / +3.7,
+    +5.1 / +6.1, +18 / +12 %. Bound 1 % per edge (the review's acceptance)."""
+    dt, ts, T = 1e-8, 1.0047e-6, k * 1e-8
+    t1, t2 = ts + T + 0.3e-6, ts + 2 * T + 1.3e-6
+    e = {}
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        for eng, kw in (("pwl", dict(dt=dt)), ("trbdf2", dict(rtol=1e-8, atol=1e-12, dt_init=1e-15))):
+            e[eng] = [p.simulate(_leg(T, ts), t_end=te, engine=eng, **kw).device_energy("Q")["E_cond_electrical"]
+                      for te in (t1, t2)]
+    (p1, p2), (o1, o2) = e["pwl"], e["trbdf2"]
+    assert p1 == pytest.approx(o1, rel=0.01) and p2 - p1 == pytest.approx(o2 - o1, rel=0.01), (e, k)

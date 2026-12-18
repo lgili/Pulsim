@@ -2521,7 +2521,21 @@ inline SimulationResult run_transient(
         // diode crossing inside it; 1 piece unarmed lost every cut: boost V_out 19.672 V).
         // IGBT boost (2 us ramps, dt 100 ns): 64 -> 4 per piece, V_out 19.7511 -> 19.7493 V
         // against 19.751 V (trbdf2 rtol 1e-7), restart_substeps 5.04 M -> 0.24 M.
+        // IGBT runs only: a level-1 MOSFET's channel turns over a narrow band of the sweep, so a
+        // share under the cap misses it (hard-switched leg, 100 V 10 A, dt 10 ns, mid-step ramp,
+        // vs trbdf2 rtol 1e-8: E_off +3.4 % at k = 2 steps, +5.1 % at 16, +18 % at 64; full cap
+        // +0.8 % / -0.07 % / -0.07 %). IGBT leg at its share: E_off within 0.3 % up to k = 16.
+        const bool gate_share_ok = [&] {
+            for (Index b = 0; b < graph.num_branches(); ++b) {
+                const auto& br = graph.branch(b);
+                if (pool.is_registered(br.id) && pool.kind_of(br.id) == pwl::DevicePool::StoredKind::MosfetLevel1) {
+                    return false;
+                }
+            }
+            return true;
+        }();
         auto gate_ramp_pieces = [&](Real t, Real h, Real n_max) PULSIM_STEP_DRIVER -> Real {
+            if (!gate_share_ok) return n_max;
             Real n = Real{2};
             for (const Index b : gate_ramps) {
                 const auto& p = pool.pulse_voltage_source_params(b);
