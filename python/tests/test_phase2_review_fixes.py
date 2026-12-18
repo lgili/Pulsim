@@ -15,15 +15,21 @@ import pytest
 import pulsim as p
 
 
-def _rect(vpk=400.0, kappa=100.0):
+def _rect(vpk=400.0, kappa=100.0, cap=True):
     b = p.CircuitBuilder()
     b.add_sine_voltage_source("Vac", "ac", "gnd", 0.0, vpk, 60.0)
     q = p.IdealDiodeParams()
     q.kappa = kappa
     b.add_nonlinear_diode("D", "ac", "vout", q, allow_non_passive=True)
     b.add_resistor("R", "vout", "gnd", 50.0)
-    b.add_capacitor("C", "vout", "gnd", 100e-6)
+    if cap:
+        b.add_capacitor("C", "vout", "gnd", 100e-6)
     return b
+
+
+# The 400 V / kappa 100 / 100 uF rectifier converges without a retry since the 32-halving
+# backtrack; the cap-less 170 V / kappa 20 one still needs it (and aborts without it).
+_LEGACY = dict(vpk=170.0, kappa=20.0, cap=False)
 
 
 # --- A: a Python callback's exception is not a step-size problem ---
@@ -70,7 +76,7 @@ def test_the_retry_says_it_happened():
         warnings.simplefilter("always")
         # The restart-less step is the trigger (the release rule converges this
         # rectifier without a retry): pinned legacy.
-        res = p.simulate(_rect(), t_end=1.7e-2, dt=2e-4,
+        res = p.simulate(_rect(**_LEGACY), t_end=1.7e-2, dt=2e-4,
                           enable_nonlinear_refresh=True, discontinuity_restart=False)
     assert len(res.dt_retries) >= 1
     hits = [w for w in caught if "re-taken at a smaller step"
@@ -167,7 +173,7 @@ def test_the_partial_trace_can_resolve_names():
         with pytest.raises(p.SimulationAborted) as exc:
             # The restart-less step's Newton failure is the trigger (the release
             # rule converges): pinned legacy.
-            p.simulate(_rect(), t_end=1.7e-2, dt=2e-4,
+            p.simulate(_rect(**_LEGACY), t_end=1.7e-2, dt=2e-4,
                         enable_nonlinear_refresh=True,
                         max_dt_halvings=0, discontinuity_restart=False)
     partial = exc.value.partial
