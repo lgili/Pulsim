@@ -115,7 +115,7 @@ A number that only the state log holds is re-measured before any work is planned
   `test_a_newton_device_survives_2ns_on_the_release_defaults` bounds only one draw (2 % against
   the 50 ns run). Whether (b) is a defect or a property of this circuit (a hysteretic core with
   a floating secondary) is not known: 3.1 decides.
-- [ ] 3.1 Diagnosis first (cause unknown): measure the spread of the last sample over 24 draws at
+- [x] 3.1 Diagnosis first (cause unknown): measure the spread of the last sample over 24 draws at (duplicate of 3.3, line 126: its stop rule recorded the table 2026-12-17)
   2 / 5 / 10 ns, on the hysteretic and the saturable primary, under the release defaults; locate
   the first step where two draws differ beyond 1e-9 relative and what decided there (event
   count, Newton iterations, mask). Stop rule: one diagnosis run set per primary; if the first
@@ -127,7 +127,7 @@ A number that only the state log holds is re-measured before any work is planned
   discretisation error (its difference to the 1 ns run), with the table in the test's docstring,
   or the owner accepts the measured spread and the acceptance is a `docs/known-limitations.md`
   row with the table; (a) the 10 ns cell passes on 24 of 24 draws, or the owner's acceptance is
-  recorded in `docs/known-limitations.md` and the mark's reason Re-measured 2026-12-17: discretisation error 2 ns vs 1 ns = 1.46e-5 V against a spread of 6.1e-5 V (about 4x, part (b) fails); saturable 1.9e-11 V passes.
+  recorded in `docs/known-limitations.md` and the mark's reason Re-measured 2026-12-17: discretisation error 2 ns vs 1 ns = 1.46e-5 V against a spread of 6.1e-5 V (about 4x, part (b) fails); saturable 1.9e-11 V passes. Re-measured 2026-12-18 (wave 32): differential v(vout) - v(rect_neg) spread 6.09e-5 V (two clusters, a simultaneous two-diode turn-off at 6.2416 us ordered by the draw) against 1.46e-5 V discretisation; the absolute v(vout) spreads 0.117 V (floating common mode).
 
 ## 4. A per-step `b_extra_fn` read half a step early inside the restart steps
 - Symptom: a `b_extra_fn` whose value a `step_observer` changes every step is applied as the mean
@@ -176,14 +176,14 @@ A number that only the state log holds is re-measured before any work is planned
 - Today: `docs/release-3.0-notes.md` "Cost" (the gate-ramp paragraph), `docs/known-limitations.md`
   (the gate-ramp bullet), counters `restart_gate_ramp_caps` / `restart_substeps`; claim row in
   `python/tests/test_examples_claims.py` (`near(19.75, 0.1)`).
-- [ ] 5.1 Diagnosis first: per ramp piece, the sub-step count actually needed for the piece's
+- [x] 5.1 Diagnosis first: per ramp piece, the sub-step count actually needed for the piece's (duplicate of 5.2, line 182)
   error (refine one piece at 8 / 16 / 32 / 64 / 128 sub-steps against a 1024 sub-step run).
   Stop rule: 20 pieces of the IGBT boost and 20 of a MOSFET gate-ramp circuit; then decide
 - [ ] 5.2 Done when: `run_boost_realistic_igbt.py` reads V_out within 0.02 V of 19.751 V and
   `counters['restart_substeps']` is at most 504 000 (a tenth of 5.04 million; proposed target,
   the owner may set another); the cost change is measured in instructions per step under the
   cost gate of `AGENT_RULES.md`; the release notes' paragraph and the known-limitations bullet
-  are updated with the new numbers Re-measured 2026-12-17: V_out 19.7511 V (ok); restart_substeps 5,042,306 against the target 504,000; simulation 17.0 s.
+  are updated with the new numbers Re-measured 2026-12-17: V_out 19.7511 V (ok); restart_substeps 5,042,306 against the target 504,000; simulation 17.0 s. partial (wave 32, dadcecf2): V_out 19.7493 V (trbdf2 rtol 1e-8 19.7511 V), restart_substeps 242,910, simulation 2.9 s; missing: the instructions-per-step cost gate (wall only measured).
 
 ## 6. `trbdf2` without `dt`: a forward converter's rectifier diode held in the wrong state
 - Symptom: `projects/converters/forward` (`forward_pulsim_validation.py`, `simulate_forward`)
@@ -410,11 +410,11 @@ A number that only the state log holds is re-measured before any work is planned
 - Related limitation: `docs/release-3.0-notes.md` "`trbdf2` stage solves of a probe-sized step"
   (up to 1.2e-7 A of 24 A on the three-phase VSI golden; `refine_probe_solves` costs +16 to
   +21 %).
-- [ ] 8.1 Re-measure on today's main: the refinement count and its cost on the VSI with and
+- [x] 8.1 Re-measure on today's main: the refinement count and its cost on the VSI with and (duplicate of 8.3, line 418)
   without the branch's pivot rule (by default the post-edge and landing solves are refined; the
   two stage solves of a probe-sized step are not, `docs/known-limitations.md` "On default
   options: probe-sized rows on the variable-step engine")
-- [ ] 8.2 Judge the 26 moved cells against the exact engine (closer / farther / equal)
+- [x] 8.2 Judge the 26 moved cells against the exact engine (closer / farther / equal) (duplicate of 8.3, line 418)
 - [ ] 8.3 Done when: the branch is landed with every moved cell listed with before / after and
   its oracle and the cost gate passed, or it is retired with the measurement recorded here and
   the branch deleted
@@ -1269,7 +1269,7 @@ queue. Items sourced only to the state log are re-measured first; no cause is st
   `test_requested_lm_does_not_stop_on_a_small_residual_alone`): lag 0.5 V / 13.8 V / 25.4 V
   -> 1.4e-14 V. LM off unchanged: nine golden digests, `goldens.py`, counters; every LM test
   (Python 202, C++ layer4_v1 / layer5_v4) passes.
-- [ ] 13.28 Open (2026-12-11, found during 13.27): LM PROMOTED from a plain solve (near-miss
+- [x] 13.28 Open (2026-12-11, found during 13.27): LM PROMOTED from a plain solve (near-miss (closed: 12-17 promoted LM exit not wrong beyond round-off; ll16 side abort 8465b853, line 2564)
   streak or a singular factor) keeps the residual-only exit 13.27 removed from requested LM:
   it returns at the first LM iteration whose starting residual is under tol_res. Tightening
   it as for requested LM moved `shockbuck_trbdf2` (states up to 9.1e-2, 55 LM attempts
@@ -1456,7 +1456,7 @@ queue. Items sourced only to the state log are re-measured first; no cause is st
   with the default selection at t_end = 0.2 s: the first horizon 1e2*h_e = 2 us is already past
   the 54.5 ns zero (10 000 `cut_set` records; bus 271.39984 V against trbdf2 rtol 1e-9
   271.404631 V). judge_ looks past the parasitic transient on purpose (scheduler.hpp ~4258), so
-  a "clear at t itself" rule was not tried. Re-measured 2026-12-17: the 55 us and 200 us lcp cells are still strict xfail.
+  a "clear at t itself" rule was not tried. Re-measured 2026-12-17: the 55 us and 200 us lcp cells are still strict xfail. Re-measured 2026-12-18 (wave 32): 55 / 200 us lcp still dropped; default selection at 0.2 s cured (0 cut_set, bus 271.404664 V vs trbdf2 271.404631 V); a tie-ON horizon cap was tried and reverted (31b708b9, five exact-engine tests failed).
 - [ ] pwl inner events: a capacitor tied directly across a source that starts a ramp at the
   corner gives no right limit (pin fails, counted in n_right_limit_fallbacks; 2 of 12 684 on the
   benchmarks: ll14, ll15). `.scratch/b8/cover.py pwl`: 415 of 44 442 mask changes still have no
@@ -1533,7 +1533,7 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   v(sw_drain) 184.85 V against the oracle 24.00 V and SW loss 2015 W against 25.0 W;
   synchronous_flyback's other-device losses sum to 3.97e4 W (the energy balance gives
   -39 666 W for S_pri). Not traced. Verified 2026-12-17: flyback_converter esdirk43 avg v(sw_drain) 24.066 V vs flux oracle 24.000 V (was 184.85), SW loss 24.99 W vs 25.00 W (was 2015); synchronous_flyback S_pri 4.098 W vs 4.094 W (was 3.97e4); fixed by 09447045 / 71377563 / 85ddddfa, `test_esdirk43_rcd_turn_off_decay.py` 8 passed; the 0.066 V left is the chord item.
-- [ ] S3 (VSI, dead time, phase current crossing zero; sawtooth, td 1 us, t_end 0.0173 s, event
+- [x] S3 (VSI, dead time, phase current crossing zero; sawtooth, td 1 us, t_end 0.0173 s, event (closed: aae88860, line 2263; fuzz-draw remainder line 2367)
   near t = 0.0172423778 s): a real engine defect. Measured with temporary stderr prints at
   `push_time` and at the chatter break (`trbdf2_transient.hpp` ~6625, patch kept as
   `.scratch/b9d/dbg.patch`): phase b's high diode d2 turns off at -8.0e-7 A (as on dsed);
@@ -1907,7 +1907,7 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   fc253be5, but test_leak_mode_right_limit_resolution fails pwl buck/boost at g_off 1e-7 and
   1e-5 (row reads 0 V where dsed holds 33..35 V): the proviso fails, not landed. Accepted as a
   sampling artefact; no code change.
-- [ ] (1) Light-load bridge beyond 1e5 Ω, not fixed. The guess (the first step after a located
+- [x] (1) Light-load bridge beyond 1e5 Ω, not fixed. The guess (the first step after a located (duplicate of line 2730)
   turn-on keeps the pre-event size) is CONTRADICTED for trbdf2 by the rows (R 3e5, 1 mF, dsed
   windows 27.89 us at 14974 + k·10000 us): at the two missed windows one step (from -3.80 us,
   ~92 us) crosses the whole window with the pair reverse at t, t+γh and t+h. Tried (patch kept:
@@ -2242,7 +2242,7 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   form (1e-4: -1.0050e-10 / -1.0050e-10; 0: -5.05e-13 / -5.0e-13). Test over delta 0, 1e-6 ..
   100 V on pwl/trbdf2/dsed, abs Cl·1e-6 V MEASURED (fuzzed rows reach 9.1e-13 C, not traced).
   Charge/impulse files 2400 pass; trbdf2 + esdirk43 readings 0 moved; fuzz 0..60: 0 failures.
-- [ ] (2) VSI dead band on trbdf2, (3) light-load bridge beyond 1e5 Ohm, (4) ll11 9.6 us abort:
+- [x] (2) VSI dead band on trbdf2, (3) light-load bridge beyond 1e5 Ohm, (4) ll11 9.6 us abort: (closed: (2) aae88860; (3) = light-load bridge box line 2730; (4) 8694f6c4, line 2424)
   NOT REACHED in wave 18 (budget spent on item 1's contradicted diagnosis and review items A, B).
 
 ### Handover (wave 18, 2026-12-17)
@@ -2279,10 +2279,10 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   as a non-strict xfail naming 1.273 W.
 - [~] (review A) small-jump test: abs = Cl·delta/2 for delta > 0 (a zero booking fails at
   every delta > 0), esdirk43 added; delta 0 keeps Cl·1e-6 V because of (B).
-- [ ] (review B) trbdf2 right-limit row i(V) ~1 mA after a round-off record at delta 0: NOT
+- [x] (review B) trbdf2 right-limit row i(V) ~1 mA after a round-off record at delta 0: NOT (duplicate of line 2540)
   REACHED (no print taken). Reviewer's reading: the 16-ulp floor books Cl's -1.8e-12 V
   solve round-off; the BE right-limit solve over last_probe_dt then reads C·dv/h_p.
-- [ ] (2) light-load bridge beyond 1e5 Ohm, (3) ll11 9.6 us, (4) wave-18 leftovers: NOT REACHED.
+- [x] (2) light-load bridge beyond 1e5 Ohm, (3) ll11 9.6 us, (4) wave-18 leftovers: NOT REACHED. (closed: (2) = line 2730; (3) 8694f6c4; (4) tracked in a newer box)
 - Cherry-picked d3f2b0a4 (sine-source held impulse, from wip/sine-source-vq). Its xfail is a
   core defect: on pwl the record's charge takes a sine source's value one step late
   (1.1e-4 relative at dt = 1 ns).
@@ -2322,27 +2322,27 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   instead of D1 (3) violates, every violating diode must be named and no other; flyback
   secondary 1.9e-6 V (was 5.8e-11) on turn-off rows at 5e-15 s, the same for a 1 GOhm and a
   1 MOhm tie (so not KCL/G_tie): bound eps·(2 L_s/h)·max|i(Dout)|. Fuzz 0..60: 61/61.
-- [ ] Owed (C++): a run WRITING the floor-reject switch-off after 64 rejects in one window;
+- [x] Owed (C++): a run WRITING the floor-reject switch-off after 64 rejects in one window; (closed: 5fe7f663, line 2443)
   no Python circuit drives it since aae88860 (with the 13.22 reject-chain test above).
 - [x] (1) half_bridge_transformer_dc on esdirk43, graded by balance (not dsed): charge at
   `out` unchanged (+1.016e-7 C); flux residual primary -3.577e-5 -> -3.587e-5 V·s, secondary
   -1.463e-5 -> -1.474e-5 V·s (dsed -5.7e-6 / -4.9e-6; trbdf2 -1.1e-6 / -5.4e-8, bit-identical
   base/head). A 0.3..0.7 % move of a residual esdirk43 already carries, 6688 vs 6692 rows: a
   step-sequence change, neither a gain nor a defect. The esdirk43 flux residual itself is open.
-- [ ] (2) Cost of aae88860, medians of 7 interleaved runs (base = 8e44abf6 core built here,
+- [x] (2) Cost of aae88860, medians of 7 interleaved runs (base = 8e44abf6 core built here, (closed: narrowed by e03c4d79, line 2355)
   `.scratch/w20/base_pkg`; the pyline package was NOT used): half_bridge_transformer_dc
   +28.5 % (refinements 302 -> 16515), synchronous_flyback +38 % (116 -> 32730),
   active_clamp_forward +3.0 %, cl_boost_pi +2.7 %, VSI dead band -7 %. Above the 2 % budget,
   NOT narrowed (budget). Lead: refine a stage solve only under a mask that has a node set
   joined to ground only through inductors and OFF leaks (the VSI star, the flyback's sw node:
   the two cures); trbdf2's hb balance is identical to 4 digits with and without it.
-- [ ] (3) Review B (right-limit i(V) ~1 mA): reviewer's reading CONTRADICTED. The row reads
+- [x] (3) Review B (right-limit i(V) ~1 mA): reviewer's reading CONTRADICTED. The row reads (duplicate of line 2540)
   0.5..1.3 mA at every delta 0..100 V on both integrators (not only after a round-off record);
   its BE solve spans 2·h_p (h_p 0.8..1.5e-15 s) and its rows carry C/(2h_p)·v ~ 4e10 A, so a
   solve at the 64-eps floor leaves ~5e-4 A. A re-solve from that solve's own slots (tried,
   reverted) moved the current by 1.4..2.5 mA. Cure needs a right-limit current not taken from
   a femtosecond solve (source-derivative / projection). Integral effect <= 1e-12 C (tested).
-- [ ] (4) VSI 2 fuzz draws, (5) light-load bridge, (6) ll11: NOT REACHED.
+- [x] (4) VSI 2 fuzz draws, (5) light-load bridge, (6) ll11: NOT REACHED. (closed: (4) line 2367; (5) = line 2730; (6) 8694f6c4)
 
 ### Handover (wave 20, 2026-12-17)
 - Landed: 59db5f14 (4 tests re-targeted), plus this docs commit. No core change.
@@ -2364,15 +2364,15 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   vs 8e44abf6: flyback +1.2 %, hb +1.3 %, acf +0.4 %, cl_boost +0.8 %, VSI -6.1 % (old HEAD
   +37.2 / +28.8 / +3.6 / +2.0 / -6.5 %). Refinement counts back to base (116 / 302 / 438 / 0),
   VSI 8383 (unchanged). New test fails on the old build (32 730), fuzz 0..60: 61/61.
-- [ ] (2) VSI 2 fuzz draws: NOT reached (lead: shift the weak group's common mode by
+- [x] (2) VSI 2 fuzz draws: NOT reached (lead: shift the weak group's common mode by (closed: 0 of 61 fuzz seeds store a row >10 V off the pole mean on 2026-12-18; likely 13865e3a)
   Σ_S r_i / Σ_{i,j∈S} J_ij after a refinement that ends above the floor; summing J over the
   group keeps h/(2L) that the factor loses).
-- [ ] (3) Right-limit i(V) after a closure: same ill-conditioning family, not a solve defect.
+- [x] (3) Right-limit i(V) after a closure: same ill-conditioning family, not a solve defect. (duplicate of line 2540)
   Printed (r3c.py): v(sw) - 100 on the right-limit rows is -1.8e-12 / 0 / -4.5e-13 V (a few ulp
   of 100 V) while i(V) reads 1.34e-3 / 1.24e-3 / -2.4e-7 A; the companion carries
   C/(2 h_p)·v ~ 5e10 A, so even an exact-rounding solve leaves ~eps·5e10 = 1e-5 A, 1e8 x the
   1e-13 A truth. Refinement cannot cure it; needs a current not read from that solve. NOT fixed.
-- [ ] (4) light-load bridge, (5) ll11, (6) floor-reject switch-off writer: NOT reached. For (6):
+- [x] (4) light-load bridge, (5) ll11, (6) floor-reject switch-off writer: NOT reached. For (6): (closed: (4) = line 2730; (5) 8694f6c4; (6) 5fe7f663)
   the PSFB at rtol 3e-10 / 1e-10 / 5e-11 gives 62 / 70 / 38 floor rejects over the run but
   never 65 in one window (state stays 0): no Python circuit drives it.
 - Review 2026-12-17h: A (grind hint coverage) restored in
@@ -2402,7 +2402,7 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   and on the restored grind-hint test.
 
 ## Wave 22 (2026-12-17, fix/loop-charges-all-engines)
-- [ ] (1) Ten paralleled bridges at rtol 1e-7 (trbdf2): NOT cured (cap reached). Measured on
+- [x] (1) Ten paralleled bridges at rtol 1e-7 (trbdf2): NOT cured (cap reached). Measured on (closed: 13865e3a, line 2461; remainder = ten bridges fuzz, line 2742)
   832ecd52 with a print in refine_probe (per refined solve: backward error before / after, the
   correction at p and n): no refined solve produced the kV rows. Every large correction is a
   2e-14 s trapezoidal probe moving p, n and the conducting x node together by 30-590 V (backward
@@ -2432,14 +2432,14 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   (kAbortStateFactor; 100 missed the 3e4 V draws), the node, the switching devices at the high
   nodes ('S_hi', 'S_lo') and the cure (body / freewheel diode, C_oss, snubber). Fuzz 61/61.
   Not done: an energy balance across the spike.
-- [ ] (3) Light-load bridge beyond 1e5 Ohm: measured, not cured. On this tree R 1e5 / 1 mF is
+- [x] (3) Light-load bridge beyond 1e5 Ohm: measured, not cured. On this tree R 1e5 / 1 mF is (duplicate of line 2730)
   already 10 / 10 on both integrators (an earlier wave's pair-sum location). R 3e5 / 1 mF:
   trbdf2 8 of 10, esdirk43 10; both misses are class A (no stored row in the forward window:
   steps of h_max = 1e-4 s straddle a ~52 us window; nearest row pair sum -1.04 mV, both diodes
   reverse). No noise bound is involved there, so the "bound from the loop's round-off" guess is
   not the mechanism at 3e5. Lead: test the pair sum at the stage point, or cap h near a source
   extremum while the loop overdrive is within one droop. 1e4 / 10 mF not re-measured.
-- [ ] (4) Right-limit row current after a source closes onto its capacitor: not reached.
+- [x] (4) Right-limit row current after a source closes onto its capacitor: not reached. (duplicate of line 2540)
 - [x] (5) Floor-reject switch-off writer tested in C++ (5fe7f663): the window count moved into
   LteController::take_floor_reject (same rule), driven by a synthetic chain: 64 per window over
   five windows stay on; the 65th in one window switches off, save() writes bit 2, load()
@@ -2470,14 +2470,14 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   cured: on esdirk43 at default rtol, 21 of 61 ulp draws turn ~10 diodes off together with
   ~2e-4 A left in their inductors; those nodes kick to ~1e5 V for a few 2e-13 s steps and the
   bus common mode then reads 200-860 V (KCL-consistent: an event-location defect).
-- [ ] (1b) Right-limit source current after closing onto a capacitor: not reached.
+- [x] (1b) Right-limit source current after closing onto a capacitor: not reached. (duplicate of line 2540)
 - [ ] (1c) VSI dead band / flyback 1 GOhm tie: not reached; flyback unchanged (coupled windings
   are outside the new rule; re-measured max|sg| 1.91e-6 V, as before).
-- [ ] (2) Light-load bridge R 3e5: still 8 of 10 on trbdf2. Tried and reverted: rejecting a step
+- [x] (2) Light-load bridge R 3e5: still 8 of 10 on trbdf2. Tried and reverted: rejecting a step (duplicate of line 2730)
   whose parabola through (t, t+gamma h, t+h) of an OFF diode's signal peaks forward, retaking it to
   end at the peak. It found the bump but the retaken window still missed (a row with both diodes
   forward by 1.2 / 2.1 mV and no turn-on): the cascade at the retaken end needs study.
-- [ ] (3) DCM buck event rows, (4) ll16 damped Newton: not reached.
+- [x] (3) DCM buck event rows, (4) ll16 damped Newton: not reached. (closed: (4) 8465b853, wave 25 item 5; (3) tracked in a newer box)
 - [x] (A, review) Lost-path abort hint gated on the node's structure (43efa854).
 - [ ] (B, C, D review items): not reached. B note: a star tied by 10 MOhm with no capacitor in its
   floating block is outside the new rule (it requires a floating capacitor); the rule's KCL
@@ -2558,7 +2558,7 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   difference stayed 99.99999991059 V), so the 9e-8 V sits in the solve's right-hand side /
   history, not in the shift's round-off. Reverted; the refusal stands. Next: find which slot
   carries the 9e-8 V into the probe's RHS (print the Ci history entry before the probe solve).
-- [ ] Item 4: not reached. k2 s17 (17 bridges, default tol) at HEAD: 0 rows above 300 V, max
+- [x] Item 4: not reached. k2 s17 (17 bridges, default tol) at HEAD: 0 rows above 300 V, max (duplicate of line 2742)
   |v(n)| row has 168 V on the x nodes (the review's 51.7 kV on 51 rows not reproduced here; not
   traced which commit changed it). esdirk43 ten-bridge fuzz not run.
 - Item 5 (ll16 + requested LM): a requested-LM solve that spends its budget damped is retaken
@@ -2589,7 +2589,7 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   primary 0.1925 -> 0.0029 V (trbdf2: 0.00096 / 0.0013). Uncovered: ESDIRK landings and rows
   whose start is not the step's (7494 of 8294 ACF intervals covered). Memory: (n + 2) doubles
   per covered row. Test: test_interval_means.py (fails without the export: 7e-3 rel).
-- [ ] B (dsed exact integrals): NOT reached (budget). lr_spike avg v(d) still 2590.35 V vs 24;
+- [x] B (dsed exact integrals): NOT reached (budget). lr_spike avg v(d) still 2590.35 V vs 24; (closed: f4ce1a3b, line 2612)
   rows hit the 4096-per-step output cap on a 1.6 GHz ring (n_output_capped 10). The consumer
   is ready: a dsed run that fills result.interval_mean_t0/t1/states with exact interval means
   (tier 1: Re V(h·φ1(λh)z + h²·φ2(λh)w)/h at each ped_push_sample whose previous row is on the
@@ -2623,13 +2623,13 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   store_every 10: esdirk43 17.0647 -> 23.999384, trbdf2 23.8119 -> 23.998378 (= store_every 1).
 - [x] Review gap 2 (62339da0): the in-loop Recorder window on trbdf2/esdirk43 still integrates the
   line (23.824962 vs res.avg 23.999384); NOT made to agree (C++ feed); res.avg docstring corrected.
-- [ ] 2 partial (d8cb3aef): ESDIRK landing steps store their stage mean (ACF uncovered intervals
+- [x] 2 partial (d8cb3aef): ESDIRK landing steps store their stage mean (ACF uncovered intervals (duplicate of line 2653)
   780 -> 365, their error -1.22e-4 -> -6.2e-5 of T; rectifier 5-6 of 6 landings covered over fuzz).
   Still uncovered: interpolated landings, SDIRK restart landings, probe rows. NOT done: rms and the
   loss summary (mean of the square / products per step: needs the stage rows, ~4 extra rows per
   step, or a per-reading export); the remaining ACF res.avg gap (-1.05e-4) matches the engine's
   own sample error at default tolerance (-5.2e-5; +4e-6 at rtol 1e-6), not the quadrature.
-- [ ] 3 (13.20 commutation energy) and 4 (ten bridges fuzz): NOT reached (budget).
+- [x] 3 (13.20 commutation energy) and 4 (ten bridges fuzz): NOT reached (budget). (closed: (3) 991b2a1b, line 2724; (4) = line 2742)
 - Cost (open, owner decision): dsed simulate() wall with the means vs without (same build, a
   temporary switch, medians of 5): boost_pfc 0.539 -> 0.707 s (1.31), long_run_drift_buck 0.241 ->
   0.360 (1.50), cl_boost_pi 0.151 -> 0.189 (1.25), active_clamp_forward 0.245 -> 0.322 (1.31);
@@ -2658,7 +2658,7 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   test_switch_state_record's dsed summary pin back to 1e-9 (coordinator item a).
 - Coordinator item b: res.avg docstring says a window bound inside an interval with a mean is
   interpolated (store_every 100: 6e-2; dsed 7e-6..2.3e-4); the exact partial dsed interval NOT done.
-- [ ] 3 (in-loop Recorder vs res.avg), 4 (13.20), 5 (ten bridges): NOT reached.
+- [x] 3 (in-loop Recorder vs res.avg), 4 (13.20), 5 (ten bridges): NOT reached. (closed: (3) 8d27fc7e + f404785b, line 2705, and 99457f84; (4) 991b2a1b; (5) = line 2742)
 - NOT run: the disk fell to 213 MB free during the related-files pytest (other lines' use; my scratch
   1 MB), below the 1000 MB floor: no final build after f22cf4b2's last C++ edit (the built .so is that
   commit's code; the measurement build had a temporary getenv line, since removed), no full ctest,
@@ -2708,9 +2708,9 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   pass can read the probe (capacitor i()/p() are loop-only: left as the line). a11: 23.824962 ->
   23.999384 V (= res.avg). Windowed loss summaries do NOT share this code and still read the line
   (llc esdirk43 S_hi [0, 2e-8] 3.2609e-5 J vs whole-run 3.2006e-5): not done.
-- [ ] 4 (13.20): not cured, +544.5 % / +26.84 %; cause measured (see 13.20): one step crosses the
+- [x] 4 (13.20): not cured, +544.5 % / +26.84 %; cause measured (see 13.20): one step crosses the (closed: 991b2a1b, line 2724)
   100 ns ramp; rtol 1e-6 same rows; dt 1e-9 cures. No fix (C++ stage test).
-- [ ] 5 (ten bridges fuzz): not reached; nominal draw only: 0 of 60 diodes turned off above 50 mA.
+- [x] 5 (ten bridges fuzz): not reached; nominal draw only: 0 of 60 diodes turned off above 50 mA. (duplicate of line 2742)
 - Checks after f404785b (last code change; C++ last changed 51ef5bf8): full build -j1, ctest
   1161/1161, ruff + openspec 60/60 + no raw __attribute__; full pytest at 8d27fc7e: 5 failed
   (caused by 8d27fc7e, fixed in f404785b, 116 passed in those files), re-run after f404785b:
@@ -2771,3 +2771,36 @@ Measured on 2207aa2e, default options, scripts in `.scratch/b9d/` (`d1.py`, `d2.
   not this tree: build/ stayed 742 MB). Run before this wave's push: the targets touched were built and run
   (layer0 [pulsim_lu] 37 cases, the Newton zero-alloc case), the Newton / golden / identity / counter pytest subset
   (151 passed), test_decimate_accepted (10 passed), fuzz 0..60 on the new tests. Resume with the full gate_core run.
+
+### Handover (wave 32, 2026-12-18)
+- [ ] 1 partial (section 5, dadcecf2): diagnosis on today's tree: gate-ramp sub-steps per piece set globally,
+  V_out 1 / 4 / 16 / 64: 19.6718 / 19.7493 / 19.7509 / 19.7511 V (trbdf2 rtol 1e-8: 19.7511 V); 1 piece runs the
+  piece unarmed (0 crossings cut). Phase windows at 64 (others 1): rise only 19.659, fall only 19.764, fall first half
+  19.726 V: the need is not where the IGBT's alpha moves (an alpha-law sizing read 19.659 V and was dropped). Landed:
+  a ramp spanning several pieces gives each its share of the cap, ceil(64 x piece / ramp), at least 2. Boost example
+  restart_substeps 5,042,306 -> 242,910, simulation 15.7 -> 2.9 s, peak 947 -> 128 MB, V_out 19.7511 -> 19.7493 V.
+  The 5 J cut tests (ramp inside one step) keep 64. New test: 0.5 ms boost mean v(vout) 3.3e-3 V off trbdf2 rtol
+  1e-9 (bound 0.01; one unarmed piece reads 0.058 V off). 5.2 partial: instructions per step not measured under the
+  cost gate (wall only); no MOSFET gate-ramp circuit with a multi-step ramp measured.
+- [ ] 2 (section 3): re-measured. The ABSOLUTE v(vout) last sample spreads 0.117 V (1.75 %) over 24 draws at 2 ns:
+  that is the floating output's common mode (state difference 4e-3 of the state scale already at the first step).
+  The differential v(vout) - v(rect_neg) spreads 6.09e-5 V in two clusters (6.69878 / 6.69884 V, 7 / 17 draws);
+  1 ns: 6.698764 V (discretisation 1.46e-5 V). First divergence: commutation 6 at 6.2416 us, two diodes (branches 6
+  and 7) turning off within 3e-12 s, ordered differently by the draw (348 vs 344 commutations). At 1 ns one draw
+  refuses (hysteretic law, instant current move at 0.16 ms). Not cured; 3.3 stays open.
+- [ ] 3 (dsed lcp short conduction): re-measured, still dropped at 55 / 200 us (strict xfails hold). Tried
+  (a8353977, reverted 31b708b9): cap a widened pass at half the departure of the mode with the ties held ON, when that
+  is past the previous pass. The 55 / 200 us cells passed, but five exact-engine tests failed
+  (test_engine_conformance lcp-vs-default and mode-guard diagnostics [dsed], test_release_findings_c F-4-2 PSFB branch
+  form under auto, test_soft_switching_kpi both parallel rectifier diodes on lcp x2). lcp at t_end 0.2 s dropped even
+  with it (10 000 cut_set, bus 271.39984 V). The box's default-selection half is cured on today's tree without it:
+  t_end 0.2 s 0 cut_set, bus 271.404664 V against trbdf2 rtol 1e-9 271.404631 V.
+- [ ] 4 (13.8 / 13.9): not reached (budget).
+- Extra 5 (b96feec6): counter gate cell rectifier_ladder51 (156 unknowns, partial refactor on): full factorisations
+  frozen 5 / 475 (fuzz 0..60: 4-4 / 470-470), min:newton.partial_refactors 1; a frozen key the run no longer
+  reports fails (it read 0). No existing frozen value raised.
+- Extra: 30 boxes ticked from `pulsim_wt/OPEN_BOXES_2026-12-18.md` ("closed:" / "duplicate of" notes on each).
+- Checks at 31b708b9 (last code change): build -j1, ctest 1163/1163, ruff + openspec 60/60 + no raw __attribute__,
+  full pytest 10349 passed 0 failed (161 skipped, 60 xfailed, 5 xpassed), readings vs base_0c1975b9 0 differing on all
+  four engines. Fuzz 0..60 on the three new tests: 0 failures. Not run: cost gate (instructions per step), stubs
+  --check (no binding change), Eigen 3.4.0 build.
