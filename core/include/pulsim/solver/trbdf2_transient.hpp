@@ -1066,6 +1066,7 @@ inline SimulationResult run_transient_trbdf2(
     // allocation (24 % of the bridge rectifier's run time).
     pwl::SegmentAssembler seg_asm;
     pwl::NewtonWorkspace newton_ws;   // one Newton analysis per pattern per run
+    newton_ws.deep_backtrack = true;  // the follower IGBT's probe 2-cycle (nonlinear_solve.hpp)
     // add-parameter-sensitivities group 5: the stage recurrence (step/
     // sensitivity.hpp); off (no params) it is one test per stage.
     step::StageSensitivity sens{graph, pool, opts.sensitivities, "trbdf2",

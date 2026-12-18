@@ -83,6 +83,9 @@ using NonlinearRefreshFn = std::function<
 /// run: never shared between threads.
 struct NewtonWorkspace {
     sparse::Backend backend = sparse::Backend::Pulsim;
+    // Opt-in (the transient engines' run workspaces): after a failed line search, later
+    // searches of that solve may take 32 halvings instead of 8. See the backtrack in solve_with_newton_in_place.
+    bool deep_backtrack = false;
 
     // Counters, monotonic over the workspace's life.
     std::uint64_t solves         = 0;   // solve_with_newton_b_extra calls
@@ -1088,15 +1091,15 @@ inline void solve_with_newton_in_place(
                 Vector& f_nl_trial = w.f_nl_trial;
                 f_nl_trial.setZero(static_cast<Index>(n));
                 bool accepted = false;
-                // 32 halvings, not 8: an emitter-follower IGBT's logistic channel (kappa 10-100,
-                // width ~0.1 V) beside only h/(2L) on its emitter proposes 2e6 V steps; 1/256 of
-                // that never lowers the residual, the full step was taken and Newton 2-cycled
-                // (trbdf2 diode probe, ground-referenced gate buck). A step taken within 8 is unchanged.
-                // The 32 apply only once a search of this solve has failed and taken the full step:
-                // from the start, deep halvings crawl along a residual floor (kappa 20 rectifier:
-                // alpha 2.4e-4 .. 9.3e-10 at ||f|| 3.080e-2, then the full step, 200 iterations,
-                // abort) where the single full step escapes and converges in 3 more iterations.
-                for (Size bt = 0; bt < (bt_deep ? Size{32} : Size{8}); ++bt) {
+                // 8 halvings, then the full step. With w.deep_backtrack (transient run workspaces)
+                // a solve whose search already failed may halve 32 times: an emitter-follower IGBT's
+                // logistic channel (kappa 10-100, width ~0.1 V) beside only h/(2L) proposes 2e6 V
+                // steps that 1/256 never shrinks, and the full step 2-cycled (trbdf2 diode probe,
+                // ground-referenced gate buck; pwl's buck_igbt at 7.8e-6 s). Not global: 32 from the
+                // first search crawls along a residual floor (kappa 20 rectifier: alpha 2.4e-4 .. 9.3e-10 at ||f|| 3.080e-2, 200 iterations,
+                // abort) and 32 after a failed search broke the gmin-stepped DC operating point.
+                const Size bt_max = bt_deep && w.deep_backtrack ? Size{32} : Size{8};
+                for (Size bt = 0; bt < bt_max; ++bt) {
                     Vector& x_trial = w.x_trial;
                     x_trial = x + alpha * dx;
                     (void)refresh(x_trial, J_nl_trial, f_nl_trial,

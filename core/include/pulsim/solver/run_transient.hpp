@@ -974,6 +974,7 @@ inline SimulationResult run_transient(
     Vector x_prev;                                  // pre-step state snapshot
     pwl::PwlSegment retry_seg;                      // off-nominal-dt companion
     pwl::NewtonWorkspace newton_ws;   // one Newton analysis per pattern per run
+    newton_ws.deep_backtrack = true;  // buck_igbt's step 2-cycle at 7.8e-6 s (nonlinear_solve.hpp)
     const sparse::Matrix* sens_J_lin = nullptr;   // the last Newton solve's J_lin
     // add-parameter-sensitivities group 5: the stage recurrence (step/
     // sensitivity.hpp); off (no params) it is one test per step.
