@@ -1363,3 +1363,49 @@ def test_a_set_no_conductance_touches_shares_its_flux_in_the_row(choke, form):
         assert rs[ix["I(L1)"]] == pytest.approx(i / 2, rel=1e-6), i
         # the branch form's row is O(eps) off (2.5e-4 relative); the conductance form's exact
         assert rs[ix["V(n)"]] == pytest.approx(5250.0 * i, rel=1e-3), i
+
+
+def _island_buck(island):
+    """DIAG 2026-12-18c row 21 (diag_work/d7_island.py, L2 20 uH, reversed D2):
+    a floating capacitor island makes the step-start right limit's eps solve
+    singular at the 50.0012 us turn-off (1 fallback, max event view 719.7 V
+    where the closed form gives 3925.8 V); without the island the row is stored."""
+    b = p.CircuitBuilder()
+    b.add_voltage_source("V", "in", "gnd", 1.0)
+    b.add_resistor("R", "in", "a", 0.1)
+    b.add_inductor("L", "a", "sw", 10e-6)
+    b.add_switch("S", "sw", "gnd", 1e3, 1e-9)
+    b.add_resistor("Rp", "sw", "gnd", 1e3)
+    b.add_inductor("L2", "gnd", "m", 20e-6)
+    b.add_resistor("R2", "m", "k", 10.0)
+    b.add_diode("D2", "sw", "k", 1e3, 1e-9)
+    if island:
+        b.add_capacitor("Ci", "p", "n", 100e-6)
+        for nd in ("p", "n"):
+            b.add_resistor("Rt" + nd, nd, "gnd", 1e9)
+            b.add_diode("Di" + nd, nd, "gnd", 1e3, 1e-9)
+    k = b.switch_index_of("S")
+
+    def fn(t):
+        m = p.SwitchStateMask(b.graph.num_switches)
+        m.set(k, t < 50.0012e-6)
+        return m
+
+    with warnings.catch_warnings(record=True) as cw:
+        warnings.simplefilter("always")
+        r = p.simulate(b, t_end=52e-6, dt=1e-8, engine="pwl", switch_fn=fn)
+    return r, [str(w.message) for w in cw if "right limit(s) could not" in str(w.message)]
+
+
+@pytest.mark.parametrize("island", [True, False])
+def test_missing_right_limits_are_named(island):
+    """A run that ends with n_right_limit_fallbacks > 0 says so by name, with
+    the instant of the missing event row; a run with 0 says nothing."""
+    r, msgs = _island_buck(island)
+    if not island:
+        assert r.n_right_limit_fallbacks == 0 and not msgs
+        return
+    assert r.n_right_limit_fallbacks == 1
+    (m,) = msgs
+    assert "1 event right limit(s) could not be computed" in m and "first at t = 5e-05 s" in m and "1 switch change(s)" in m
+    assert "Distrust the event-row values" in m

@@ -65,16 +65,30 @@ def _opening():
     return b
 
 
-@pytest.mark.parametrize("held", ["", "'D1'"])
-def test_the_implausible_voltage_text_names_a_held_diode(monkeypatch, held):
+@pytest.mark.parametrize("engine", ["trbdf2", "pwl"])
+@pytest.mark.parametrize("where", ["none", "on_node", "elsewhere"])
+def test_the_implausible_voltage_text_names_a_held_diode(monkeypatch, where, engine):
     """The implausible-voltage warning said "Nothing in the solver is wrong" on row 38, where
-    the opened path was D1 held OFF by the engine. With a held diode in the record it says
-    the engine's missed commutation can be the cause instead (stubbed here: after the cure no
-    known circuit pairs the two). The fuzz plugin cannot perturb this circuit (no R, no C)."""
-    monkeypatch.setattr(p, "_held_diode_names", lambda builder, res: held)
+    the opened path was D1 held OFF by the engine. A diode held on the flagged node is named as
+    a possible cause; one held elsewhere is named without that claim (the old text blamed any
+    held diode). The advice is an independent check: pwl at a fixed dt for trbdf2, dsed or a
+    smaller dt for pwl (not pwl again). Held diodes stubbed: after the cure no known circuit
+    pairs the two. pwl runs without the restart rule so the megavolt stays a stored row (with it
+    the cut is an impulse record, another warning). The fuzz plugin cannot perturb this
+    circuit (no R, no C)."""
+    def held(builder, res):
+        ends = set(range(len(builder.graph.nodes)))   # every node: certainly the flagged one
+        return {"none": [], "on_node": [("D1", ends)], "elsewhere": [("D9", set())]}[where]
+    monkeypatch.setattr(p, "_held_diodes", held)
+    kw = (dict(engine="pwl", dt=1e-6, discontinuity_restart=False) if engine == "pwl"
+          else dict(engine="trbdf2"))
     with warnings.catch_warnings(record=True) as w:
         warnings.simplefilter("always")
-        p.simulate(_opening(), t_end=2e-4, engine="trbdf2", switch_fn=p.make_pwm_switch_fn(1e4, 0.5, 0, 1))
+        p.simulate(_opening(), t_end=2e-4, switch_fn=p.make_pwm_switch_fn(1e4, 0.5, 0, 1), **kw)
     msg = next(str(x.message) for x in w if "largest voltage any source" in str(x.message))
-    assert ("Nothing in the solver is wrong" in msg) == (not held), msg
-    assert (f"held diode(s) {held}" in msg) == bool(held), msg
+    assert ("Nothing in the solver is wrong" in msg) == (where != "on_node"), msg
+    assert ("held diode(s) 'D1', on this node" in msg) == (where == "on_node"), msg
+    assert ("('D9'), not on this node" in msg) == (where == "elsewhere"), msg
+    if where != "none":
+        assert ("engine='pwl' and a fixed dt" in msg) == (engine == "trbdf2"), msg
+        assert ("engine='dsed'" in msg) == (engine == "pwl"), msg

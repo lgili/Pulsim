@@ -5442,6 +5442,8 @@ def _finalize(out, plan):
             stacklevel=3)
 
     _warn_newton_roundoff(res, "simulate()")
+    if res.n_right_limit_fallbacks:
+        _warn_right_limit_fallbacks(res)
     _warn_resolution(builder, res, dt)
     _warn_unlocated_edges(res)
     if on_impulse == "warn":
@@ -5602,6 +5604,50 @@ def _warn_newton_roundoff(res, eng) -> None:
         _warn_newton_lm_floor(eng, n_lm)
 
 
+def _warn_right_limit_fallbacks(res) -> None:
+    """Restart rule: event rows whose value just after the event is missing
+    (res.n_right_limit_fallbacks; DIAG 2026-12-18c rows 14, 21). The counter
+    also counts located turn-offs solved through g_off, whose row IS stored
+    (every diode half-wave rectifier has them): silent when every switch change
+    has a row."""
+    n = res.n_right_limit_fallbacks
+    import numpy as _np
+    try:   # missing rows: switch changes with neither a stored right limit nor an inner event
+        if res.store_every != 1:
+            miss = None   # rows are thinned: the instants cannot be told apart
+        else:
+            t = _np.asarray(res.times, dtype=float)
+            ss = _np.asarray(res.switch_states)
+            rl = set(_np.asarray(res.right_limit_index if res.right_limit_index
+                                 is not None else [], dtype=int).tolist())
+            ie = res.inner_events
+            it = _np.asarray(ie["times"] if ie else [], dtype=float)
+            # k = 0 (the start's settle) is excluded: it is not one of the counted events
+            miss = [t[k] for k in _np.flatnonzero(_np.any(ss[1:] != ss[:-1], axis=1))
+                    if k and k not in rl and not _np.any((it > t[k]) & (it <= t[k + 1]))]
+    except (AttributeError, TypeError, ValueError, IndexError, KeyError):  # a diagnostic never breaks a run
+        miss = None
+    if miss == []:
+        return
+    # the counter has no instants: name the switch changes without a stored row, a
+    # superset of the fallbacks (an event where nothing jumps stores no row either)
+    where = ("" if not miss else
+             f" Where to look: {len(miss)} switch change(s) have no stored event row, "
+             "first at t = " + ", ".join(f"{x:.6g}" for x in miss[:5])
+             + (", ..." if len(miss) > 5 else "") + " s.")
+    _planning.emit("right_limit_fallbacks",
+        f"simulate(): {n} event right limit(s) could not be computed "
+        f"(res.n_right_limit_fallbacks): the solve for the value just after the "
+        f"event failed or its diode mode did not hold, so the event row is "
+        f"missing.{where} Distrust the event-row values at those instants and "
+        f"readings built from them (pulsim.with_event_limits(res), peaks, the "
+        f"voltage check): there the value shown is the next stored sample, which "
+        f"can miss the spike or jump. A floating capacitor island (tie it to "
+        f"ground) and a cut inductor current at a Newton diode's node are known "
+        f"causes; cross-check with engine='dsed' or a smaller dt.",
+        stacklevel=4)
+
+
 def _set_run_info(res, engine: str, stats=None) -> None:
     """Fill ``res.grid`` / ``res.stats`` (add-probes-and-recorders D3)
     from what the engine reports; counters it does not report stay 0."""
@@ -5748,14 +5794,17 @@ def _trbdf2_warn_stats(res, builder, stats, engine_asked) -> None:
                 RuntimeWarning, stacklevel=4)
 
 
-def _held_diode_names(builder, res) -> str:
-    """Names of the event diodes the record holds against their commutation rule ('' if none)."""
+def _held_diodes(builder, res) -> list:
+    """(name, its node indices) of each event diode the record holds against its
+    commutation rule ([] if none)."""
     try:
         from . import _diode_state
-        return ", ".join(repr(tr.name) for tr in _diode_state.diode_state_traces(
-            builder, res).values() if tr.n_rule_violations)
-    except (AttributeError, TypeError, ValueError, IndexError, RuntimeError):  # a diagnostic never breaks a run
-        return ""
+        return [(tr.name, {br["from_"], br["to"]} - {-1})
+                for tr in _diode_state.diode_state_traces(builder, res).values()
+                if tr.n_rule_violations
+                for br in (builder.graph.branches[builder.branch_id_of(tr.name)],)]
+    except (AttributeError, TypeError, ValueError, IndexError, KeyError, RuntimeError):  # a diagnostic never breaks a run
+        return []
 
 
 def _floating_subnets(builder) -> list:
@@ -6069,14 +6118,29 @@ def _auto_check_voltage_sanity(res, builder, factor, dt=None):
                 "inductor currents stay close. Check that instant on engine='dsed' or with "
                 "integrator='esdirk43' (docs/known-limitations.md, 'A phase current "
                 "crossing zero inside a dead band').")
-        elif cut >= 0 and (held := _held_diode_names(builder, res)):
+        elif cut >= 0 and (held := _held_diodes(builder, res)):
             # row 38: D1 held OFF across a source corner was the opened path (-i_L/g_off)
-            msg = msg[:cut] + (
-                f" Here the run also held diode(s) {held} in a "
-                "state their commutation rule forbids: an OFF diode is the path such a "
-                "voltage opens, so the engine's missed commutation, not the circuit, can be "
-                "the cause. Cross-check with engine='pwl' and a fixed dt.")
+            msg = _with_held_diodes(msg, cut, held, volt.node, dt)
         _planning.emit("implausible_voltage", "simulate(): " + msg, stacklevel=4)
+
+
+def _with_held_diodes(msg, cut, held, node, dt):
+    """The implausible-voltage text when the record holds diode(s) against their
+    rule: a cause only for a diode on the flagged node; the cross-check is one
+    independent of the run's engine (dt: the fixed engine). Out of line: inlined,
+    it pushed _auto_check_voltage_sanity's jumps past one byte (+2 bytecodes a run)."""
+    at = ", ".join(repr(nm) for nm, ends in held if node in ends)
+    check = ("engine='dsed' (a linear-switched circuit) or a smaller dt" if dt
+             else "engine='pwl' and a fixed dt")
+    if at:
+        return msg[:cut] + (
+            f" Here the run also held diode(s) {at}, on this node, in a "
+            "state their commutation rule forbids: an OFF diode is the path such a "
+            "voltage opens, so the engine's missed commutation, not the circuit, can "
+            f"be the cause. Cross-check with {check}.")
+    return msg + (" The run also held a diode against its commutation rule ("
+                  + ", ".join(repr(nm) for nm, _ in held) + "), not on this node; "
+                  f"that is not shown to be the cause here. Cross-check with {check}.")
 
 
 def _warn_impulse_voltage(res, builder, f, dt):

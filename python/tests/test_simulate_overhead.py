@@ -29,7 +29,10 @@ pytestmark = pytest.mark.skipif(
 # The release (update-number-changing-release group H): pwl 2800, trbdf2 3622,
 # and the no-dt call, which the release routes to the exact engine, 3634
 # against the no-dt ceiling (3760, measured on trbdf2 before the release).
-_CEILING = {"pwl": 2890, "trbdf2": 3760, "exact": 3760}
+# pwl 2890 -> 2894 (2026-12-18, wave 35): measured 2890 at 672c8eb7 (at the old ceiling)
+# and 2894 with the run-end `if res.n_right_limit_fallbacks:` check (LOAD_FAST, LOAD_ATTR,
+# TO_BOOL, POP_JUMP_IF_FALSE = exactly +4); the warning it guards costs 0 when the count is 0.
+_CEILING = {"pwl": 2894, "trbdf2": 3760, "exact": 3760}
 
 _SCRIPT = r"""
 import gc, sys, warnings
