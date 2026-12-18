@@ -1052,6 +1052,10 @@ inline SimulationResult run_transient(
     std::vector<bool> ln_bits;
     bool ln_pre = false;
     pwl::StatefulHistories::Snapshot ip_hs;
+    // the restart probe's last stage: its end and the stateful kinds after it
+    pwl::StatefulHistories::Snapshot ip_hs_y;
+    Vector ip_last;
+    bool ip_last_ok = false;
     std::vector<solver::ReinitRecord> impulse_pending;
     Vector event_rl_x;
     // F-SB-1 (event_right_limit): the probe's verdict for the right limit
@@ -3042,6 +3046,7 @@ inline SimulationResult run_transient(
             ip_x1 = x;
             ip_b = b_extra;
             step::snapshot_into(history, hs, ip_hist, ip_hs);
+            ip_last_ok = false;
             const Size iters_s = iters;
             const bool flipped_s = flipped;
             const bool cycle_s = mask_cycle;
@@ -3100,15 +3105,33 @@ inline SimulationResult run_transient(
             // One more BE stage of γh, from y (the histories at y), the
             // sources shifted by *s (nullptr: frozen); x: its start, its end.
             auto stage_from = [&](const Vector& y, const Vector* s, Real at) {
+                // A stateful kind rebuilds its previous state from y through the
+                // affine law of the solve that produced y (Lauritzen q_M = k0 +
+                // k1 q_E(y), the IGBT tail's Q): the restored k0 is the first
+                // stage's, so a y from a later stage read 3.55e-6 V off at the
+                // first sample (the external twin, whose q_M is an unknown, read
+                // right). Taken here from y's own solve when y is the last one.
+                const bool from_last = ip_last_ok && hs.any()
+                    && y.size() == ip_last.size() && y == ip_last;
+                if (from_last) {
+                    hs.extrapolate_previous(y, Real{1});
+                    hs.snapshot_into(ip_hs_y);
+                }
                 step::restore(history, hs, ip_hist, ip_hs);
                 history.extrapolate_previous(y, Real{1});
-                hs.extrapolate_previous(y, Real{1});
+                if (from_last) hs.restore(ip_hs_y);
+                else hs.extrapolate_previous(y, Real{1});
                 history.compute_b_extra_backward_euler(h_s, ip_h1);
                 b_extra = ip_b - ip_h0 + ip_h1;
                 if (s != nullptr) b_extra += *s;
+                ip_last_ok = false;
                 if (!solved) return;
                 try {
                     run_event_iteration(at, dt_eq, true, true);
+                    if (hs.any()) {
+                        ip_last = x;
+                        ip_last_ok = true;
+                    }
                 } catch (const pwl::NewtonRoundoffBudgetExceeded&) {
                     throw;
                 } catch (const std::runtime_error&) {
