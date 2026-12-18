@@ -430,7 +430,10 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
   (the MOSFET's 1 ps fall at the default cap) is the cut-set record,
   caused by the device, as before. Only ramps inside the restart's steps
   are sub-stepped (a gate ramp longer than the restart window's three
-  steps is integrated as before past them). The pieces cost Newton solves: on the
+  steps is integrated as before past them). A ramp spanning several steps gives each
+  piece its share of the cap, `ceil(2^max_dt_halvings × piece / ramp)`, at least 2 (IGBT
+  boost, 2 µs ramps at 100 ns: 4 per piece, V_out 19.7493 V against 19.7511 V `trbdf2`).
+  The pieces cost Newton solves: on the
   Level-1 MOSFET chopper (`mos_l1` in
   `openspec/changes/update-linear-time-assembly/probes/golden_baseline.py`, dt = 1e-7,
   5e-4 s) its 400 restart steps take about 35 solves each against one for an ordinary

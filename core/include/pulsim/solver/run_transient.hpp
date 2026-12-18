@@ -2514,6 +2514,29 @@ inline SimulationResult run_transient(
             }
             return false;
         };
+        // update-3.0-follow-ups 5: the cap resolves ONE gate sweep (a ramp from on to off) in
+        // n_max sub-steps, the count the 5 J cut needed (DECISIONS, Newton ramp). A ramp spread
+        // over several pieces is already cut by them: a piece gets the cap's share of the ramp
+        // it covers, ceil(n_max * overlap / ramp), at least 2 (the armed path, which locates a
+        // diode crossing inside it; 1 piece unarmed lost every cut: boost V_out 19.672 V).
+        // IGBT boost (2 us ramps, dt 100 ns): 64 -> 4 per piece, V_out 19.7511 -> 19.7493 V
+        // against 19.751 V (trbdf2 rtol 1e-7), restart_substeps 5.04 M -> 0.24 M.
+        auto gate_ramp_pieces = [&](Real t, Real h, Real n_max) PULSIM_STEP_DRIVER -> Real {
+            Real n = Real{2};
+            for (const Index b : gate_ramps) {
+                const auto& p = pool.pulse_voltage_source_params(b);
+                Real u = t - p.t_start;
+                if (p.period > Real{0}) u -= std::floor((u + snap) / p.period) * p.period;
+                const Real fall_at = p.rise_time + p.pulse_width;
+                const Real r0[2] = {Real{0}, fall_at}, r1[2] = {p.rise_time, fall_at + p.fall_time};
+                for (int j = 0; j < 2; ++j) {
+                    if (!(r1[j] > r0[j])) continue;
+                    const Real ov = std::min(u + h, r1[j]) - std::max(u, r0[j]);
+                    if (ov > Real{0}) n = std::max(n, std::ceil(n_max * std::min(Real{1}, ov / (r1[j] - r0[j]))));
+                }
+            }
+            return std::min(n, n_max);
+        };
         // add-unified-event-queue 7.1: the built-in sources' jumps (and, under the split, a pulse
         // ramp's corners) are time sources of the run's queue, as on trbdf2; every instant below
         // is the queue's. Its cached answer is reused only where it is the oracle's: a query
@@ -7725,9 +7748,10 @@ inline SimulationResult run_transient(
         auto substep_run = [&](auto& lined, auto& rei, Real a, Real h, Real loc, bool ev) PULSIM_STEP_DRIVER {
             constexpr Real g2 = Real{1} - Real{2} * kGamma;
             constexpr Real c3 = (g2 * g2 * g2 + Real{2} * kGamma * kGamma * kGamma) / Real{3};
-            const Real n_max =
+            Real n_max =
                 static_cast<Real>(step::HalvingLadder::n_sub(step::HalvingLadder::cap(opts.max_dt_halvings)));
-            const bool cap = rs_sub.cap;   // n_max uniform pieces
+            const bool cap = rs_sub.cap;   // uniform pieces: the piece's share of the cap
+            if (cap) n_max = gate_ramp_pieces(a, h, n_max);
             rs_sub.cap = false;
             const Real Z = cap ? Real{1} : std::abs(rs_sub.z);
             const Real Ze = cap ? Real{1} : std::min(Z, std::log(std::abs(rs_sub.f) / rs_sub.tol));
@@ -7795,7 +7819,7 @@ inline SimulationResult run_transient(
         auto restart_lined = [&](auto& self, auto& run_event_iteration, Real a, Real h, Real loc, bool ev) -> void {
             // a piece inside a ramp of a Newton device's gate source: the fast mode the gate
             // creates inside it has a rate no probe at its start reads (z = −h/τ with τ going
-            // from L·G_on to L·G_off over the ramp): sub-stepped at the cap, the fallback
+            // from L·G_on to L·G_off over the ramp): sub-stepped at its share of the cap (gate_ramp_pieces), the fallback
             // when the rate cannot be read (substep_run); at the cap, a τ below γ²·h/n_max is
             // left to its piece (DECISIONS, Newton ramp: the residual measured)
             if (nl_gate && !rs_sub.in && opts.max_dt_halvings > 0 && gate_ramp_at(a, snap, false)) [[unlikely]] {

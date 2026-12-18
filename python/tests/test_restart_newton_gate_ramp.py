@@ -217,3 +217,23 @@ def test_inner_ramp_pieces_skip_the_consistent_start_probe():
             r = p.simulate(b, 5e-4, engine="pwl", dt=1e-7, switch_fn=sw, discontinuity_restart=dr)
         n.append(r.newton.solves)
     assert r.n_restart_steps == 0 and n[0] <= 4.5 * n[1], n
+
+
+def test_a_ramp_spread_over_many_pieces_takes_its_share_of_the_cap():
+    """update-3.0-follow-ups 5: the cap's 64 sub-steps resolve one whole gate sweep; a ramp
+    already cut by the step grid gives each piece its share, ceil(64 * 100 ns / 2 us) = 4
+    (3 extra). examples/boost_realistic_igbt.yaml to 0.5 ms, mean v(vout) over the last 40 %
+    against trbdf2 rtol 1e-9: 30.31516 V vs 30.31847 V (3.3e-3 V; at the full cap 5e-5 V,
+    5970 against 125370 extra sub-steps). A real miss (one unarmed piece, no crossing cut
+    inside a ramp) reads 30.2601 V, 0.058 V off; the bound is 3x the measured error."""
+    from pathlib import Path
+
+    yaml = Path(__file__).resolve().parents[2] / "examples" / "boost_realistic_igbt.yaml"
+    kw = dict(t_end=5e-4, max_newton_iterations=50)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(p.load_yaml_file(str(yaml)).builder, dt=1e-7, **kw)
+        t = p.simulate(p.load_yaml_file(str(yaml)).builder, engine="trbdf2", rtol=1e-9, atol=1e-11, **kw)
+    caps = r.counters["restart_gate_ramp_caps"]
+    assert caps >= 1000 and r.counters["restart_substeps"] <= 3 * caps, r.counters
+    assert abs(r.avg("v(vout)", 3e-4, 5e-4) - t.avg("v(vout)", 3e-4, 5e-4)) <= 0.01
