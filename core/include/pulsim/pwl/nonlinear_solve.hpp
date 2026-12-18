@@ -767,6 +767,7 @@ inline void solve_with_newton_in_place(
     // auto-promotion above. Infinity on the first pass so it never
     // fires before there is something to compare against.
     Real prev_baseline_norm = std::numeric_limits<Real>::infinity();
+    bool bt_deep = false;   // a line search of this solve already failed: see the backtrack
 
     for (Size iter = 0; iter < max_iters; ++iter) {
         // Defense-in-depth (audit 2026-05 critic): a non-finite iterate means
@@ -1091,7 +1092,11 @@ inline void solve_with_newton_in_place(
                 // width ~0.1 V) beside only h/(2L) on its emitter proposes 2e6 V steps; 1/256 of
                 // that never lowers the residual, the full step was taken and Newton 2-cycled
                 // (trbdf2 diode probe, ground-referenced gate buck). A step taken within 8 is unchanged.
-                for (Size bt = 0; bt < Size{32}; ++bt) {
+                // The 32 apply only once a search of this solve has failed and taken the full step:
+                // from the start, deep halvings crawl along a residual floor (kappa 20 rectifier:
+                // alpha 2.4e-4 .. 9.3e-10 at ||f|| 3.080e-2, then the full step, 200 iterations,
+                // abort) where the single full step escapes and converges in 3 more iterations.
+                for (Size bt = 0; bt < (bt_deep ? Size{32} : Size{8}); ++bt) {
                     Vector& x_trial = w.x_trial;
                     x_trial = x + alpha * dx;
                     (void)refresh(x_trial, J_nl_trial, f_nl_trial,
@@ -1110,6 +1115,7 @@ inline void solve_with_newton_in_place(
                 }
                 if (!accepted) {
                     alpha = Real{1};
+                    bt_deep = true;
                 }
             }
         }
