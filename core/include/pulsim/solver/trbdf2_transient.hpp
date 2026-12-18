@@ -587,6 +587,9 @@ inline SimulationResult run_transient_trbdf2(
         bool wraps = false;   // periodic before t0 too (a PWM's phase); a pulse is flat there
     };
     std::vector<SourceCorners> corners;
+    // A pulse voltage source's ramps, as offsets from its start in each period:
+    // {t0, period, rise end, fall start, fall end} (the rise starts at offset 0).
+    std::vector<std::array<Real, 5>> ramps;
     for (Index b_id = 0; b_id < graph.num_branches(); ++b_id) {
         if (graph.branch(b_id).kind != topology::BranchKind::Source) {
             continue;
@@ -638,6 +641,10 @@ inline SimulationResult run_transient_trbdf2(
                 }
             }
             corners.push_back(c);
+            if (up.rise_time > Real{0} || up.fall_time > Real{0}) {
+                const Real f0 = up.rise_time + up.pulse_width;
+                ramps.push_back({up.t_start, up.period, up.rise_time, f0, f0 + up.fall_time});
+            }
             break;
         }
         // add-controlled-source-set: the same caps for the current
@@ -6166,7 +6173,20 @@ inline SimulationResult run_transient_trbdf2(
                 const Real ip_tol = opts.interp_tol;
                 // ESDIRK43 has no floor there: its steps crossed a 10 ps L/R_off spike at
                 // 0.48 tau under a 2e-10 s floor.
-                const bool ip_kE_on = !kE || ip_e_live || ip_e_gate;
+                // Nor inside a pulse source's ramp (its corners are landed, so a step lies in
+                // one ramp or none): an IGBT leg's 100 ns turn-on was crossed by one 79 ns
+                // step, v(sw) 0 -> 398 V, the edge's energy +544 % (the estimate does not
+                // see a capacitance-free switch node; rtol 1e-6 gave the same rows).
+                const auto in_ramp = [&] {
+                    const Real tm = t + Real{0.5} * h;
+                    for (const auto& r : ramps) {
+                        if (tm < r[0]) continue;
+                        const Real u = r[1] > Real{0} ? std::fmod(tm - r[0], r[1]) : tm - r[0];
+                        if (u < r[2] || (u > r[3] && u < r[4])) return true;
+                    }
+                    return false;
+                };
+                const bool ip_kE_on = !kE || ip_e_live || ip_e_gate || in_ramp();
                 if (ip_tol > Real{0} && !sdirk && h > h_lo * Real{1.0001} && ip_kE_on
                     && (kE || h > ip_h_floor) && t != opts.t_start) {
                     const Vector& x0 = x_edge_t == t ? x_edge : x;

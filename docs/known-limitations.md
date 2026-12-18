@@ -616,13 +616,14 @@ ceiling) to about 1 % of the thermal network's shortest time constant, or use `e
 
 The stage-point interpolation test (`interp_tol`, 3.2) that resolves a commutation at a switch
 node with no capacitance (a Level-1 MOSFET or IGBT, or a PWL switch, with no Cds / Cgd /
-snubber there) is TR-BDF2's: it reads TR-BDF2's trapezoidal stage, and `integrator='esdirk43'`
-has none, so it is off there. On ESDIRK43 the step controller still has no error signal for
-that node and a gate ramp is crossed in one or two steps. Measured 2026-12-11 on the IGBT
-half-bridge leg of `python/tests/test_trbdf2_commutation_resolution.py` (100 ns gate ramps,
-`device_loss_summary` per Q1 edge): worst edge +545 %, whole run +27 % (TR-BDF2 defaults:
-+0.18 % / +0.02 %). Use the default integrator for switching energies, or cap the step at
-about 1/100 of the gate ramp with `dt`. Tracked as `update-3.0-follow-ups` 13.20.
+snubber there) runs on every TR-BDF2 step. On `integrator='esdirk43'` it runs (on its c = 1/2
+stage) only inside a pulse source's rise / fall ramp and after a gate edge whose probe excited
+a fast mode. On the IGBT half-bridge leg of `python/tests/test_trbdf2_commutation_resolution.py`
+(100 ns gate ramps) the worst Q1 edge reads +0.19 %, the whole run +0.02 % (before the ramp
+rule: +544.5 % / +26.8 %). A commutation driven by anything other than a pulse source's ramp
+(a PWM source's ideal edge into a gate RC, a controller output) can still be crossed in one
+ESDIRK43 step at such a node: use the default integrator for switching energies there, or cap
+the step with `dt`. `update-3.0-follow-ups` 13.20.
 
 ## On default options: light-load diode-bridge recharges on `trbdf2`
 

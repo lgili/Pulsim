@@ -446,16 +446,20 @@ def test_off_switch_is_bit_identical():
         assert pt.first_difference(base[name], got) is None, name
 
 
-def test_esdirk43_tests_only_after_a_fast_gate_edge():
+def test_esdirk43_tests_inside_a_gate_ramp():
     # ESDIRK43 (integrator='esdirk43') keeps its own embedded estimate and tests its
     # c = 1/2 stage only from a gate edge whose femtosecond probe moved the stored
-    # states (an L/R_off spike: test_spike_energy_balance.py) until a step above the
-    # floor is accepted. This IGBT leg's edges excite no such mode: its steps stay
-    # interp_tol-independent and the counter 0. Measured there: the leg's worst Q1
-    # edge +545 %, whole run +27 % (known-limitations; update-3.0-follow-ups 13.20).
-    runs = [leg_errors(integrator="esdirk43", interp_tol=k)[2] for k in (0.0, 1e-3)]
-    assert all(r._trbdf2_stats["n_interp_rejects"] == 0 for r in runs)
-    assert list(runs[0].times) == list(runs[1].times)
+    # states (an L/R_off spike: test_spike_energy_balance.py) and on steps inside a
+    # pulse source's ramp. Before the ramp rule one 79 ns step crossed the leg's 100 ns
+    # turn-on ramp (v(sw) 0 -> 398 V inside it): worst Q1 edge +544.5 %, whole run
+    # +26.8 % (update-3.0-follow-ups 13.20). Measured now +0.19 % / +0.02 %
+    # (TR-BDF2 +0.18 % / +0.02 %); the bands are TR-BDF2's.
+    edges, whole, r = leg_errors(integrator="esdirk43")
+    assert max(abs(e) for e in edges) < 0.02, edges
+    assert abs(whole) < 0.005, whole
+    assert r._trbdf2_stats["n_interp_rejects"] > 0
+    off = leg_errors(integrator="esdirk43", interp_tol=0.0)[2]
+    assert off._trbdf2_stats["n_interp_rejects"] == 0
 
 
 def test_a_source_set_node_and_its_curvature_cost_no_rows():
