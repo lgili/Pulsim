@@ -316,7 +316,10 @@ def test_guard_repairs_a_settle_left_in_a_wrong_mode(conductance):
     off = _sim(b, 0.2, 1e-5, guard=False, **legacy)
     on = _sim(B.FAMILIES["bridge1_vf0"].builder(0.0), 0.2, 1e-5, **legacy)
     g = on.diagnostics["mode_guard"]
-    assert g["repairs"] >= 1 and len(list(off.event_iteration_breaches)) >= g["repairs"]
+    # whether a settle is left in a wrong mode here is rounding: 0 repairs on 27 of 61 fuzz
+    # draws (8 ulp on C and R, seeds 0..60; 0..20 otherwise). The section below repairs on
+    # every draw (1..19) and keeps the >= 1.
+    assert len(list(off.event_iteration_breaches)) >= g["repairs"]
     assert all(v > 0 for v in g["repair_violations"])
     assert np.max(np.abs(pn(on) - pn(off))) <= 1e-9
     # the restart rule alone (split off): 12 repairs, each a real violation; a repaired step takes
