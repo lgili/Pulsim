@@ -1897,14 +1897,7 @@ private:
             // step lost it whenever it fell inside that step (test_mode_passivity: D1
             // leaves the band 5.84 us after the 5.981 ms tie; lost on >= 10 us steps).
             bool drift_only = false;
-            // The same for a value inside B that just fired here: a one-interval step from an
-            // ideal diode's turn-off read +8.9e-16 V (B = 3.8e-14 V) at the start and +5.1 V at
-            // the end, the turn-on between them; the last-fired rule skipped the drift branch and
-            // the crossing was never fired (3 of 17 one-ulp values of C refused).
-            if (dio && ga != Real{0} && static_cast<int>(ip) == last_fired_index_
-                && t0 == last_fired_t_ && std::abs(ga) <= bound_at(t0, x0)) {
-                drift_only = true;
-            } else if (dio && ga == Real{0}) {
+            if (dio && ga == Real{0}) {
                 Real dj = Real{0};
                 const int sg = static_cast<int>(ip) == last_fired_index_ && t0 == last_fired_t_
                     ? -s
