@@ -1053,11 +1053,6 @@ inline SimulationResult run_transient(
     std::vector<bool> ln_bits;
     bool ln_pre = false;
     pwl::StatefulHistories::Snapshot ip_hs;
-    // the restart probe's last stage end, and the affine kinds' charges rebuilt from it with
-    // that solve's coefficients (Lauritzen q_M, then the IGBT tails' Q)
-    Vector ip_last;
-    bool ip_last_ok = false;
-    std::vector<Real> ip_q;
     std::vector<solver::ReinitRecord> impulse_pending;
     Vector event_rl_x;
     // F-SB-1 (event_right_limit): the probe's verdict for the right limit
@@ -3049,7 +3044,6 @@ inline SimulationResult run_transient(
             ip_x1 = x;
             ip_b = b_extra;
             step::snapshot_into(history, hs, ip_hist, ip_hs);
-            ip_last_ok = false;
             const Size iters_s = iters;
             const bool flipped_s = flipped;
             const bool cycle_s = mask_cycle;
@@ -3108,42 +3102,15 @@ inline SimulationResult run_transient(
             // One more BE stage of γh, from y (the histories at y), the
             // sources shifted by *s (nullptr: frozen); x: its start, its end.
             auto stage_from = [&](const Vector& y, const Vector* s, Real at) {
-                // Release finding F-Y-8: an affine kind rebuilds its previous charge from y as
-                // q = k0 + k1 q(y); after the restore k0 is the first stage's, so a y from a
-                // later stage got the wrong charge (built-in vs external Lauritzen twin 8.86e-9
-                // of scale). When y is the last solve's end, its charge is rebuilt here with
-                // that solve's coefficients and only that charge is carried over the restore
-                // (fc630fb5 carried every kind's whole state: reverted, snapshot resume 4.47e-9).
-                auto& lau = hs.get<pwl::LauritzenDiodeHistory>().mutable_entries();
-                auto& tail = hs.get<pwl::IgbtTailHistory>().mutable_entries();
-                const bool from_last = ip_last_ok && (!lau.empty() || !tail.empty())
-                    && y.size() == ip_last.size() && y == ip_last;
-                if (from_last) {
-                    hs.get<pwl::LauritzenDiodeHistory>().extrapolate_previous(y, Real{1});
-                    hs.get<pwl::IgbtTailHistory>().extrapolate_previous(y, Real{1});
-                    ip_q.clear();
-                    for (const auto& e : lau) ip_q.push_back(e.q_m_prev);
-                    for (const auto& e : tail) ip_q.push_back(e.q_prev);
-                }
                 step::restore(history, hs, ip_hist, ip_hs);
                 history.extrapolate_previous(y, Real{1});
                 hs.extrapolate_previous(y, Real{1});
-                if (from_last) {
-                    Size q = 0;
-                    for (auto& e : lau) e.q_m_prev = ip_q[q++];
-                    for (auto& e : tail) e.q_prev = ip_q[q++];
-                }
                 history.compute_b_extra_backward_euler(h_s, ip_h1);
                 b_extra = ip_b - ip_h0 + ip_h1;
                 if (s != nullptr) b_extra += *s;
-                ip_last_ok = false;
                 if (!solved) return;
                 try {
                     run_event_iteration(at, dt_eq, true, true);
-                    if (!lau.empty() || !tail.empty()) {
-                        ip_last = x;
-                        ip_last_ok = true;
-                    }
                 } catch (const pwl::NewtonRoundoffBudgetExceeded&) {
                     throw;
                 } catch (const std::runtime_error&) {
