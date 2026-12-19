@@ -119,8 +119,7 @@ def test_in_loop_window_statistics_start_from_the_right_limit(kw, rl):
     """The in-loop Recorder's window line after a turn-off starts from the event row: the probe
     made the window average of v(sw) -0.75 % low (RL 30) and the window max 24.0019 V on a 24 V
     rail. Oracle: the exact engine's average (dsed). Measured |rel| <= 2.4e-6 (trbdf2 RL 30) and
-    0 (esdirk43); band 2e-5. Not res.avg: trbdf2's stored rows are themselves -1.5e-4 off dsed
-    (the stored probe row after each turn-off), larger than this band."""
+    0 (esdirk43); band 2e-5."""
     W = (5e-4, 1e-3)
     b, fn = _buck(rl)
     with warnings.catch_warnings():
@@ -132,3 +131,35 @@ def test_in_loop_window_statistics_start_from_the_right_limit(kw, rl):
     w = r.recorded["w"].windows["v(sw)"]
     assert abs(w["avg"][0] - ref) <= 2e-5 * abs(ref), (w["avg"][0], ref)
     assert w["max"][0] <= 24.0 + 1e-6, w["max"][0]
+
+
+def _boost():   # 12 V, 20 uH, 47 uF, 100 Ohm, 100 kHz D = 0.5: DCM
+    b = p.CircuitBuilder()
+    b.add_voltage_source("Vin", "vin", "gnd", 12.0)
+    b.add_inductor("L", "vin", "sw", 20e-6)
+    b.add_mosfet("Q1", "sw", "gnd")
+    b.add_diode("D1", "sw", "vout", 1e3, 1e-9)
+    b.add_capacitor("C", "vout", "gnd", 47e-6)
+    b.add_resistor("RL", "vout", "gnd", 100.0)
+    return b, p.make_pwm_switch_fn(100e3, 0.5, b.switch_index_of("Q1"), b.graph.num_switches)
+
+
+@pytest.mark.parametrize("mk", [lambda: _buck(30.0), lambda: _buck(100.0), _boost],
+                         ids=["buck30", "buck100", "boost"])
+@pytest.mark.parametrize("kw", _KW[1:])
+def test_res_avg_of_the_switch_node_meets_dsed(kw, mk):
+    """res.avg of v(sw) over the stored rows. After a turn-off whose right limit is stored,
+    trbdf2 stored the probe 1e-10 s later as a row. That probe was part-way through the leak
+    mode: v(sw) 0.046 V under v(vout). The next step joined it by a line 1 us long. The row is
+    no longer stored, so the line starts from the right limit. Oracle: dsed (and, for the boost,
+    volt-second balance: avg v(sw) = 12 V). Before: trbdf2 -1.47e-4 (buck 30), -1.48e-4
+    (buck 100), +7.4e-5 (boost). After: +2.5e-6 / +1.2e-6 / -8.9e-6. esdirk43 <= 1.7e-7 before
+    and after. Band 2e-5."""
+    W = (5e-4, 1e-3)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        b, fn = mk()
+        a = p.simulate(b, t_end=1e-3, switch_fn=fn, **kw).avg("v(sw)", *W)
+        b2, fn2 = mk()
+        ref = p.simulate(b2, t_end=1e-3, switch_fn=fn2, engine="dsed").avg("v(sw)", *W)
+    assert abs(a - ref) <= 2e-5 * abs(ref), (a, ref)
