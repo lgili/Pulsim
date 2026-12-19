@@ -1235,7 +1235,13 @@ public:
                 }
                 refuse_stateless_null_(mask, Gaa, Gas, Gsa, arows, Tg.transpose() * b_orig);
                 const DenseMatrix G = hlu.solve(K);            // H⁻¹K (d × ns)
-                const DenseMatrix Pi = DenseMatrix::Identity(ns, ns) - MinvGsaN * G;
+                DenseMatrix Pi = DenseMatrix::Identity(ns, ns) - MinvGsaN * G;
+                // K·Π = 0 is what keeps a consistent state on K·x = k; formed as I − a·(K/(K·a))
+                // it holds only to rounding (a shorted 10 nF read Π = 5.6e-17 on 3 of 17 one-ulp
+                // values of C, and the sine's coupling column leaked 1.1e-8 V/s per A into the
+                // cap: 1e-13 V by the first turn-off, which hid the turn-on). One refinement
+                // step takes K·Π from O(u) to O(u²).
+                Pi -= MinvGsaN * hlu.solve(K * Pi);
                 // a gains N·μ, μ = H⁻¹K·f
                 Rax += N * (G * Af);
                 Ras = N * (G * Fs);
