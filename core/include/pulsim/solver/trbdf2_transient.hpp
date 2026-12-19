@@ -8173,6 +8173,7 @@ inline SimulationResult run_transient_trbdf2(
             Vector x_start;
             SwitchStateMask mask_start;
             Real t_start = Real{0};
+            SwitchStateMask peak_mask = x_mask;   // the mask of the last on_peak note
             auto tw_begin = [&]() PULSIM_STEP_PHASE {
                 t_start = t;
                 if (hook_fns || (hook_step && !hook_contig)) {
@@ -8182,7 +8183,10 @@ inline SimulationResult run_transient_trbdf2(
                 tb_begin();
             };
             auto tw_on_step = [&]() PULSIM_STEP_PHASE {
-                if (has_diodes) diodes.note_on_peak(x);   // events::held_tolerance's scale
+                if (has_diodes) {   // events::held_tolerance's scale
+                    diodes.note_on_peak(x, x_mask != peak_mask);
+                    peak_mask = x_mask;
+                }
                 if (hooks == nullptr) return;
                 if (t == t_start) {
                     hook_contig = false;

@@ -97,8 +97,9 @@ inline Real held_tolerance(const pwl::DiodeEventState& diodes,
         // (g_off x 1 V): a light load never reverses that far and the diode
         // never turned off (half-wave, g_off 1e-6 S into 1 MOhm: 0 V average
         // against 0.159 V). Capped at 1e-3 of the diode's own peak forward
-        // signal (the circuit's current scale; a bridge diode at amps keeps
-        // its leakage band). Only trbdf2 records on_peak: 0 elsewhere.
+        // signal since its turn-on or the last mode change (a bridge diode at
+        // amps keeps its leakage band; after a heavy load is switched off the
+        // light one sets it). Only trbdf2 records on_peak: 0 elsewhere.
         if (e.on_peak > Real{0}) leak = std::min(leak, Real{1e-3} * e.on_peak);
         return leak + Real{64} * eps * (std::abs(va) + std::abs(vk));
     }
