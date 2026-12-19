@@ -390,6 +390,12 @@ public:
     /// Continuous-rate control state (xc, xdot, xc_gamma, regions, cmp_states)
     /// when a compiled BlockChain with Continuous blocks ran in this solver.
     std::vector<Real> continuous_control_state;
+    /// trbdf2: each switched diode's turn-off band state (on_peak, on_max,
+    /// on_top of pwl::DiodeEventState, three per diode in registration
+    /// order). Without it a run resumed 1 us before a current zero turned
+    /// off 5e-7 s late. Empty: none recorded (another engine, or an older
+    /// snapshot); the band then rebuilds from the first commits.
+    std::vector<Real> diode_band;
     /// True once populated by a run.
     bool valid = false;
     /// Why a run left its snapshot invalid, when it knows (a route that keeps

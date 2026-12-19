@@ -301,6 +301,33 @@ public:
         }
     }
 
+    /// The turn-off band state for a snapshot: (on_peak, on_max, on_top) per
+    /// diode; empty when no diode has any (a run that never recorded one).
+    [[nodiscard]] std::vector<Real> save_band() const {
+        std::vector<Real> v;
+        for (const auto& d : diodes_) {
+            if (d.on_peak > Real{0} || d.on_max > Real{0} || d.on_top > Real{0}) {
+                for (const auto& e : diodes_) v.insert(v.end(), {e.on_peak, e.on_max, e.on_top});
+                break;
+            }
+        }
+        return v;
+    }
+    /// Restores save_band's vector; empty leaves every band unset.
+    void restore_band(const std::vector<Real>& v) {
+        if (v.empty()) return;
+        if (v.size() != 3 * diodes_.size()) {
+            throw std::invalid_argument(
+                "DiodeEventState::restore_band: size mismatch — expected " +
+                std::to_string(3 * diodes_.size()) + ", got " + std::to_string(v.size()));
+        }
+        for (Size i = 0; i < diodes_.size(); ++i) {
+            diodes_[i].on_peak = v[3 * i];
+            diodes_[i].on_max = v[3 * i + 1];
+            diodes_[i].on_top = v[3 * i + 2];
+        }
+    }
+
     /// Reset all diodes to OFF.
     void reset() noexcept {
         for (auto& d : diodes_) {

@@ -939,6 +939,8 @@ inline SimulationResult run_transient_trbdf2(
         if (!resume_from->mask.empty()) {
             diodes.restore_on_bits(resume_from->mask);
         }
+        // the turn-off bands (empty: an older snapshot, rebuilt from the first commits)
+        diodes.restore_band(resume_from->diode_band);
     }
     if (lines) {   // D18 (4): the snapshot's past, else constant (seeded state) or at rest
         if (resume_from != nullptr) {
@@ -2157,6 +2159,8 @@ inline SimulationResult run_transient_trbdf2(
     // The mask the current x was solved under (final_snapshot).
     SwitchStateMask x_mask = initial_mask;
     bool x_mask_known = !initial_seeded;
+    SwitchStateMask peak_mask = x_mask;   // the mask of the last on_peak note
+    Real peak_t = std::numeric_limits<Real>::quiet_NaN();   // an edge's notes were taken at t
     // a seeded start decides its mode at the first step (from x0: no event)
     if (sens.on() && x_mask_known) [[unlikely]] sens.start_mode(initial_mask);
     // A resumed run continues its mode: no re-initialisation at the seam
@@ -3391,6 +3395,16 @@ inline SimulationResult run_transient_trbdf2(
         }
         // also under the same mask (a source corner): the readings jump
         if (lt) lt->event(t, x, x_mask, x_trial, m_probe);
+        // The turn-off band's scale from the new mode's right limit: the first commit after
+        // an edge may already lie past the diode's current zero (a load dropped 1 us before
+        // it: the heavy band was kept and the diode stayed on for a half-cycle).
+        // The pre-edge commit is noted first (the iteration's end, which would, skips this t).
+        if (has_diodes) {
+            if (peak_t != t) diodes.note_on_peak(x, !(x_mask == peak_mask));
+            diodes.note_on_peak(x_trial, !(m_probe == x_mask));
+            peak_mask = m_probe;
+            peak_t = t;
+        }
         const Real dtp = last_probe_dt;
         ++st.n_derivative_refreshes;
         post_event_pending = true;
@@ -8187,7 +8201,7 @@ inline SimulationResult run_transient_trbdf2(
             Vector x_start;
             SwitchStateMask mask_start;
             Real t_start = Real{0};
-            SwitchStateMask peak_mask = x_mask;   // the mask of the last on_peak note
+            peak_mask = x_mask;
             auto tw_begin = [&]() PULSIM_STEP_PHASE {
                 t_start = t;
                 if (hook_fns || (hook_step && !hook_contig)) {
@@ -8197,7 +8211,7 @@ inline SimulationResult run_transient_trbdf2(
                 tb_begin();
             };
             auto tw_on_step = [&]() PULSIM_STEP_PHASE {
-                if (has_diodes) {   // events::held_tolerance's scale
+                if (has_diodes && t != peak_t) {   // events::held_tolerance's scale
                     diodes.note_on_peak(x, x_mask != peak_mask);
                     peak_mask = x_mask;
                 }
@@ -8304,6 +8318,7 @@ inline SimulationResult run_transient_trbdf2(
     result.final_snapshot.x = x;
     result.final_snapshot.mask = diodes.num_diodes() > 0
         ? diodes.snapshot_mode_bits() : std::vector<bool>{};
+    result.final_snapshot.diode_band = diodes.save_band();
     // The mask x was solved under (the record's last row): diode_on
     // may already be post-edge (see initial_mask above).
     result.final_snapshot.stamped_mask =
