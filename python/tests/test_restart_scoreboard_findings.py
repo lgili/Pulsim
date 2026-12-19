@@ -161,7 +161,8 @@ def test_a_sub_step_transient_at_a_dsed_turn_off_lands_on_its_closed_form():
     by 3.1e-7 A, 1/2*L*i^2 = 4.9e-17 J, 1e-13 of the peak stored 5.0e-4 J; dsed records a
     move only above 1e-3 of the current scale (~2000 A here), so no record by design.
     Measured 2026-12-18: right limit rel 1.7e-11 from the closed form; bands rel 1e-9 and
-    energy <= 1e-9 x peak. Control: the left limit (-0.314 V) misses the closed form."""
+    energy <= 1e-9 x peak. Control: a right limit 3e-9 off the closed form (3x the band,
+    the left limit -0.314 V sits 1e5 x away and constrains nothing) is refused."""
     R, L, g_off = 10.0, 1e-3, 1e-6
     case = _netlist("circuits/diodes/diode_half_wave_rl_load.yaml", 0.012)
     b, _, _ = case.build()
@@ -176,8 +177,9 @@ def test_a_sub_step_transient_at_a_dsed_turn_off_lands_on_its_closed_form():
     e_peak = 0.5 * L * np.max(i_l ** 2)
     for te, left, right, _, _ in offs:
         i_cf = v_in[np.flatnonzero(t == te)[0]] / (1.0 / g_off + R)
-        assert right == pytest.approx(R * i_cf, rel=1e-9), (te, right, R * i_cf)
-        assert left != pytest.approx(R * i_cf, rel=1e-9)          # control
+        # abs=0: approx's default abs 1e-12 is rel 3e-7 at these 3 uV and hid the band
+        assert right == pytest.approx(R * i_cf, rel=1e-9, abs=0), (te, right, R * i_cf)
+        assert right * (1 + 3e-9) != pytest.approx(R * i_cf, rel=1e-9, abs=0)   # control
         assert 0.5 * L * i_cf ** 2 <= 1e-9 * e_peak, (te, i_cf, e_peak)
 
 
