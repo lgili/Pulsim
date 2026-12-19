@@ -8,6 +8,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed (wave 37)
 - `engine='trbdf2'` (both integrators): at a diode turn-off whose state just after the event differs from the solver's probe (a DCM converter's switch node), the in-loop `Recorder` receives the stored right limit, with capacitor currents that close KCL there. DCM buck, window 0.5-1 ms: window average of v(sw) 16.5403 -> 16.6684 V (`dsed` 16.6683 V), window max 24.0019 -> 24.0000 V on a 24 V rail, window average of i(C) -0.3135 -> -0.4216 A (`pwl` -0.4216 A).
+- `steady_state_stats(res, name, ...)`: on results that store each step's interval mean (`engine='dsed'`, `esdirk43`) the `mean` is `res.avg`, as `rms` already was. It integrated the straight line through the two-limit trace: a 230 V bridge diode's mean current read 2.6e-5 high against the capacitor's charge balance (now 9.3e-9). Results without interval means give the same numbers bit for bit.
+- Tests only: three xfail targets that diagnosis showed wrong assert what holds, each with its measurement and a failing control (bridge conductance vs branch form: gap within a tenth of either form's step error; `dsed` half-wave RL turn-off: the right limit is the OFF closed form to 1.7e-11; bridge window charge on steps with a located event: checked at 1e-12 of C*max|v|).
 - Tests only: the dt-retry tests read the rectifier's samples after the retry against the closed form (2.7e-13 V on 42 samples).
 
 ### Fixed (wave 36)

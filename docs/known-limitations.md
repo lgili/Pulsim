@@ -1270,11 +1270,3 @@ PWL diode stays within +0.50 %. `max_dt_halvings = 8` tightens the short ramps (
 first set of cases). The sub-steps cost 2.3-3.4x the Newton iterations of 3.1.0 on a 12 -> 34 V
 boost (whose average output error fell from 7.7 mV to 0.06 mV). An `add_power_mosfet` with
 `fq_device=True` (external law) gets no sub-steps.
-
-## `steady_state_stats` on `dsed`: the line between rows
-
-`steady_state_stats` integrates the straight line through the stored two-limit trace. On an
-exact-engine run that ignores the curve inside each step: a bridge diode's mean current reads
-2.6e-5 high against the capacitor's charge balance. `device_loss_summary` and `res.avg` use the
-steps' own means and agree with the balance to 1e-8. Measured 2026-12-18.
-
