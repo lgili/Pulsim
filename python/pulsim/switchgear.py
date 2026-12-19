@@ -133,7 +133,8 @@ def make_thyristor_switch_fn(*,
         ``p.make_combined_switch_fn``.
     """
     warnings.warn(
-        "make_thyristor_switch_fn is deprecated: its latch is a Python "
+        "make_thyristor_switch_fn is deprecated and removed in 4.0: its "
+        "latch is a Python "
         "closure updated once per step, and with i_holding = 0 it misses "
         "an off-grid current zero and conducts the negative half-cycle. "
         "Use CircuitBuilder.add_thyristor (the gate is its mask bit; "

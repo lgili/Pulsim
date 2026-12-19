@@ -74,8 +74,10 @@ def test_snapshot_carries_the_companion_history():
     assert len(snap.x) == 4
     # 2 reals per dynamic device (C and L): the (v_prev, i_prev)
     # pairs that x alone cannot supply.
-    assert len(snap.history) == 4
-    assert any(abs(v) > 0 for v in snap.history)
+    from pulsim.steady_state import _linear_history
+    h = _linear_history(snap)       # the linear companion block of dev_state
+    assert len(h) == 4
+    assert any(abs(v) > 0 for v in h)
 
 
 def test_resume_carries_diode_state():

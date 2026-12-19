@@ -1,0 +1,145 @@
+"""A V_f = 0.7 diode bridge onto C at light load (review 2026-12-11p H2): each
+half-cycle the capacitor droops by T/2 * v / (R C) and the pair's turn-on overdrive is
+that droop (9.9 mV at 1 mF and R = 1e5, 1 mV at 1e6). Whether trbdf2 takes a recharge is
+not set by R or the droop alone: 10 mF misses at droops 1 mF takes (review 2026-12-11u M2). The reference is `engine='dsed'` (10
+recharges in 0.1 s; `pwl` at dt 1 us agrees), measured: its turn-on count and v_C
+between recharges, where both engines hold the capacitor."""
+from __future__ import annotations
+
+import warnings
+
+import numpy as np
+import pytest
+
+import pulsim as p
+
+
+def _bridge(R, C=1e-3):
+    b = p.CircuitBuilder()
+    b.add_sine_voltage_source("Vs", "a", "gnd", 0.0, 100.0, 50.0, 0.0)
+    for n, a, c in (("D1", "a", "p"), ("D3", "gnd", "p"), ("D2", "n", "a"), ("D4", "n", "gnd")):
+        b.add_diode(n, a, c, 1e3, 1e-9, 0.0, 0.7, form="conductance")
+    b.add_capacitor("C", "p", "n", C)
+    b.add_resistor("R", "p", "n", R)
+    return b
+
+
+def _run(R, C=1e-3, **kw):
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(_bridge(R, C), t_end=0.1, **kw)
+    t = np.asarray(r.times)
+    s = np.asarray(r.switch_states).reshape(len(t), -1).sum(axis=1)
+    on_at = t[1:][(s[1:] > 0) & (s[:-1] == 0)]   # none ON -> some ON
+    off_at = t[1:][(s[1:] == 0) & (s[:-1] > 0)]
+    # a recharge window: one rise after at least 1 ms with every diode OFF (recharges come
+    # every 10 ms; esdirk43 turns the t = 0 pair on, off and on again within 50 us)
+    ons = sum(1 for ta in on_at if not np.any((off_at < ta) & (off_at > ta - 1e-3)))
+    vc = np.asarray(r.v("p")) - np.asarray(r.v("n"))
+    tk = 0.0175 + 0.01 * np.arange(9)   # mid-hold instants, one per half-cycle
+    return ons, np.interp(tk, t, vc)
+
+
+@pytest.mark.parametrize("integrator", ["trbdf2", "esdirk43"])
+@pytest.mark.parametrize("R", [1e2, 1e3, 1e4])
+def test_bridge_recharges_as_the_exact_engine(R, integrator):
+    """Every recharge taken (count equal to dsed's) and v_C between recharges within
+    0.05 mV of dsed's (measured <= 0.011 mV; one missed recharge is a whole droop,
+    >= 9.9 mV at these loads)."""
+    on_ref, v_ref = _run(R, engine="dsed")
+    kw = {} if integrator == "trbdf2" else {"integrator": "esdirk43"}
+    on, v = _run(R, engine="trbdf2", **kw)
+    assert on_ref == 10
+    assert on == on_ref
+    assert np.max(np.abs(v - v_ref)) <= 5e-5
+
+
+@pytest.mark.parametrize("integrator", ["trbdf2", "esdirk43"])
+def test_a_pair_forward_at_a_step_start_is_turned_on(integrator):
+    """A pair forward-biased past its noise bound at a step's start, back on its reverse
+    side at the step's end (past the source peak), was located at its turn-back and never
+    turned on. At R = 1e5 (9.9 mV of overdrive; dsed 10 recharges) 3.1 took 5 recharges on
+    both integrators (5..7 over 61 round-off draws); now 7 / 8 (6..8). The recharges still
+    missed are the known limitation below."""
+    on, _ = _run(1e5, engine="trbdf2", **({} if integrator == "trbdf2" else {"integrator": "esdirk43"}))
+    assert on >= 6
+
+
+@pytest.mark.parametrize("integrator", ["trbdf2", "esdirk43"])
+def test_light_load_pair_located_on_its_sum(integrator):
+    """R = 1e5, 1 mF (9.9 mV of overdrive over a 90 us window): the series pair's own
+    signals each carry the floating island's common mode with opposite signs. Located on
+    one diode's zero, the landing found its partner still reverse (-1.8e-4 V), held both,
+    and the next 90 us step crossed the whole window: 7 recharges (esdirk43 6..9) where
+    dsed takes 10. Located on the pair's sum, which the common mode does not enter."""
+    on_ref, v_ref = _run(1e5, engine="dsed")
+    on, v = _run(1e5, engine="trbdf2", **({} if integrator == "trbdf2" else {"integrator": integrator}))
+    assert on_ref == 10
+    assert on == on_ref
+    assert np.max(np.abs(v - v_ref)) <= 5e-5
+
+
+@pytest.mark.xfail(strict=False, reason="docs/known-limitations.md: light-load bridge "
+                   "recharges are missed on trbdf2 below a droop that grows with C (about "
+                   "10 mV at 0.1 and 1 mF, past 20 mV at 10 mF)")
+@pytest.mark.parametrize("integrator", ["trbdf2", "esdirk43"])
+@pytest.mark.parametrize("R,C", [(3e5, 1e-3), (1e6, 1e-3), (1e7, 1e-3),
+                                 (1e4, 1e-2), (5e3, 1e-2)])
+def test_light_load_recharges_known_limitation(R, C, integrator):
+    on_ref, v_ref = _run(R, C, engine="dsed")
+    on, v = _run(R, C, engine="trbdf2", **({} if integrator == "trbdf2" else {"integrator": "esdirk43"}))
+    assert on == on_ref and np.max(np.abs(v - v_ref)) <= 5e-5
+
+
+@pytest.mark.parametrize("R", [1e5, 3e5, 1e6])
+def test_esdirk43_light_load_diode_charge_and_loss(R):
+    """At light load the pair conducts for less than one step. esdirk43 read the
+    diodes' charge 0.031 uC where dsed reads 52.6 uC at R = 3e5 (loss -97 %), v_C 0.3 to
+    0.8 mV high: an SDIRK step's trapezoidal trials crossed its SDIRK end at one instant
+    (the methods' gap, not a zero), the interpolated landing put the conduction's charge in
+    the capacitor's history, and the stored rows carried ~0 A. Measured over FUZZ_SEED
+    0..60 (2026-12-18): charge (integral and the entry's i_avg·T) within 1.23e-5 of dsed,
+    P_avg within 1.59e-5. At 1e6, 29 of 61 ulp draws miss one or two early recharges (the
+    known limitation below; +12 % in the window from the catch-up): the KCL check still
+    holds there, the dsed one xfails. Bands: KCL is the engine's own (C dv + int v/R, both
+    diodes of a pair) to 1e-3, the esdirk43 quadrature's share; charge 1.5e-4 and loss
+    2e-4 of dsed, about ten times the measured gap and far under the defect."""
+    from pulsim.losses import device_loss_summary
+    out = {}
+    for eng, kw in (("dsed", dict(engine="dsed")),
+                    ("esdirk43", dict(engine="trbdf2", integrator="esdirk43"))):
+        b = _bridge(R)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            r = p.simulate(b, t_end=0.1, **kw)
+            L = device_loss_summary(b, r, t_from=0.02, t_to=0.1)
+        q = sum(r.integral(f"i({d})", 0.02, 0.1) for d in ("D1", "D2", "D3", "D4"))
+        t = np.asarray(r.times)
+        vc = np.asarray(r.v("p")) - np.asarray(r.v("n"))
+        v0, v1 = np.interp([0.02, 0.1], t, vc)
+        q_kcl = 2 * (1e-3 * (v1 - v0) + (r.integral("v(p)", 0.02, 0.1)
+                                         - r.integral("v(n)", 0.02, 0.1)) / R)
+        P = sum(e["P_avg"] for e in L if str(e["name"]).startswith("D"))
+        # The windowed entry's own charge, i_avg·T: it skipped the interval-mean
+        # correction E_total takes (esdirk43 36.2 vs dsed 52.6 uC at 3e5, -46 % at 5e5).
+        q_avg = 0.08 * sum(e["i_avg"] for e in L if str(e["name"]).startswith("D"))
+        # Windows add up to the whole run (each cut where the whole-run integral is
+        # linear), so two halves' charges sum to the whole-run entry's.
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            halves = [(t_b - t_a) * sum(e["i_avg"] for e in device_loss_summary(
+                b, r, t_from=t_a, t_to=t_b) if str(e["name"]).startswith("D"))
+                for t_a, t_b in ((0.0, 0.05), (0.05, 0.1))]
+            whole = 0.1 * sum(e["i_avg"] for e in device_loss_summary(b, r)
+                              if str(e["name"]).startswith("D"))
+        assert sum(halves) == pytest.approx(whole, rel=1e-9)
+        out[eng] = (q, q_kcl, P, np.interp(0.0175 + 0.01 * np.arange(9), t, vc), q_avg)
+    (q_ref, _, P_ref, v_ref, _), (q, q_kcl, P, v, q_avg) = out["dsed"], out["esdirk43"]
+    assert abs(q - q_kcl) <= 1e-3 * q_kcl
+    assert abs(q_avg - q_kcl) <= 1e-3 * q_kcl
+    if np.max(np.abs(v - v_ref)) > 5e-5:   # a missed recharge (>= 1 mV droop at 1e6)
+        pytest.xfail("a recharge missed (test_light_load_recharges_known_limitation): "
+                     "the window holds the catch-up, the charge is right for this v_C")
+    assert abs(q - q_ref) <= 1.5e-4 * q_ref
+    assert abs(q_avg - q_ref) <= 1.5e-4 * q_ref
+    assert abs(P - P_ref) <= 2e-4 * P_ref

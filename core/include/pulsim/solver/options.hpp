@@ -155,6 +155,9 @@ struct SimulationOptions {
     /// are entitled to know about.
     ///
     /// 0 disables the retry and restores the pre-v2.0 hard failure.
+    /// The restart rule's sub-steps (a gate ramp, a fast mode) take at
+    /// most 2^min(max_dt_halvings, 10) pieces per step; the retry ladder
+    /// goes to 2^min(max_dt_halvings, 20).
     Size max_dt_halvings = sim::Defaults::max_dt_halvings;   // dt/64 floor
 
     /// Fixed-step event splitting (add-fixed-step-event-splitting).
@@ -180,6 +183,11 @@ struct SimulationOptions {
     /// to it. Default 1e-6 (G30's value, now for every run: 0.01 moved
     /// an edge up to dt/100, F-SB-2).
     Real split_snap = Real{1e-6};
+
+    /// simulate()'s control_tick ('state' true, 'label' false): a label-time
+    /// graph a function of the user's ticks during this run (the run cannot see
+    /// it) follows it, as the graphs the run drives do (blockchain::RunTickScope).
+    bool control_tick_state = true;
 
     /// Discontinuity restart (add-discontinuity-restart-rule). The step
     /// containing a discontinuity — a change of the stamped mask, a

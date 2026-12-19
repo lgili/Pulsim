@@ -172,6 +172,7 @@ CASES = {
     "shockrect51_pwl": (shockley_rect, dict(t_end=5e-3, dt=1e-6, engine="pwl")),
     "shockrect51_trbdf2": (shockley_rect, dict(t_end=20e-3, engine="trbdf2")),
     "shockrect483_pwl": (lambda: shockley_rect(160), dict(t_end=4e-4, dt=1e-6, engine="pwl")),
+    "shockrect483_trbdf2": (lambda: shockley_rect(160), dict(t_end=4e-4, engine="trbdf2")),
     "shockbuck_pwl": (shockley_buck, dict(t_end=1e-3, dt=1e-7, engine="pwl")),
     "shockbuck_trbdf2": (shockley_buck, dict(t_end=1e-3, engine="trbdf2")),
     "mosl1_pwl": (mos_l1, dict(t_end=5e-4, dt=1e-7, engine="pwl")),

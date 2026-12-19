@@ -42,7 +42,7 @@ def test_no_module_sets_a_private_attribute_on_a_builder():
             for m in (*ASSIGN.finditer(code), *SETATTR.finditer(code)):
                 attr = re.search(r"\._(\w+)|['\"]_(\w+)", m.group(0))
                 name = "_" + next(g for g in attr.groups() if g)
-                if (str(path.relative_to(PKG)), name) not in ALLOWED:
+                if (path.relative_to(PKG).as_posix(), name) not in ALLOWED:
                     found.append(f"{path.relative_to(PKG)}:{n}: {line.strip()}")
     assert found == []
 

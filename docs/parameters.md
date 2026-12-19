@@ -154,6 +154,7 @@ results are bit-identical to `simulate(circuit.with_value(...))`.
 `kernel_points`, `symbolic_analyses` and `preflights`. A Python
 `step_observer`, `b_extra_fn` or closed loop, another engine, or
 `backend="process"` keeps the per-point `simulate()` path.
+The [sweep guide](sweeps.md) has a worked example.
 
 ## Deprecated: `update_*`
 

@@ -111,6 +111,10 @@ def time_window(
     b = float(tt[-1]) if t_to is None else float(t_to)
     if not (np.isfinite(a) and np.isfinite(b)):
         raise ValueError(f"window bounds must be finite, got [{a}, {b}]")
+    if tt[-1] < b <= tt[-1] + 4 * np.spacing(tt[-1]):
+        # pwl's stored end can miss t_end by an ulp (0.09999999999999999
+        # for t_end=0.1): an end that close to the last sample is it
+        b = float(tt[-1])
     if not b > a:
         raise ValueError(
             f"empty time window: t_from={a!r} must be < t_to={b!r}")
@@ -186,7 +190,9 @@ def time_average(
         inside a fixed step, the restart rule's quadrature starts, a
         step that flips a mask without it). Prefer that form on a
         result: the plain samples miss those (``docs/known-limitations.md``).
-        Its errors are then ``res.avg``'s.
+        Its errors are then ``res.avg``'s (a pwl run stored with
+        ``store_every > 1`` is refused). Arrays carry no run: they cannot
+        be checked, and samples of a decimated pwl run alias with the switching.
     t_from, t_to
         Averaging window, default the whole record. For a periodic
         steady state, average over a whole number of periods.
@@ -221,6 +227,8 @@ def time_rms(
 
     Same arguments and errors as :func:`time_average`; with a result
     and a probe string, ``res.rms(probe, t_from, t_to)`` and its errors.
+    Arrays cannot be checked against ``store_every``: rows of a decimated
+    pwl run alias with the switching (use a result, or ``store_every=1``).
     """
     if _is_result(t, y):
         return float(t.rms(y, t_from, t_to))
@@ -328,6 +336,8 @@ def steady_state_stats(
 
     Raises
     ------
+    UnsupportedError
+        On a pwl result stored with ``store_every > 1`` (as ``res.avg``).
     ValueError
         If neither or both of ``t_from`` / ``last`` are given (a
         steady-state figure over the whole record, start-up included,
@@ -337,6 +347,8 @@ def steady_state_stats(
     KeyError
         If a name is neither a node nor a branch.
     """
+    from ._recorders import refuse_decimated
+    refuse_decimated(result, "steady_state_stats")
     base = result
     if isinstance(what, str):
         # a named trace: both limits of every event (a jump integrated as
@@ -371,12 +383,15 @@ def steady_state_stats(
     mean, rms = time_average(tw, yw), time_rms(tw, yw)
     if isinstance(what, str) and _is_result(base, what):
         # the integrals as the engine took each step (res.avg / res.rms): the
-        # restart rule's quadrature starts, a pwl flip step's midpoint jump.
-        # The mean differs from the view's only with quadrature starts; it
-        # keeps the view's there, bit for bit with an array of the samples.
+        # restart rule's quadrature starts, a pwl flip step's midpoint jump,
+        # the steps' own interval means (dsed, esdirk43: the line through the
+        # two-limit trace read a dsed bridge diode's mean 2.6e-5 high). With
+        # neither the mean keeps the view's, bit for bit with an array of the
+        # samples.
         probe = f"{kind}({what})"
         qs = getattr(base, "quadrature_starts", None)
-        if qs is not None and len(qs["after"]):
+        if (qs is not None and len(qs["after"])) or getattr(
+                base, "interval_means", None) is not None:
             mean = time_average(base, probe, a, b)
         rms = time_rms(base, probe, a, b)
     return TimeStats(

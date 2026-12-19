@@ -646,7 +646,7 @@ class MixedDomainBlockChain:
             elif cls_name == "SampleHold":
                 add_ported("sample_hold", dict(
                     sample_period=block.sample_period, state=block.state,
-                    last_t=block._last_sample_t),
+                    t0=block._t0, k=block._k, n=block._n),
                     [ref("input_value"), ref("t")])
             elif cls_name == "TransferFunction":
                 add_ported("transfer_function", {
@@ -856,6 +856,7 @@ class MixedDomainBlockChain:
                  for ch, sw in mapping.items()]
         g = self._cxx_chain.make_signal_gate(n, pairs)
         g._closed_loop = "MixedDomainBlockChain.gate"  # shooting refuses it
+        g._drives = tuple(b for _ch, b in pairs)   # a C block on one: refused
         g._graph = self
         writer = {}
         for i, sp in enumerate(self.blocks):
@@ -952,6 +953,7 @@ class MixedDomainBlockChain:
             return m
         # a gate driven by graph state: refused by periodic_steady_state
         switch_fn._closed_loop = "MixedDomainBlockChain.make_pwm_switch_fn"  # type: ignore[attr-defined]
+        switch_fn._drives = (int(switch_idx),)  # type: ignore[attr-defined]
         switch_fn._graph = self  # type: ignore[attr-defined]
         return switch_fn
 
@@ -1007,6 +1009,7 @@ class MixedDomainBlockChain:
                     m.set(idx, True)
             return m
         switch_fn._closed_loop = "MixedDomainBlockChain.make_multi_pwm_switch_fn"  # type: ignore[attr-defined]
+        switch_fn._drives = tuple(idx_list)  # type: ignore[attr-defined]
         switch_fn._graph = self  # type: ignore[attr-defined]
         return switch_fn
 

@@ -44,6 +44,7 @@
 #include "pulsim/events/mode_selector.hpp"
 #include "pulsim/pwl/cache.hpp"
 #include "pulsim/pwl/device_pool.hpp"
+#include "pulsim/pwl/reinit.hpp"
 #include "pulsim/solver/step/source_accumulator.hpp"
 #include "pulsim/solver/step/stepper.hpp"
 #include "pulsim/solver/unsupported.hpp"
@@ -161,6 +162,9 @@ public:
         Real lambda = 0;                    // V*s (cut-set) or C (loop), signed
         Real dW = 0;                        // energy removed [J], >= 0
         Real projection_gap = 0;            // max |K x+ - k| after the projection
+        std::vector<Real> charges;          // per device, C through it (from -> to); NaN: undecided
+        std::vector<std::string> area_nodes;   // pwl::impulse_node_areas, V·s per node
+        std::vector<Real> areas;
     };
 
     /// @param graph        Circuit's topology graph (non-owning ref).
@@ -178,7 +182,7 @@ public:
         : graph_{graph},
           pool_{pool},
           cache_{cache},
-          b_extra_fn_{std::move(b_extra_fn)},
+          b_extra_fn_{step::size_checked_b_extra(b_extra_fn, pool.state_size(graph))},
           has_dynamic_sources_{detect_dynamic_sources_()},
           has_sine_sources_{detect_sine_()} {
         collect_pwl_sources_();
@@ -602,6 +606,34 @@ public:
             "engine='pwl' / 'trbdf2'.");
     }
 
+    /// The step's source level and ramp (pwl_c0_, pwl_c1_) from t: true when
+    /// the step is affine (a PWL source or a continuous-time ramp).
+    bool fill_affine_(const LTIEntry& e, Real t, Index n, Index k) const {
+        const bool pwl = !pwl_sources_.empty();
+        if (!pwl && !e.has_cont_time_ramp) return false;
+        pwl_c0_.setZero(n + 2 * k);
+        pwl_c1_.setZero(n + 2 * k);
+        if (pwl) {
+            // level and ramp of every PWL source just after t; the
+            // scheduler never steps across a corner (next_source_corner_after)
+            const auto m = static_cast<Index>(pwl_sources_.size());
+            pwl_v_.resize(m);
+            pwl_s_.resize(m);
+            for (Index j = 0; j < m; ++j) {
+                const auto [v, sl] = pwl_value_slope_(pwl_sources_[static_cast<Size>(j)], t);
+                pwl_v_[j] = v;
+                pwl_s_[j] = sl;
+            }
+            pwl_c0_.head(n).noalias() = e.pwl_cols * pwl_v_;
+            pwl_c1_.head(n).noalias() = e.pwl_cols * pwl_s_;
+        }
+        if (e.has_cont_time_ramp) {
+            pwl_c0_.head(n).noalias() += e.cont_b_time_slope * t;
+            pwl_c1_.head(n).noalias() += e.cont_b_time_slope;
+        }
+        return true;
+    }
+
     /// Advance the reduced state from absolute time `t` by `h`,
     /// exactly. For a sine-driven circuit the oscillator sub-state
     /// is rebuilt from `t` analytically on every call, so phase
@@ -623,30 +655,7 @@ public:
         const auto n = x.size();
         const auto k =
             static_cast<Index>(e.aug_omegas.size());
-        const bool pwl = !pwl_sources_.empty();
-        const bool affine_step = pwl || e.has_cont_time_ramp;
-        if (affine_step) {
-            pwl_c0_.setZero(n + 2 * k);
-            pwl_c1_.setZero(n + 2 * k);
-            if (pwl) {
-                // level and ramp of every PWL source just after t; the
-                // scheduler never steps across a corner (next_source_corner_after)
-                const auto m = static_cast<Index>(pwl_sources_.size());
-                pwl_v_.resize(m);
-                pwl_s_.resize(m);
-                for (Index j = 0; j < m; ++j) {
-                    const auto [v, sl] = pwl_value_slope_(pwl_sources_[static_cast<Size>(j)], t);
-                    pwl_v_[j] = v;
-                    pwl_s_[j] = sl;
-                }
-                pwl_c0_.head(n).noalias() = e.pwl_cols * pwl_v_;
-                pwl_c1_.head(n).noalias() = e.pwl_cols * pwl_s_;
-            }
-            if (e.has_cont_time_ramp) {
-                pwl_c0_.head(n).noalias() += e.cont_b_time_slope * t;
-                pwl_c1_.head(n).noalias() += e.cont_b_time_slope;
-            }
-        }
+        const bool affine_step = fill_affine_(e, t, n, k);
         if (k == 0) {
             if (affine_step) {
                 exact_advance_affine_into(e.exact, x, h, pwl_c0_, pwl_c1_, out);
@@ -669,6 +678,33 @@ public:
             exact_advance_into(e.exact, aug_in_, h, aug_out_);
         }
         out = aug_out_.head(n);
+    }
+
+    /// The time mean of the reduced state over [t, t + h] from (t, x) under the
+    /// current mask, in closed form (exact_mean_into), with the same sources as
+    /// exact_advance_state_into. False where there is none (tier 4, no exact step).
+    bool exact_mean_state_into(Real t, const Vector& x, Real h, Vector& out) const {
+        ensure_current_resolved_();
+        ensure_exact_built_(*current_entry_);
+        const LTIEntry& e = *current_entry_;
+        const auto n = x.size();
+        const auto k = static_cast<Index>(e.aug_omegas.size());
+        const bool affine_step = fill_affine_(e, t, n, k);
+        Vector out_aug(n + 2 * k);
+        Vector in = x;
+        if (k > 0) {
+            in.conservativeResize(n + 2 * k);
+            for (Index j = 0; j < k; ++j) {
+                const Real w = e.aug_omegas[static_cast<Size>(j)];
+                in[n + 2 * j]     = std::sin(w * t);
+                in[n + 2 * j + 1] = std::cos(w * t);
+            }
+        }
+        if (!exact_mean_into(e.exact, in, h, affine_step ? &pwl_c0_ : nullptr,
+                             affine_step ? &pwl_c1_ : nullptr, out_aug))
+            return false;
+        out = out_aug.head(n);
+        return true;
     }
 
     /// add-exact-propagator-strategy 10.1 (D8): one full grid step of
@@ -1221,6 +1257,7 @@ public:
             rec.devices = e.constraint_devices;
             rec.lambda = sign * scale * lam;
             rec.dW = Real{0.5} * r[j] * lam;
+            if (caps && !inds) loop_charges_(rec, e, EiKt * Q.col(j) * (-lam));
             recs.push_back(std::move(rec));
         }
         const Real gap = (K * x - e.constraint_k).cwiseAbs().maxCoeff();
@@ -1228,6 +1265,34 @@ public:
             rec.projection_gap = gap;
             reinit_log_.push_back(std::move(rec));
         }
+    }
+
+    /// rec.charges of a capacitor-loop record whose states jumped by `dx`: the charge
+    /// KCL puts through each device (pwl::loop_charges, the implicit engines' rule),
+    /// from the node voltages' jumps the recovery map gives (NaN: not a branch).
+    void loop_charges_(ReinitRecord& rec, const LTIEntry& e, const Vector& dx) const {
+        if (e.recover_from_state.cols() != dx.size()) return;
+        const Vector dv = e.recover_from_state * dx;
+        auto vn = [&](Index n) { return n >= 0 && n < dv.size() ? dv[n] : Real{0}; };
+        const auto q = pwl::loop_charges(graph_, pool_, current_mask(), [&](Index n) {
+            Real s = 0;
+            for (Index b = 0; b < graph_.num_branches(); ++b) {
+                if (!pool_.is_registered(b) || pool_.kind_of(b) != pwl::DevicePool::StoredKind::Capacitor)
+                    continue;
+                const auto& br = graph_.branch(b);
+                if (br.from != n && br.to != n) continue;
+                const Real dq = pool_.capacitor_params(b).C * (vn(br.from) - vn(br.to));
+                s += br.from == n ? dq : -dq;
+            }
+            return s;
+        });
+        for (const auto& nm : rec.devices) {
+            Index b = 0;
+            while (b < graph_.num_branches() && graph_.branch_name(b) != nm) ++b;
+            rec.charges.push_back(b < graph_.num_branches() ? q[static_cast<Size>(b)]
+                                                            : std::numeric_limits<Real>::quiet_NaN());
+        }
+        pwl::list_source_charges(&rec, &rec + 1, graph_, pool_, q);
     }
 
     /// The start's projection, reported (F-S-4's leftover): a given state x0 that
@@ -1302,7 +1367,26 @@ public:
         ensure_current_resolved_();
         const LTIEntry& e = *current_entry_;
         const auto n = x.size();
-        const auto sc = port_scale_state(x0);
+        const auto W = [&](const Vector& y) {
+            if (e.energy_weight.rows() == n && e.energy_weight.cols() == n) return Real{0.5} * y.dot(e.energy_weight * y);
+            Real w = 0;
+            for (Index i = 0; i < n && static_cast<Size>(i) < e.state_mass.size(); ++i)
+                w += Real{0.5} * e.state_mass[static_cast<Size>(i)] * y[i] * y[i];
+            return w;
+        };
+        auto sc = port_scale_state(x0);
+        // A collapse that removes more than 1e-6 of the stored energy (the 1e-3 amplitude
+        // floor, squared) is an interruption whatever the circuit's vs·G current scale says:
+        // its inductor currents are judged on the state's own largest current. The forward
+        // converter's 3.15 A turn-off jump fell under 1e-3 of vs·g_on = 4800 A at 99 of 100
+        // edges (3.7 W unbooked); a DCM diode's located-zero residue (µA) moves ~1e-17 of the
+        // energy and stays out.
+        const Real w0 = W(x0);
+        if (w0 - W(x) > Real{1e-6} * w0) {
+            sc.iscale = Real{0};
+            for (Index i = 0; i < n && static_cast<Size>(i) < e.state_is_cap.size(); ++i)
+                if (!e.state_is_cap[static_cast<Size>(i)]) sc.iscale = std::max(sc.iscale, std::abs(x0[i]));
+        }
         ReinitRecord rec;
         rec.t = t;
         bool caps = false, inds = false;
@@ -1322,18 +1406,54 @@ public:
         const bool chain = proj_rec_open_ && proj_rec_idx_ + 1 == proj_log_.size()
                            && proj_log_.back().t == t;
         const bool restart = chain && !(x0 == proj_rec_xout_);
-        const auto W = [&](const Vector& y) {
-            if (e.energy_weight.rows() == n && e.energy_weight.cols() == n) return Real{0.5} * y.dot(e.energy_weight * y);
-            Real w = 0;
-            for (Index i = 0; i < n && static_cast<Size>(i) < e.state_mass.size(); ++i)
-                w += Real{0.5} * e.state_mass[static_cast<Size>(i)] * y[i] * y[i];
-            return w;
+        // the jump's volt-seconds at every node (res.avg of v(node) adds them): any
+        // inductor move, a chained round under the floor too
+        const Vector d = x - x0;
+        bool moved_l = false;
+        for (Index i = 0; i < n; ++i)
+            moved_l = moved_l || (d[i] != Real{0} && !(static_cast<Size>(i) < e.state_is_cap.size() && e.state_is_cap[static_cast<Size>(i)]));
+        if (moved_l && (chain || !rec.states.empty())) {
+            const bool full = e.energy_weight.rows() == n && e.energy_weight.cols() == n;
+            const Vector fx = full ? Vector(e.energy_weight * d) : Vector(d);
+            pwl::set_node_areas(rec, graph_, pool_, current_mask(), [&](Index b) {
+                const auto k = pool_.kind_of(b);
+                if (k != pwl::DevicePool::StoredKind::Inductor) return std::numeric_limits<Real>::quiet_NaN();
+                const Index bv = pool_.branch_var_id_for_inductor(b, graph_);
+                for (Index j = 0; j < n; ++j) {
+                    const auto ju = static_cast<Size>(j);
+                    if (ju < e.state_is_cap.size() && !e.state_is_cap[ju] && ju < e.state_row_indices.size()
+                        && e.state_row_indices[ju] == bv)
+                        return full ? fx[j] : (ju < e.state_mass.size() ? e.state_mass[ju] : Real{0}) * d[j];
+                }
+                return std::numeric_limits<Real>::quiet_NaN();   // not a state: undecided
+            });
+        }
+        const auto merge_areas = [&](ReinitRecord& last) {
+            for (Size q = 0; q < rec.area_nodes.size(); ++q) {
+                const auto it = std::find(last.area_nodes.begin(), last.area_nodes.end(), rec.area_nodes[q]);
+                if (it == last.area_nodes.end()) {
+                    last.area_nodes.push_back(rec.area_nodes[q]);
+                    last.areas.push_back(rec.areas[q]);
+                } else {
+                    last.areas[static_cast<Size>(it - last.area_nodes.begin())] += rec.areas[q];
+                }
+            }
+        };
+        // a capacitor loop's charge through each device (pwl::loop_charges), over the whole
+        // event: from the first round's x0 to this round's x (a multi-round event is one record)
+        const auto set_charges = [&](ReinitRecord& r) {
+            r.charges.clear();
+            if (r.kind == "capacitor_loop") loop_charges_(r, e, x - proj_rec_x0_);
         };
         if (rec.states.empty()) {
             // a chained round below the significance floor still moved energy: the record is the
             // event's W(first x0) − W(last x) (the forward converter's 0.36 A secondary residue,
             // 1.3e-5 J, fell under the floor and was left out: 3.3 % of the event)
-            if (chain && !restart) proj_log_.back().dW += W(x0) - W(x);
+            if (chain && !restart) {
+                proj_log_.back().dW += W(x0) - W(x);
+                merge_areas(proj_log_.back());
+                set_charges(proj_log_.back());
+            }
             if (restart) proj_log_.pop_back();   // a round restarted from the held state moved nothing
             proj_rec_open_ = chain && !restart;
             if (proj_rec_open_) proj_rec_xout_ = x;
@@ -1349,9 +1469,11 @@ public:
         }
         rec.dW = W(x0) - W(x);
         rec.projection_gap = (x - x0).cwiseAbs().maxCoeff();
+        if (!chain || restart) proj_rec_x0_ = x0;
         if (chain) {
             ReinitRecord& last = proj_log_.back();
             if (!restart) {   // the next round of the same event: one record
+                merge_areas(last);
                 last.dW += rec.dW;
                 last.lambda += rec.lambda;
                 last.projection_gap = std::max(last.projection_gap, rec.projection_gap);
@@ -1368,6 +1490,7 @@ public:
         } else {
             proj_log_.push_back(std::move(rec));
         }
+        set_charges(proj_log_.back());
         proj_rec_open_ = true;
         proj_rec_idx_ = proj_log_.size() - 1;
         proj_rec_xout_ = x;
@@ -2338,11 +2461,18 @@ public:
             case K::Diode: {
                 const auto& p = pool_.diode_params(b);
                 f.vs = std::max({f.vs, std::abs(p.V_f), std::abs(p.V_th)});
+                // g_off is a conductance in every mode, as a resistor's: a circuit with
+                // no resistor left iscale at its 1e-12 A floor while a diode had to take
+                // 14 A after a jump, and the port row sank under Lemke's pivot floor
+                // ("secondary ray"). shortcut: an ideal part (g_off = 0) adds nothing;
+                // upgrade with c_max*vscale/dt where the step is known.
+                f.gmax = std::max(f.gmax, std::abs(p.g_off));
                 f.gon_max = std::max(f.gon_max, std::abs(p.g_on));
                 break;
             }
             case K::Switch:
                 f.gon_max = std::max(f.gon_max, std::abs(pool_.switch_g_on(b)));
+                f.gmax = std::max(f.gmax, std::abs(pool_.switch_g_off(b)));   // as a diode's g_off
                 break;
             case K::CurrentSource:
                 f.is = std::max(f.is, std::abs(pool_.current_source_params(b).I));
@@ -2993,6 +3123,7 @@ private:
     bool proj_rec_open_ = false;        // record_event_projection: its last record, extendable
     std::size_t proj_rec_idx_ = 0;
     Vector proj_rec_xout_;
+    Vector proj_rec_x0_;                // its first round's x0 (the event's charges)
     std::function<Vector(Real)> b_extra_fn_;
     bool refuse_implicit_ = false;     // 13.2: refuse a tier-3 segment
     bool                       has_dynamic_sources_;

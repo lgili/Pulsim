@@ -108,6 +108,9 @@ struct StepRunView {
     /// row (the one that closes KCL there; the start companion's i_prev
     /// otherwise). nullptr: the companion's i_prev.
     const Real* row0_cap = nullptr;
+    /// Set only during an `event` whose right side is not the probe: per history entry, a
+    /// capacitor's current at that row (nullptr: read through the probe's companion).
+    const Real* cap_event = nullptr;
 };
 
 class StepHooks {
@@ -168,6 +171,15 @@ public:
                const Vector& x_right, const topology::SwitchStateMask& mask_right) {
         flush_steps();   // the sink sees its steps before an event at their end
         for (const auto& f : event_) f(t, x_left, mask_left, x_right, mask_right);
+    }
+    /// The same with a right side that is not a probe (TR-BDF2's held-state right limit):
+    /// `cap_right` gives each history entry's capacitor current there (`StepRunView::cap_event`).
+    void event(Real t, const Vector& x_left, const topology::SwitchStateMask& mask_left,
+               const Vector& x_right, const topology::SwitchStateMask& mask_right,
+               const Real* cap_right) {
+        view_.cap_event = cap_right;
+        event(t, x_left, mask_left, x_right, mask_right);
+        view_.cap_event = nullptr;
     }
     // probes 3.1: the fixed engine without the restart rule, asked by a
     // listener: at the grid point t where a step's stamp or a built-in

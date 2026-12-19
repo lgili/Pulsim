@@ -37,7 +37,8 @@ L2 → L3 catches per-SM voltage spread.
 
 FB encoding at L2/L3 uses a signed insertion count: positive states add
 `+v_C` per SM, negative states add `-v_C` per SM, and zero states
-free-wheel. The L2 dead-time monostable routes by `sign(i_b)` and the
+free-wheel. The L2 dead-time monostable routes by `sign(i_b)` (the
+diode bridge gives `+sign(i_b)·v_C`, always charging) and the
 L3 sort-and-select picks SMs by polarity of the desired contribution,
 then by capacitor voltage relative to the charging direction.
 
@@ -89,6 +90,10 @@ res = p.simulate_mmc_arm_average(
 )
 print(f"v_C(end) = {res.v_C[-1]:.2f} V  (drift = {res.v_C[-1]-res.v_C[0]:+.2f})")
 ```
+
+Printed on 3.1.0: `v_C(end) = 1752.66 V  (drift = +952.66)`. Nothing holds the
+capacitor: the mean of `m_b · i_b` is 11.2 A (0.45·50/2·cos 0.1), not zero, so
+the arm capacitor `C = c_sm / n_sm` charges all the way.
 
 To embed an L0 arm into a larger circuit, use the builder integration
 plus the matching observer/`b_extra_fn`:
@@ -162,18 +167,33 @@ params = p.MmcArmEquivalentParams(
 )
 
 res = p.simulate_mmc_arm_equivalent(
-    duration=0.05, dt=1e-7,        # dt must be ≤ t_dead
+    duration=0.05, dt=1e-7,
     m_ref=lambda t: 0.9 * math.sin(2 * math.pi * 60 * t),
     i_b=lambda t: 100.0 * math.sin(2 * math.pi * 60 * t - 0.1),
     params=params,
 )
 ```
 
-!!! note "Step-size requirement"
-    L2 needs `dt ≤ min(t_dead, 1/(N·f_carrier)/10)` to resolve
-    dead-time events. Coarser steps collapse the dead-time effect
-    silently — the simulation will run, but the output drifts toward
-    the L1 ideal.
+During dead time the arm current `i_b` (positive into the + terminal,
+the sign that charges the capacitor) flows through the diodes:
+half-bridge SMs are inserted for `i_b > 0` and bypassed for `i_b < 0`;
+full-bridge SMs give `+sign(i_b)·v_C` (they charge for either sign).
+This matches one blocking SM simulated as a diode circuit on
+`engine="dsed"` (4.7 mF at 100 V, ±100 A for 1 ms: +21.28 V where
+the diodes insert it). With `t_dead = 0`, L2 reproduces L1 for both
+topologies.
+
+!!! note "Step size"
+    PS-PWM edges are taken at the step samples (as in L1), so `dt`
+    should stay well below `1/(N·f_carrier)`. A dead-time window
+    shorter than `dt`, or ending inside a step, weighs the fraction of
+    the step it lasts (the rest takes the target state), so the
+    dead-time effect does not grow with `dt`: the example above over
+    10 ms, L2 − L1 in `v_C` is +3.93 V at `dt = 1e-7` and `1e-6`,
+    +3.90 V at `1e-5`, +3.89 V at `2e-5` (when each window lasted at
+    least one step it grew linearly with `dt` past `t_dead`).
+    The reported `s_u` counts are per sample: a window shorter than
+    `dt` still shows as one sample.
 
 ## L3 — per-SM detailed with sort-and-select balancing
 
@@ -192,9 +212,7 @@ params = p.MmcArmDetailedParams(
     n_sm=8, c_sm=4.7e-3,
     sm_type="full_bridge",
     v_c0=800.0,
-    f_carrier=2_000.0,
-    t_dead=2e-6,
-    t_min=5e-7,
+    f_carrier=2_000.0,           # L3 has no dead-time / min-pulse parameters
 )
 
 res = p.simulate_mmc_arm_detailed(
@@ -230,7 +248,7 @@ mmc = p.add_mmc_three_phase_dc_ac(
     ac_nodes=("ac_a", "ac_b", "ac_c"),
     n_sm=8, c_sm=4.7e-3, l_b=750e-6,
     sm_type="half_bridge",
-    v_c0=800.0,
+    v_c0=1500.0,                 # = Vdc: at m = 0.5 the two arms then sum to the bus
     m_signals=(
         lambda t: 0.5 + 0.45 * math.sin(omega * t),
         lambda t: 0.5 + 0.45 * math.sin(omega * t - 2*math.pi/3),
@@ -247,6 +265,11 @@ res = p.simulate(b, t_end=0.05, dt=dt,
 print(f"v_C upper-a end: {mmc.arm_a_p.v_C:.2f} V")
 print(f"v_C lower-a end: {mmc.arm_a_n.v_C:.2f} V")
 ```
+
+Printed on 3.1.0: `v_C upper-a end: 1528.28 V`, `v_C lower-a end: 1544.52 V`.
+With `v_c0=800.0` the arms sum to 800 V against the 1500 V bus at `m = 0.5`
+and `start_from_dc_op=True` is refused (`UnsupportedError`, no DC operating
+point: a loop of voltage sources and inductors, -700 V around it).
 
 When `m_signals` is a 3-tuple, the lower arms get the complement
 (`1 - m_X` for HB, `-m_X` for FB) so the arm sum matches the DC bus

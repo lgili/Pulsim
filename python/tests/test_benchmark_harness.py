@@ -468,6 +468,21 @@ def test_counter_gate_bounds_a_sum_of_counters():
     assert "event_builds+event_hits+event_refactors" in FROZEN["diode_bridge_rectifier"]["pwl"]
 
 
+def test_counter_gate_fails_a_lost_counter_and_a_lost_partial_refactor():
+    """A frozen counter the run no longer reports fails (it read 0 and passed before), and
+    rectifier_ladder51 (156 unknowns, above the 32 where the Newton partial refactor turns on)
+    fails when that feature stops running: min:newton.partial_refactors."""
+    frozen = FROZEN["rectifier_ladder51"]["pwl"]
+    got = counters.count("rectifier_ladder51", "pwl")
+    assert counters.check(frozen, "r", "pwl", got)[0] == []
+    bad, _ = counters.check(frozen, "r", "pwl", {k: v for k, v in got.items() if k != "newton.factorizations"})
+    assert bad == ["r / pwl / newton.factorizations: counter missing (newton.factorizations)"]
+    lost = dict(got, **{"newton.factorizations": got["newton.factorizations"] + got["newton.partial_refactors"],
+                        "newton.partial_refactors": 0})
+    bad, _ = counters.check(frozen, "r", "pwl", lost)
+    assert len(bad) == 2 and "< minimum 1" in bad[1], bad
+
+
 def test_counter_gate_names_an_extra_factorisation_per_step():
     got = counters.count("buck_ccm", "pwl")
     frozen = FROZEN["buck_ccm"]["pwl"]

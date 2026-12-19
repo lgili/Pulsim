@@ -93,7 +93,12 @@ def test_m2_loop_closed_by_a_path_switch_is_recorded():
     recs = list(r.reinit_records)
     assert len(recs) == 1 and recs[0].kind == "capacitor_loop"
     assert set(recs[0].devices) == {"S1", "S2"}
-    assert recs[0].dW == pytest.approx(16e-6, rel=1e-9)   # ½·(C/2)·8²
+    # ½·(C/2)·v1², v1 = 8 V less the R1·C1 = 1000 s leak up to the closing (C2 stays at
+    # 0 V): measured 1.4e-15 from it; the leak-free 16e-6 J is 1e-8 (2·t/tau) above it
+    # and passed only through approx's abs=1e-12 (control below)
+    v1 = 8.0 * np.exp(-recs[0].t / 1e3)
+    assert recs[0].dW == pytest.approx(0.25e-6 * v1 ** 2, rel=1e-9, abs=0)
+    assert recs[0].dW != pytest.approx(16e-6, rel=1e-9, abs=0)
 
 
 def test_m4_primary_behind_an_open_switch_is_not_floating():

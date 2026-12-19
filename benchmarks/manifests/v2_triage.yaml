@@ -41,7 +41,7 @@ circuits:
   circuits/diodes/diode_half_wave_rl_load.yaml: {status: runs}  # F-Z-19 closed (R17, integration 2045996c: a located diode turn-off taken at its crossing): pwl+split@legacy 0.0492 -> 0.00061 (agree)
   circuits/diodes/diode_rectifier.yaml: {status: runs}
   circuits/diodes/half_wave_rectifier_sine.yaml: {status: runs}
-  circuits/diodes/ll05_diode_rectifier_filter.yaml: {status: error, match: "PWL diode states never settled", reason: "pwl: RuntimeError: compute_dc_operating_point: the PWL diode states never settled — 16 rounds of re-solving still flip at least one diode. The ci"}
+  circuits/diodes/ll05_diode_rectifier_filter.yaml: {status: runs}  # ran from 3.2 (update-3.0-follow-ups 13.14: its DC operating point at 0 V is a diode tie; before, "PWL diode states never settled")
   circuits/diodes/voltage_doubler.yaml: {status: runs}
   circuits/linear/bridge_resistive_pure.yaml: {status: runs}
   circuits/linear/capacitor_natural_discharge.yaml: {status: runs}
@@ -110,7 +110,9 @@ circuits:
   circuits/switching/boost/two_phase_interleaved_boost.yaml: {status: runs}
   circuits/switching/buck/buck_dcm.yaml: {status: runs}
   circuits/switching/buck/buck_hard_switching_reference.yaml: {status: runs}
-  circuits/switching/buck/buck_igbt.yaml: {status: error, match: "solve_with_newton: failed to converge", reason: "pwl: SimulationAborted: run_transient: the step ending at t = 7.8e-06 could not be taken, even split into 64 sub-steps of 3.125e-09 s (dt/64). La"}
+  # was error (pwl Newton 2-cycle at 7.8e-6 s); runs since the 32-halving backtrack: V(out) average over
+  # the second half 15.488641 V against trbdf2 15.488854 V (1.4e-5)
+  circuits/switching/buck/buck_igbt.yaml: {status: runs}
   circuits/switching/buck/buck_mosfet_nonlinear.yaml: {status: runs}
   circuits/switching/buck/buck_pmos.yaml: {status: skipped, reason: "component type 'pmos'"}
   circuits/switching/buck/buck_switching.yaml: {status: runs}

@@ -282,17 +282,56 @@ res = p.simulate(b, t_end=20e-3, dt=1e-6)      # no switch_fn needed
   step). The duty is re-read at every
   block step, so a block slower than the carrier updates it once per
   several periods and a faster one can move it inside a period.
+- The duty is clamped: above 1 the switch stays ON, below 0 (or NaN) it
+  stays OFF. The phase acts modulo the carrier period (`125e-6` and
+  `-75e-6` give the same 10 kHz carrier as `25e-6`).
 - The switch is named (`"S1"`): a switch, MOSFET, IGBT or thyristor
-  added before the block. A diode has no gate and is refused.
-- Give each switch one driver. Two gate / duty wires on one switch are
-  refused. A `switch_fn=` or closed loop passed to `simulate()` keeps
-  driving its own switches; a switch that both it and a block set is ON
-  when either says ON.
+  added before the block. A diode has no gate and is refused, and so is
+  an index (`("gate", 0)`, also `True` or `0.0`): indices move while the
+  circuit grows. A carrier frequency that is not a positive finite number
+  (or a phase that is not a finite number) is refused; a numeric string
+  such as `"20e3"` is read as that number (PyYAML reads `20e3` without a
+  dot as a string). Each refusal names `outputs[k]` and leaves the circuit
+  as it was. Blocks are named `C block 'name' (#k)`, `k` their position
+  in the builder, so two blocks left at the default name can be told apart.
+- Give each switch one driver. Two gate / duty wires on one switch, in
+  one block or two, are refused when the block is added. `simulate()`
+  refuses a closed loop on a switch a block drives, and two closed loops
+  on one switch (block or not), naming the switch and both drivers. That
+  covers the gates whose switches pulsim knows: `bind_pi_to_switch`, a
+  control graph's `gate` / `make_pwm_switch_fn` /
+  `make_multi_pwm_switch_fn`, passed as `closed_loops=` or `switch_fn=`,
+  also inside `functools.partial` or `make_combined_switch_fn` (nested
+  too). `make_combined_switch_fn` itself refuses, when called, two such
+  gates on one switch (a plain schedule beside one still combines). One
+  loop reached twice (in `closed_loops=` and, in a partial or a
+  combination, in `switch_fn=`) is one driver and runs. A function you write yourself is opaque, including one that calls
+  a loop's `switch_fn` (`lambda t: loop.switch_fn(t)`): its switches are
+  not known before the run, and a switch that both it and a block set is
+  ON when either says ON.
 - A switch no wire and no `switch_fn` drives stays open, whatever
   `undriven=` says (that policy applies only when nothing at all drives
   the circuit's switches).
 - `simulate(sensitivities=...)`, `periodic_steady_state` and the exact
   engine refuse a circuit whose block drives switches, by name.
+- With `start_from_dc_op=True` the operating point sees every block
+  output at 0 (a source wire at 0 V / 0 A, a gate or duty wire OFF): the
+  block's first step runs at `t_start`, after the operating point. The run
+  says so with a `RuntimeWarning` naming the blocks. A buck whose gates
+  come from a block starts at v(out) = 0.059 V where the same PWM from a
+  `switch_fn` starts at 12 V; pass `initial_state=` for a start of your
+  own. (Running each block once before the operating point would advance
+  a stateful block and read its inputs from a guess, so it is not done.)
+
+### Frequency-domain analyses
+
+| Analysis | With a C block |
+|---|---|
+| `pulsim.fra.run_fra` | runs the block; on a buck whose gates come from a `code=` block, `H` matched the same PWM given as `switch_fn` to rel 1e-6 |
+| `run_ac_sweep` | continues each point with `resume_from`: a Python `fn=` block (its state in the `state` dict) runs and matched the `switch_fn` response to rel 1e-6 (it also warns about the operating point, above); a `code=` block is refused before the first run, by name, as is a `lib=` library that exports no `pulsim_cblock_save` / `_restore` pair, and a `fn=` that closes over a list, dict or array |
+| `steady_state(dt=...)` | the same copy rule as `run_ac_sweep` |
+| `periodic_steady_state` | refuses any C block by name (its period runs tick no block) |
+| `run_mna_sweep` | the kernel path (`freqs` and `v_in_branch_id` given) runs no block: a gate-only block is held at `mask=` like a `switch_fn` (same `H`); a block with a `v` / `i` source wire is refused by name, since the loop it closes would be left out (an RC low-pass loaded by such a block read \|H\| 0.847 at 10 Hz against 0.477) — use `run_ac_sweep`, `run_fra` or `use_kernel=False` |
 
 ---
 
@@ -371,7 +410,14 @@ fields:
 | `include_dirs`, `extra_compile_args`, `extra_link_args` | no | compiler passthrough |
 
 (Python `fn` callables can't be serialised, so YAML blocks use
-`code` / `file` / `lib`.)
+`code` / `file` / `lib`.) Output wires take the same forms as in
+Python, switch wires included (`[duty, S1, 20e3]`, `[gate, S2]`). A
+refused block raises the error it would raise anyway, prefixed with its
+position and, where the key is not already named, the key:
+`c_blocks[1]: add_c_block('mod'): outputs[0] = ...`,
+`c_blocks[0] dt: could not convert string to float: 'abc'`,
+`c_blocks[0] outputs[0]: 5 is not a wire list ...`,
+`c_blocks[0] code: c_block: inline c: compile failed: ...`.
 
 ---
 
@@ -447,6 +493,11 @@ together.
 | `shared library … does not export 'pulsim_cblock_step'` | wrong `symbol=`, or missing `extern "C"` in C++ |
 | output has the wrong sign | check the output wire orientation `("v", n+, n-)` |
 | `... is not a controlled switch of this circuit` | a `gate` / `duty` wire names a switch added with `add_switch` (or another gated device) before the block |
+| `give the switch by name (e.g. 'S1'), not by index` | write `("gate", "S1")`, not `("gate", 0)` |
+| `switch 'S1' is driven by C block ... and by closed_loops[0]` | a closed loop and a block drive one switch; drop one of them |
+| `switch 'S1' (bit 0) is driven by closed_loops[0] ... and by closed_loops[1]` | two closed loops on one switch; give each its own |
+| `run_mna_sweep: C block ... drives controlled sources` | use `run_ac_sweep`, `run_fra` or `use_kernel=False` |
+| `run_ac_sweep continues its runs with simulate(resume_from=...)` | the block's state cannot be copied: use `run_fra`, a Python `fn=` block, or a library with `pulsim_cblock_save` / `_restore` |
 | block never updates | `dt` larger than `t_end`; lower `dt` |
 | `dt … < simulation dt … clamping` warning | block `dt` below the sim step — raise it |
 | `UnsupportedError ... c_blocks` under `engine="exact"` / `"dsed"` | use `engine="pwl"` or `"trbdf2"` |

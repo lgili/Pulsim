@@ -504,6 +504,7 @@ public:
     /// of a heat power that changes at a step start (solver/loss_tracker.hpp,
     /// add-in-kernel-event-losses DECISIONS 17). Capacitor entries only.
     void add_to_i_prev(Size k, Real d) noexcept { entries_[k].i_prev += d; }
+    void add_to_v_prev(Size k, Real d) noexcept { entries_[k].v_prev += d; }
 
     // ----- Layer 5 V3: snapshot/restore for substep correction -----
     //

@@ -284,6 +284,42 @@ def step_start_states(result, states: np.ndarray,
     return _reinit_step_starts(result, states, masks, into=(st, mk))
 
 
+def mean_step_right_limits(result, st: np.ndarray, mk: "np.ndarray | None",
+                           means: "np.ndarray | None"):
+    """``(st, mk, changed)``: the time-integral step starts ``st`` / ``mk``
+    with a trbdf2 run's stored right limit put back at each row whose next
+    step has an interval mean (``means``, :func:`losses._row_means`;
+    esdirk43). Such a step was solved from the right limit and its mean's
+    quadratic starts there, as ``_mean_pass`` reads it; started from the
+    stored row instead, the step after a turn-on read as a flip step and its
+    mean was dropped (a light-load bridge's windowed diode loss -66 %).
+    Steps without a mean keep the stored row (:func:`step_start_states`)."""
+    idx = getattr(result, "right_limit_index", None)
+    rl = getattr(result, "right_limit_states", None)
+    if (means is None or idx is None or rl is None or st.ndim != 2
+            or getattr(result, "engine_used", None) != "trbdf2"):
+        return st, mk, False
+    idx = np.asarray(idx, dtype=np.int64)
+    n = st.shape[0]
+    if idx.size == 0 or means.shape[0] != n or idx.max() + 1 >= n + 1:
+        return st, mk, False
+    rl = np.asarray(rl, dtype=float).reshape(idx.size, -1)
+    if rl.shape[1] != st.shape[1]:
+        return st, mk, False
+    keep = (idx + 1 < n) & np.isfinite(means[np.minimum(idx + 1, n - 1), 0])
+    if not keep.any():
+        return st, mk, False
+    st = np.array(st, dtype=float, copy=True)
+    st[idx[keep]] = rl[keep]
+    sw = getattr(result, "right_limit_switch_states", None)
+    if mk is not None and sw is not None:
+        sw = np.asarray(sw, dtype=bool).reshape(idx.size, -1)
+        if sw.shape[1] == mk.shape[1]:
+            mk = np.array(mk, dtype=bool, copy=True)
+            mk[idx[keep]] = sw[keep]
+    return st, mk, True
+
+
 def _quadrature_rows(result, n: int):
     """``(rows, states, masks)``: the rows of ``result`` (``n`` of them; a
     :func:`with_inner_events` view's inner rows matched by time, a
@@ -461,6 +497,9 @@ def with_right_limits(result, collapse: bool = False):
     out.times = np.insert(t, pos, np.nextafter(t[idx], np.inf))
     out.states = np.insert(np.asarray(result.states), pos,
                            np.asarray(rl, dtype=float), axis=0)
+    pr = getattr(result, "probe_rows", None)
+    if pr is not None:   # the inserted right limits are states, no probe
+        out.probe_rows = np.insert(np.asarray(pr, dtype=bool), pos, False)
     sw = getattr(result, "switch_states", None)
     rl_sw = getattr(result, "right_limit_switch_states", None)
     if sw is not None and rl_sw is not None:
@@ -477,6 +516,8 @@ def with_right_limits(result, collapse: bool = False):
         tc = np.nextafter(out.times[at - 1], np.inf)
         out.times = np.insert(out.times, at, tc)
         out.states = np.insert(out.states, at, _collapse_rows(result, st, t, ks, idx), axis=0)
+        if pr is not None:
+            out.probe_rows = np.insert(out.probe_rows, at, False)
         if sw is not None and rl_sw is not None:
             out.switch_states = np.insert(out.switch_states, at, np.asarray(sw)[ks], axis=0)
             if getattr(out, "switch_states_unsolved", None) is not None:
@@ -524,6 +565,9 @@ def with_inner_events(result):
     uns = getattr(result, "switch_states_unsolved", None)
     if uns is not None:
         out.switch_states_unsolved = np.insert(np.asarray(uns, dtype=bool), pos, False)
+    pr = getattr(result, "probe_rows", None)
+    if pr is not None:
+        out.probe_rows = np.insert(np.asarray(pr, dtype=bool), pos, False)
     gs = getattr(result, "gate_states", None)
     if gs is not None:
         gs = np.asarray(gs, dtype=bool)
@@ -581,7 +625,13 @@ def with_event_limits(result):
     as a jump. An event INSIDE a stored step (the fixed engine's event
     split) is inserted as its own rows, left limit at its time and right
     limit one ulp later. A result without event limits is returned as it
-    is.
+    is. On ``trbdf2`` every gate edge, restart corner and located diode
+    commutation has its right limit; the probe rows that engine stores just
+    after some events are no step's end (``result.probe_rows``, carried by
+    the view with False on the rows it inserts).
+
+    A pwl result stored with ``store_every > 1`` is refused (``UnsupportedError``,
+    as ``res.avg``): its rows alias with the switching.
 
     Use the view for plots, peaks and the value just after an event, NOT
     for an average, a charge or an RMS: use ``result.avg`` / ``result.rms``
@@ -613,6 +663,8 @@ def with_event_limits(result):
     ``result.times`` then differ only there. A combination ``Σ c_j y_j``
     of stored columns (a DC bus ``v(p) - v(n)``) is within
     ``Σ |c_j| · bound_j``, its terms' bounds (``docs/solvers.md``)."""
+    from ._recorders import refuse_decimated
+    refuse_decimated(result, "pulsim.with_event_limits")
     return with_right_limits(with_inner_events(result))
 
 
@@ -706,6 +758,9 @@ class _SolvedPart:
         self.switch_states = (None if sw is None
                               else np.asarray(sw, dtype=bool)[k0:])
         self.switch_states_unsolved = recorded_unsolved(result, n)[k0:]
+        pr = getattr(result, "probe_rows", None)
+        if pr is not None:
+            self.probe_rows = np.asarray(pr, dtype=bool)[k0:]
         masks = getattr(result, "_switch_masks", None)
         if masks is not None:
             arr = np.asarray(masks)

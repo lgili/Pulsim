@@ -184,16 +184,22 @@ def test_a_refined_run_that_does_not_finish_is_said_not_estimated():
 
 def test_the_trbdf2_pss_route_is_refined_from_its_own_tolerance():
     """pss on trbdf2 runs at rtol 1e-10 when unset (not simulate's 1e-5);
-    the note names it and the estimate refines it to 1e-11. Measured
-    ripple_v: true 1.1e-7, estimated 1.2e-7 (relative)."""
+    the note names it and the estimate refines it to 1e-11. Since a gate
+    edge's mode change commits its probe by backward Euler (2026-12-16) the
+    ripple_v errors sit below the 1e-7 relative the accuracy note says is not
+    resolved (it was 1.1e-7 true, 1.2e-7 estimated): measured true 1.4e-9 at
+    rtol 1e-10, 1.0e-8 at 1e-11, 2.9e-8 at 1e-9, 1.8e-9 at 1e-12, so the 3x
+    agreement is not a property there. Pinned: both stay under that floor."""
     truth = _ev(dcm_buck).evaluate({})
     plain = _ev(dcm_buck, "trbdf2", "pss").evaluate({})
     assert "rtol 1e-10, atol 1e-13" in plain.counters["kpi_accuracy"]
     r = _ev(dcm_buck, "trbdf2", "pss", True).evaluate({})
     assert r.status == "ok" and r.kpis == plain.kpis
     assert "rtol 1e-11, atol 1e-14" in r.counters["kpi_accuracy"]
-    true = abs(r.kpis["ripple_v"] - truth.kpis["ripple_v"])
-    assert true / 3 <= r.counters["kpi_error"]["ripple_v"] <= 3 * true
+    floor = 1e-7 * abs(truth.kpis["ripple_v"])
+    assert abs(r.kpis["ripple_v"] - truth.kpis["ripple_v"]) <= floor
+    assert r.counters["kpi_error"]["ripple_v"] <= floor
+    assert "not resolved" in r.counters["kpi_accuracy"]
 
 
 @pytest.mark.parametrize("design, rtol", [(CCM, 1e-5), (CCM, 1e-6),

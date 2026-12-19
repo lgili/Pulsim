@@ -65,7 +65,7 @@ b.add_resistor ("R_L",  "vout", "gnd",     100.0)
 
 ```python
 res = p.simulate(b, t_end=2e-3, dt=1e-6)
-# simulate() auto-detects the MOSFET → enable_nonlinear_refresh=True.
+# simulate() sees the MOSFET and runs Newton on it (nothing to set).
 
 vout_idx = b.node_id_of("vout")
 print(f"V_out (final) = {res.states[-1][vout_idx]:.3f} V (target 4.0 V)")

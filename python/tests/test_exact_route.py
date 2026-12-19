@@ -4,6 +4,7 @@ canonical name of the event-driven exact engine, with 'dsed' its alias."""
 
 import functools
 import warnings
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -45,7 +46,7 @@ def _family(name, t_end):
 
 
 def _three_phase_example():
-    lc = p.load_yaml_file("examples/three_phase_diode_rectifier.yaml")
+    lc = p.load_yaml_file(str(Path(__file__).resolve().parents[2] / "examples" / "three_phase_diode_rectifier.yaml"))
     return getattr(lc, "builder", lc), None, 0.02
 
 

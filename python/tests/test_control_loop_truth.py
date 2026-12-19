@@ -68,5 +68,7 @@ def test_bind_pi_to_switch_self_throttle_ticks_once_per_period():
     p.simulate(b, t_end=t_end, dt=dt, switch_fn=loop.switch_fn,
                step_observer=lambda t, x: loop.step_observer(t, x))
     ticks = np.array([t for t, _ in loop.duty_history])
-    assert len(ticks) == round(t_end * f_pwm) + 1     # k = 0 .. 300 inclusive
+    # k = 0 .. 299, as the observer passed as is: the tick at t_end drives no step
+    # (it was served here, 301, before update-3.0-follow-ups 13.17)
+    assert len(ticks) == round(t_end * f_pwm)
     np.testing.assert_allclose(np.diff(ticks), 1 / f_pwm, rtol=1e-6)

@@ -1897,29 +1897,45 @@ private:
             // step lost it whenever it fell inside that step (test_mode_passivity: D1
             // leaves the band 5.84 us after the 5.981 ms tie; lost on >= 10 us steps).
             bool drift_only = false;
-            if (dio && ga == Real{0}) {
+            const bool just_fired = static_cast<int>(ip) == last_fired_index_ && t0 == last_fired_t_;
+            // A value inside B (not zero) that just fired here: the last-fired rule below skips
+            // its drift branch (the zero-length re-fire). When the ladder reads it going to the
+            // admissible side first, a crossing back later in the step is a new event: scan from
+            // the deciding rung, as for a zero start (a one-interval step from an ideal diode's
+            // turn-off read +8.9e-16 V, B = 3.8e-14 V, then +5.1 V at its end: the turn-on between
+            // was lost; 1 of 17 one-ulp values of C refused). Read event-side (a re-fire's drift),
+            // or undecided, the step runs as before.
+            const bool jf_band = dio && ga != Real{0} && just_fired
+                && std::abs(ga) <= bound_at(t0, x0);
+            if (dio && (ga == Real{0} || jf_band)) {
                 Real dj = Real{0};
-                const int sg = static_cast<int>(ip) == last_fired_index_ && t0 == last_fired_t_
+                const int sg = ga == Real{0} && just_fired
                     ? -s
                     : ladder_sign_(t0, x0, *dio, decision_cap_(t0),
                         [&](Real tau, const Vector& xx) {
                             ++result.n_predicate_evals;
                             return p.value(tau, xx);
                         }, dj);
-                if (sg == -s) drift_only = true;
-                else {
+                if (sg == -s) drift_only = ga == Real{0};
+                else if (ga == Real{0} || sg == s) {
                     // the deciding rung, or the cap when undecided (nothing
                     // distinguishable from zero before it)
                     const Real tstart = t0 + dj;
-                    if (!(tstart < t_at(n_scan))) continue;
-                    // the first scan point past the deciding rung
-                    Size k0 = 0;
-                    while (k0 + 1 < n_scan && !(t_at(k0 + 1) > tstart)) ++k0;
-                    advance_(t0, x0, tstart - t0, x_tmp_);
-                    ++result.n_predicate_evals;
-                    ga = p.value(tstart, x_tmp_);
-                    ta0 = tstart;
-                    scan_from = k0;
+                    if (tstart < t_at(n_scan)) {
+                        // the first scan point past the deciding rung
+                        Size k0 = 0;
+                        while (k0 + 1 < n_scan && !(t_at(k0 + 1) > tstart)) ++k0;
+                        advance_(t0, x0, tstart - t0, x_tmp_);
+                        ++result.n_predicate_evals;
+                        ga = p.value(tstart, x_tmp_);
+                        ta0 = tstart;
+                        scan_from = k0;
+                    } else if (ga == Real{0}) {
+                        continue;
+                    }
+                    // (a just-fired value inside B whose rung lies past the step: the step
+                    // runs as before; the ladder's scale is over the decision cap, not the
+                    // step, so a crossing inside the step may still be significant to it)
                 }
             } else if (ga == Real{0}) {
                 const Real d = std::min(zero_probe_dt_(h),
@@ -2783,7 +2799,7 @@ private:
         const events::CircuitScale sc = system_.port_scale(t, x);
         Real worst = Real{0};
         int worst_j = -1;
-        int c = judge_(cur, settled, t, x, sc, worst, &worst_j);
+        int c = judge_(cur, settled, t, x, sc, worst, &worst_j, &prev_bits);
         system_.set_mask(cur);
         if (c == 1) {
             // The projection jumps over the mode's fast transient, so a law broken
@@ -2798,7 +2814,7 @@ private:
             truncate_reinit_log_(mk);
             Real w2 = Real{0};
             int j2 = -1;
-            const int c2 = judge_(cur, settled, t, held_x_, sc, w2, &j2);
+            const int c2 = judge_(cur, settled, t, held_x_, sc, w2, &j2, &prev_bits);
             system_.set_mask(cur);
             if (c2 == 0) { c = 0; worst = w2; worst_j = j2; }
             // An impulsive re-initialisation (a cut-set or capacitor loop entered
@@ -4246,7 +4262,7 @@ private:
     /// Leaves the system's mask to the caller to restore.
     int judge_(const MaskT& gates, const std::vector<char>& mode, Real t,
                const Vector& x, const events::CircuitScale& sc, Real& worst,
-               int* worst_j = nullptr)
+               int* worst_j = nullptr, const MaskT* entered_from = nullptr)
         requires HasNodePairVoltage<System> {
         worst = Real{0};
         if constexpr (HasExactStep<System>) {
@@ -4265,13 +4281,73 @@ private:
             if (!(cap > Real{0})) return -1;            // nothing to judge before the event
             bool violated = false;
             Real worst_all = Real{0};
+            // A diode whose law holds clearly (beyond its bound B) at the first
+            // horizon and breaks by the second crossed inside the mode: that is the
+            // mode's own next event, which the locator finds, not an inconsistency.
+            // Judged at 1e4·h_e, a boost's 54.5 ns diode conduction after a gate
+            // turn-off (1e4·h_e = t_end/1000 with no declared period) read as a
+            // violation, the mode was repaired to OFF and the cut set zeroed the
+            // inductor's 8.29 mA at the edge.
+            judge_clear_.assign(diodes_.size(), 0);
+            // An ON diode whose law holds clearly one step past t (h_e) is commutating by
+            // itself if it breaks before the first horizon: a 100 ps boost conduction ended
+            // inside 1e2·h_e = 200 ps, read as a violation, and the guard cut its 1.5e-5 A.
+            // Skipped at both horizons, as one clear at the first is at the second (OFF
+            // pins keep the horizons: F-5-3, the parasitic transient).
+            // A diode this event turns ON (OFF in `entered_from`) that carries reverse current
+            // at the right limit itself was entered wrongly: ten paralleled bridges settled
+            // Db4a..Db7a ON from 3 V reverse, n jumped 5 V and their inductors 1.05e-6 A (the
+            // run's law check refused that sample); their law held again by h_e. One that
+            // stays ON and reverses is commutating off (the forward's D_rect at gate-off).
+            if (std::find(mode.begin(), mode.end(), char{1}) != mode.end()) {
+                const Real d0 = std::min(shadow_.h_e, cap);
+                if (d0 > Real{0}) {
+                    advance_(t, x, d0, x_tmp_);
+                    for (std::size_t j = 0; j < diodes_.size(); ++j) {
+                        if (!mode[j]) continue;
+                        const auto& dd = diodes_[j];
+                        const Real sig = law_signal_(dd, true, t + d0, x_tmp_);
+                        judge_clear_[j] = -sig > signal_bound_(dd, t + d0, x_tmp_, Real{0}, Real{0});
+                        if (entered_from == nullptr || entered_from->get(dd.switch_idx)
+                            || !breaks_law_(dd, true, t, x))
+                            continue;
+                        // a reverse current its own OFF conductance explains (g_off at the
+                        // circuit's voltage scale) is its leakage, carried through the edge
+                        // by the inductors, not a wrong entry: the forward's D_fw at gate-off
+                        // (1e-6 S x 18.11 V = 1.81e-5 A) was repaired 94 times and its cut
+                        // booked 7.3e-5 J per period to SW; the bridges' -1.08e-6 A is several times
+                        // their g_off x vscale and stays repaired. vscale (the largest node
+                        // voltage, port_scale) stands in for the diode's own reverse voltage, of
+                        // which it is an upper bound up to 2x (a difference of two nodes): the
+                        // skip admits at most the leakage the circuit's voltages can drive
+                        // through g_off, and a wrong entry carries a current set by the
+                        // inductors, not by g_off (review 2026-12-17h, item D)
+                        if (dd.g_on * law_signal_(dd, true, t, x) <= dd.g_off * sc.vscale)
+                            continue;
+                        const Real viol = dd.g_on * law_signal_(dd, true, t, x) * zs;
+                        const Real v_eff = std::isfinite(viol) ? viol
+                                                               : std::numeric_limits<Real>::infinity();
+                        worst_all = std::max(worst_all, v_eff);
+                        if (!violated || v_eff > worst) {
+                            violated = true;
+                            worst = v_eff;
+                            if (worst_j) *worst_j = static_cast<int>(j);
+                        }
+                    }
+                }
+            }
             for (const Real f : {Real{1e2}, Real{1e4}}) {
                 const Real d = std::min(f * shadow_.h_e, cap);
                 if (!(d > Real{0})) break;
                 advance_(t, x, d, x_tmp_);
+                const bool first = f == Real{1e2};
                 for (std::size_t j = 0; j < diodes_.size(); ++j) {
                     const auto& dd = diodes_[j];
                     const Real sig = law_signal_(dd, mode[j] != 0, t + d, x_tmp_);
+                    if (judge_clear_[j])
+                        continue;
+                    if (first)
+                        judge_clear_[j] = -sig > signal_bound_(dd, t + d, x_tmp_, Real{0}, Real{0});
                     // a non-finite state (an unstable mode over 1e4·h_e) is a violation
                     const bool bad = breaks_law_(dd, mode[j] != 0, t + d, x_tmp_)
                                      && !held_across_ideal_path_(dd, m, t + d, x_tmp_, sc);
@@ -4802,6 +4878,7 @@ private:
     std::size_t nan_streak_ = 0;
     // add-complementarity-mode-selection — the shadow LCP (stage 1).
     struct { bool enabled = false; Real h_e = Real{0}; } shadow_;
+    std::vector<char> judge_clear_;   // judge_: law held clearly at the first horizon
     bool lcp_decides_ = false;   // mode_selection='lcp'
     bool lcp_gauge_settle_ = false;   // 'auto': a gauge-island port problem is the settle's
     bool guard_ = false;         // default-mode guard

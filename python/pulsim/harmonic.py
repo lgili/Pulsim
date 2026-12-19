@@ -162,10 +162,18 @@ def analyze_harmonics(result,
         reported as ``NaN`` (the fundamental is below numerical
         noise; the THD ratio is meaningless).
 
+    Raises
+    ------
+    UnsupportedError
+        On a pwl result stored with ``store_every > 1`` (as ``res.avg``):
+        its rows alias with the switching.
+
     Returns
     -------
     HarmonicAnalysisResult
     """
+    from ._recorders import refuse_decimated
+    refuse_decimated(result, "analyze_harmonics")
     if period <= 0:
         raise ValueError("period must be > 0")
     if n_harmonics < 1:
@@ -302,7 +310,8 @@ def run_harmonic_balance(builder,
     from .periodic_steady_state import _unsup
 
     warnings.warn(
-        "run_harmonic_balance is deprecated; use pulsim.periodic_steady_"
+        "run_harmonic_balance is deprecated and removed in 4.0; use "
+        "pulsim.periodic_steady_"
         "state(..., engine='pwl', dt=dt) and analyze_harmonics(r.orbit, "
         "period=T).", DeprecationWarning, stacklevel=2)
     if b_extra_fn is not None:

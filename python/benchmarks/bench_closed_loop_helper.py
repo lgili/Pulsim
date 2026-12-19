@@ -21,6 +21,7 @@ import argparse
 import statistics
 import sys
 import time
+import warnings
 
 import numpy as np
 
@@ -55,6 +56,15 @@ def build_buck() -> ps.CircuitBuilder:
 _SAME_SCHEDULE = {"discontinuity_restart": False, "control_tick": "label"}
 
 
+def _simulate_same_schedule(*args, **kw):
+    # control_tick='label' warns (removed in 4.0); this comparison needs it
+    # until the hand-rolled loop can follow the state tick
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", r"simulate\(control_tick='label'\)",
+                                DeprecationWarning)
+        return ps.simulate(*args, **kw, **_SAME_SCHEDULE)
+
+
 def _steady_state_vout(res: ps.SimulationResult, dt: float) -> float:
     t = np.asarray(res.times)
     return float(ps.time_average(t, res.v("vout"), t_from=float(t[-1]) - SS_WINDOW_S))
@@ -80,7 +90,7 @@ def run_helper_buck(
         switch="Q1",
         freq=freq,
     )
-    res = ps.simulate(b, t_end=t_end, dt=dt, closed_loops=[loop], **_SAME_SCHEDULE)
+    res = _simulate_same_schedule(b, t_end=t_end, dt=dt, closed_loops=[loop])
     return _steady_state_vout(res, dt)
 
 
@@ -116,13 +126,12 @@ def run_hand_rolled_buck(
             mask.set(q1_idx, True)
         return mask
 
-    res = ps.simulate(
+    res = _simulate_same_schedule(
         b,
         t_end=t_end,
         dt=dt,
         switch_fn=switch_fn,
         step_observer=step_observer,
-        **_SAME_SCHEDULE,
     )
     return _steady_state_vout(res, dt)
 

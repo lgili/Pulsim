@@ -727,6 +727,10 @@ def referee(case, res, info, cols, rt, config: str = R.RULE_CELL) -> dict:
                 for j in range(len(x_tols)):
                     acc[f"x[{j}]"] = _Lines(t, first)
                     order.append(f"x[{j}]")
+            # the seam copies (pt, px, py) and the alignment arrays are this window's
+            # temporaries: released before the previous window is read (F-R-6: they held
+            # ~3 window sizes through that read, the traced peak's margin)
+            seam = pt = px = py = m = d = ki = kc = base = nxt = keep = None
             if pending is not None:
                 read(pending)
             pending = (t_prev, t_w, tg, yg, xg)

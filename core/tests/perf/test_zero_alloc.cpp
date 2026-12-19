@@ -587,13 +587,20 @@ TEST_CASE("Newton iteration on a run workspace is allocation-free",
     };
     NewtonWorkspace w;   // in-house LU
     w.iterations_per_solve.reserve(4096);   // the run's trace, amortised
+    // Round-off acceptance on: its row scale is taken once per solve into
+    // workspace buffers (speed plan item 5), so it allocates nothing either.
+    NewtonRoundoffAcceptance ro;
+    ro.enabled = true;
+    NewtonRoundoffAcceptance* rop = nullptr;
+    SECTION("plain") {}
+    SECTION("round-off acceptance on") { rop = &ro; }
     Vector x = Vector::Zero(n);
     Vector be = Vector::Zero(n);
     for (int k = 0; k < 3; ++k) {   // first calls size every buffer
         be.setConstant(1e-3 * k);
         solve_with_newton_in_place(seg, rf, b.graph(), b.pool(), x, be,
                                    Size{50}, Real{1e-9}, Real{1e-9}, false,
-                                   false, &w);
+                                   false, &w, rop);
     }
     const auto it0 = w.iterations;
     Eigen::internal::set_is_malloc_allowed(false);
@@ -602,7 +609,7 @@ TEST_CASE("Newton iteration on a run workspace is allocation-free",
         be.setConstant(1e-3 * k);
         solve_with_newton_in_place(seg, rf, b.graph(), b.pool(), x, be,
                                    Size{50}, Real{1e-9}, Real{1e-9}, false,
-                                   false, &w);
+                                   false, &w, rop);
     }
     const std::size_t after = g_new_count.load();
     Eigen::internal::set_is_malloc_allowed(true);

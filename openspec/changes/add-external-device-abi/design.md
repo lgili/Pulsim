@@ -176,6 +176,11 @@ variables ← outputs.
 - No OSDI or OpenVAF code is bundled until its licence is checked
   against the project rule (no GPL in the core); the host needs only
   the interface header.
+- Decided 2026-12-10 by the maintainer under the owner's delegation of
+  2026-12-10 (task 5.1): the host relies on the user's own OpenVAF
+  install and builds against the OSDI header that install provides. The
+  header is not copied into the repository. The descriptor layout is the
+  one in that header; Pulsim ships no copy of it.
 
 ### Engines
 
@@ -262,6 +267,7 @@ previous circuit.
   live in a separate package?
 - OSDI: is a host that depends on the user's own OpenVAF installation
   acceptable, and may the OSDI interface header be vendored (licence to
-  be checked)?
+  be checked)? Answered 2026-12-10 (task 5.1): yes to the user's own
+  install; the header is not vendored.
 - Should a Python-callable prototype device (slow, single-threaded,
   with finite-difference Jacobians refused) be offered at all?

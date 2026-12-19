@@ -130,6 +130,30 @@ def test_capacitor_charge_over_mid_step_windows(circ, eng, request):
         print(f"{circ} {eng} window {k}: rel {(q - dq) / dq:.2e}", file=sys.stderr)
 
 
+@pytest.mark.parametrize("circ", ["rc", "buck", "rectifier"])
+def test_capacitor_charge_per_step_on_the_trapezoidal_fixed_step(circ):
+    """6.2 (narrowed to pwl, DECISIONS 33): on a trapezoidal step the
+    trapezoid of the recorded i_C equals C·Δv to the round-off of Δv
+    (measured: at most 13.4·ε·C·|v|). Run restart-less: the restart
+    rule's SDIRK steps are not trapezoidal, and on the default run 3 / 123
+    / 58 steps miss it (n_restart_steps 3 / 122 / 49). The first row holds
+    no committed current (a RC from rest reads 0 there)."""
+    b, fn, t_end, _, caps = _CIRCUITS[circ]()
+    (cap, (nodes, c)), = caps.items()
+    extra = {} if fn is None else {"switch_fn": fn}
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        res = p.simulate(b, t_end, engine="pwl", dt=1e-6, record_currents=[cap],
+                         discontinuity_restart=False, **extra)
+    t, i, v = res.times, np.asarray(res.i(cap)), np.asarray(res[f"v({nodes})"])
+    q = 0.5 * (i[1:] + i[:-1]) * np.diff(t)
+    # band 200 eps*C*|v|: measured at most 13.4 (rectifier, every fuzz seed 1-20),
+    # so 15x over round-off; the current read one row late (1e12+) and i*(1+1e-12)
+    # (2750+) both sit far above it (review 2026-12-11a, cap_mut.py)
+    off = np.abs(q - c * np.diff(v)) > 200 * EPS * c * np.maximum(np.abs(v[1:]), np.abs(v[:-1]))
+    assert res.n_restart_steps == 0 and not off[1:].any(), t[1:][off[1:]][:5]
+
+
 _BUCK_P = ["p(V)", "p(S1)", "p(D1)", "p(R)", "p(L)", "p(C)"]
 
 
@@ -301,8 +325,12 @@ def test_diode_right_side_is_exactly_zero_after_turn_off():
         n_off += int(np.count_nonzero(off))
         assert np.all(right[off] == 0.0), (q, a.event_t[settled][off], right[off])
         # no row reads reverse current on the right: a conducting diode
-        # carries forward current, an off one exactly none
-        assert np.all(right >= 0.0), (q, right[right < 0])
+        # carries forward current, an off one exactly none. A diode that is ON
+        # at its own commutation carries ~0 A there, read as g_on * (v_a - v_k)
+        # from node voltages that hold to a few ulp of the 100 V peak: 16 ulp
+        # gives 16 * 2.2e-16 * 100 V * 1e3 S = 3.6e-10 A (one ulp-level draw read
+        # -1.16e-10 A on D4, 4 of 31 fuzz seeds on 3.2's base did the same)
+        assert np.all(right >= -16 * np.finfo(float).eps * 100.0 * 1e3), (q, right[right < 0])
     assert n_off >= 4
 
 

@@ -37,6 +37,7 @@ reference scenarios.
 from __future__ import annotations
 
 import bisect as _bisect
+import functools
 import re
 import sys
 
@@ -230,8 +231,8 @@ def _validate_engine_kwargs(
             # add-exact-propagator-strategy 12.1 (decided 2026-11-29)
             _emit("deprecated_option",
                   f"simulate(engine={engine!r}, integrator={integrator!r}) is "
-                  "deprecated and will be removed in the next release; leave "
-                  "`integrator` unset. Until then 'rk45' remains the way to "
+                  "deprecated and removed in 4.0; leave `integrator` unset "
+                  "(integrator='auto'). Until then 'rk45' remains the way to "
                   "select the event-driven integrator on a diode-free circuit "
                   "(a Monitor there needs it).", DeprecationWarning, stacklevel=4)
     if stiffness_threshold is not None and stiffness_threshold <= 0:
@@ -556,6 +557,14 @@ def warn_gate_undersampled(native_res, who: str, where: str, remedy: str,
         UserWarning, stacklevel=stacklevel + 1)
 
 
+def _fill_interval_means(compute, t_start: float, res) -> None:
+    """res.interval_means' first read (wave 28): the closed-form means the
+    binding's ``compute`` returns, relabelled by ``t_start``."""
+    im = compute()
+    if im is not None:
+        res._set_interval_means(im["t0"] + t_start, im["t1"] + t_start, im["states"])
+
+
 def _result_from_native(native_res, t_start: float):
     """The result of a Bridge.11 run (``run_*_native_builder``). ``t_start``:
     the engine ran on its own clock from 0; every time it reports is
@@ -602,6 +611,12 @@ def _result_from_native(native_res, t_start: float):
     res.event_times = (None if et is None
                        else np.asarray(et) + float(t_start))
     res.event_types = native_res.get("event_types")
+    # the intervals' exact means, computed on the first read of res.interval_means
+    # (res.avg / res.integral); popped, since diagnostics['event_projections'] keeps
+    # native_res alive
+    lz = native_res.pop("interval_means", None)
+    if lz is not None:
+        res._interval_means_lazy = functools.partial(_fill_interval_means, lz, float(t_start))
     res.diagnostics = {}
     for key in ("mode_shadow", "mode_selection", "mode_guard", "gauge_nodes"):
         if key in native_res:
@@ -639,9 +654,10 @@ def _result_from_native(native_res, t_start: float):
                 f"bit in {og['n_output_capped']} interval(s) and {og['n_output_unbounded']} "
                 "step(s) had no diagonalising basis to bound: linear interpolation between "
                 "those samples is NOT within output_rtol (diagnostics['output_grid']), and "
-                "integrals taken from the stored record there (res.avg / res.integral / "
-                "with_event_limits) are chords over those gaps; in-loop recorders integrate "
-                "the exact trajectory. Pass dt for a fixed output step.",
+                "integrals taken from the stored record there (with_event_limits, rms, the "
+                "loss summary) are chords over those gaps (res.avg / res.integral of affine "
+                "readings take the exact interval means); in-loop recorders integrate the "
+                "exact trajectory. Pass dt for a fixed output step.",
                 RuntimeWarning, stacklevel=4)
     # dependent states: the impulsive re-initialisations at mode entry
     # are the result's own `reinit_records` (filled by _exact_result)
@@ -1227,7 +1243,9 @@ def run_dsed_from_builder(
             f"pulsim.simulate(engine='dsed'): required Pulsim bindings "
             f"not available ({e}). Either the install is broken or "
             f"the Pulsim Python package was built without the dsed "
-            f"sub-package. See docs/dsed.md for installation notes."
+            f"sub-package. See docs/getting-started.md (Install) for a "
+            f"wheel, docs/build-system.md (Editable Python install) for a "
+            f"source build."
         ) from e
 
     cache = _PwlCache(builder.graph, builder.pool)

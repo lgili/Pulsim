@@ -31,6 +31,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstring>
 #include <set>
 #include <span>
 #include <stdexcept>
@@ -749,4 +750,107 @@ TEST_CASE("v1.4.0: MAX_PATH_LENGTH_RATIO is a valid ratio in (0, 1]",
           "[v2][layer0][sparse][pulsim_lu][v15]") {
     REQUIRE(MAX_PATH_LENGTH_RATIO > Real{0});
     REQUIRE(MAX_PATH_LENGTH_RATIO <= Real{1});
+}
+
+// -----------------------------------------------------------------------------
+// Trailing columns (update-newton-persistent-solver 5.3, speed plan item 6):
+// refactor_trailing gives factorize's factor bit for bit.
+// -----------------------------------------------------------------------------
+namespace {
+Matrix random_sparse_(int n, unsigned seed, double diag) {
+    std::vector<Triplet> t;
+    unsigned s = seed;
+    auto rnd = [&s]() { s = s * 1103515245u + 12345u; return ((s >> 8) & 0xFFFF) / 65536.0; };
+    for (int i = 0; i < n; ++i) {
+        t.emplace_back(i, i, diag + rnd());
+        for (int k = 0; k < 3; ++k) {
+            const int j = static_cast<int>(rnd() * n) % n;
+            if (j != i) { t.emplace_back(i, j, rnd() - 0.5); t.emplace_back(j, i, rnd() - 0.5); }
+        }
+    }
+    Matrix M(n, n);
+    M.setFromTriplets(t.begin(), t.end());
+    compress_in_place(M);
+    return M;
+}
+// Every column of M^-1, bit for bit.
+bool same_inverse_(const DirectSolver& a, const DirectSolver& b, int n) {
+    Vector e = Vector::Zero(n), xa(n), xb(n);
+    for (int i = 0; i < n; ++i) {
+        e.setZero();
+        e[i] = 1.0;
+        xa.setZero();
+        xb.setZero();
+        a.solve(e, xa);
+        b.solve(e, xb);
+        if (std::memcmp(xa.data(), xb.data(), sizeof(Real) * static_cast<std::size_t>(n)) != 0)
+            return false;
+    }
+    return true;
+}
+}  // namespace
+
+TEST_CASE("PulsimSparseLuSolver::refactor_trailing equals a full factorize bit for bit",
+          "[sparse][pulsim_lu][trailing]") {
+    const int n = 60;
+    const std::array<Index, 3> trail = {7, 23, 41};
+    Matrix A = random_sparse_(n, 12345u, 2.0);
+    PulsimSparseLuSolver inc;
+    inc.set_trailing_columns(trail);
+    REQUIRE(inc.analyze(A));
+    REQUIRE(inc.trailing_active());
+    // the trailing columns sit last in the ordering
+    for (Index k = n - 3; k < n; ++k) {
+        CHECK(std::find(trail.begin(), trail.end(), inc.column_permutation()[k]) != trail.end());
+    }
+    REQUIRE(inc.factorize(A));
+    unsigned s = 777u;
+    auto rnd = [&s]() { s = s * 1103515245u + 12345u; return ((s >> 8) & 0xFFFF) / 65536.0; };
+    int partial = 0;
+    for (int it = 0; it < 40; ++it) {
+        // new values in the trailing columns only; every 4th update shrinks their
+        // entries so the pivot rows of the trailing columns change
+        for (const Index c : trail) {
+            for (Matrix::InnerIterator p(A, c); p; ++p) {
+                p.valueRef() = (it % 4 == 3 ? 1e-3 : 1.0) * (rnd() - 0.5) + (p.row() == c ? (it % 4 == 3 ? 0.0 : 3.0) : 0.0);
+            }
+        }
+        PulsimSparseLuSolver full;
+        full.set_trailing_columns(trail);
+        REQUIRE(full.analyze(A));
+        const bool ok_full = full.factorize(A);
+        const bool ok_inc = inc.refactor_trailing(A);
+        REQUIRE(ok_full == ok_inc);
+        if (!ok_inc) { REQUIRE(inc.factorize(A) == ok_full); continue; }
+        ++partial;
+        REQUIRE(same_inverse_(inc, full, n));
+    }
+    CHECK(partial == 40);
+    // a changed leading column needs factorize: refactor_trailing would not see it, so the
+    // caller (NewtonWorkspace) compares the leading values first; after an analyze it refuses
+    REQUIRE(inc.analyze(A));
+    CHECK_FALSE(inc.refactor_trailing(A));
+}
+
+TEST_CASE("PulsimSparseLuSolver trailing columns: off without set_trailing_columns, when too many, or below 32 unknowns",
+          "[sparse][pulsim_lu][trailing]") {
+    const int n = 40;
+    Matrix A = random_sparse_(n, 99u, 2.0);
+    PulsimSparseLuSolver a;
+    REQUIRE(a.analyze(A));
+    CHECK_FALSE(a.trailing_active());
+    REQUIRE(a.factorize(A));
+    CHECK_FALSE(a.refactor_trailing(A));
+    std::vector<Index> many(21);
+    for (int i = 0; i < 21; ++i) many[static_cast<std::size_t>(i)] = i;
+    PulsimSparseLuSolver b;
+    b.set_trailing_columns(many);
+    REQUIRE(b.analyze(A));
+    CHECK_FALSE(b.trailing_active());
+    const std::array<Index, 1> one = {3};
+    Matrix S = random_sparse_(31, 7u, 2.0);
+    PulsimSparseLuSolver c;
+    c.set_trailing_columns(one);
+    REQUIRE(c.analyze(S));
+    CHECK_FALSE(c.trailing_active());
 }

@@ -170,3 +170,80 @@ def test_engine_used_is_stamped_on_every_path():
 def test_unknown_engine_lists_the_valid_ones():
     with pytest.raises(ValueError, match="trbdf2"):
         p.simulate(_rc(), t_end=1e-3, engine="bogus")
+
+
+def _rc_run(engine, **kw):
+    r = p.simulate(_rc(), t_end=1e-3, engine=engine, **kw)
+    t = np.asarray(r.times)
+    err = np.max(np.abs(np.asarray(r.v("n1")) - 5.0 * (1.0 - np.exp(-t / 1e-3))))
+    return r, t, err
+
+
+@pytest.mark.parametrize("name, kw, engine, grid", [
+    ("pwl", dict(dt=1e-5), "pwl", p.GridKind.Uniform),
+    ("trbdf2", {}, "trbdf2", p.GridKind.Accepted),
+    ("exact", {}, "dsed", p.GridKind.Accepted),
+    ("dsed", {}, "dsed", p.GridKind.Accepted),
+    ("auto", dict(dt=1e-5), "pwl", p.GridKind.Uniform),   # dt given: the fixed step
+    ("auto", {}, "trbdf2", p.GridKind.Accepted),          # no dt: the variable step (exact stays opt-in)
+])
+def test_each_engine_name_runs_its_own_strategy(name, kw, engine, grid):
+    """refactor-unified-transient-stepper 16.2 (D11 as shipped: 'auto' keeps 3.x
+    routing, AUTO_EXACT_ROUTE off). The route record (engine_used, res.stats.engine,
+    res.grid) names the strategy, and the run shows it on RC = 1 ms from 0 V:
+    the exact engine is the closed form to round-off (measured 4.4e-15 V), the
+    trapezoid on dt = 1e-5 is off by its O(h^2) error (1.5e-5 V), TR-BDF2 at its
+    default tolerances by 7.4e-8 V over 1003 accepted steps."""
+    r, t, err = _rc_run(name, **kw)
+    assert r.engine_used == engine and r.stats.engine == engine and r.grid == grid
+    if engine == "dsed":
+        assert r.stats.n_exact_steps > 0 and r.stats.n_solves == 0
+        assert err <= 1e-12
+    elif engine == "pwl":
+        np.testing.assert_allclose(np.diff(t), 1e-5, rtol=1e-9)
+        assert 1e-6 < err < 1e-4
+    else:
+        assert r.stats.n_accept == len(t) - 1 and r.stats.n_exact_steps == 0
+        assert 1e-9 < err < 1e-6
+
+
+def test_auto_runs_the_same_code_as_the_engine_it_names():
+    """'auto' only picks: its run is bit-identical to the named engine's."""
+    for kw, named in ((dict(dt=1e-5), "pwl"), ({}, "trbdf2")):
+        a, b = p.simulate(_rc(), t_end=1e-3, **kw), p.simulate(_rc(), t_end=1e-3, engine=named, **kw)
+        assert np.array_equal(np.asarray(a.times), np.asarray(b.times))
+        assert np.array_equal(np.asarray(a.states), np.asarray(b.states))
+
+
+def test_dsed_and_exact_are_one_code_path_bit_identical():
+    """'exact' is rewritten to 'dsed' at the top of simulate() (one code path), so
+    the two names give the same bits: an RC and an ideal DCM buck with a located
+    diode turn-off every period (times, states, events and records)."""
+    import warnings
+
+    def buck():
+        b = p.CircuitBuilder()
+        b.add_voltage_source("Vin", "vin", "gnd", 24.0)
+        b.add_ideal_switch("S", "vin", "sw", 0.0, 0.0)
+        b.add_diode("D1", "gnd", "sw", None, 0.0, 0.0, 0.0, form="branch", R_on=0.0)
+        b.add_inductor("L", "sw", "vout", 100e-6)
+        b.add_capacitor("C", "vout", "gnd", 47e-6)
+        b.add_resistor("R", "vout", "gnd", 50.0)
+        return b
+
+    for make, t_end, sw in ((_rc, 1e-3, False), (buck, 2e-2, True)):
+        runs = []
+        for name in ("dsed", "exact"):
+            b = make()
+            fn = p.make_pwm_switch_fn(1e5, 0.3, b.switch_index_of("S"), b.graph.num_switches) if sw else None
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                runs.append(p.simulate(b, t_end=t_end, engine=name, switch_fn=fn))
+        d, e = runs
+        assert d.engine_used == e.engine_used == "dsed"
+        assert np.array_equal(np.asarray(d.times), np.asarray(e.times))
+        assert np.array_equal(np.asarray(d.states), np.asarray(e.states))
+        assert np.array_equal(np.asarray(d.event_times), np.asarray(e.event_times))
+        if sw:   # 2000 periods: two gate edges each, plus the located diode turn-offs once in DCM
+            assert len(d.event_times) > 2 * 2000
+        assert [(x.t, x.kind, x.dW) for x in d.reinit_records] == [(x.t, x.kind, x.dW) for x in e.reinit_records]

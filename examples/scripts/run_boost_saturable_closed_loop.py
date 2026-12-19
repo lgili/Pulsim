@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Boost CL with SATURABLE inductor — V17 + Newton + software PI.
+"""Boost CL with SATURABLE inductor — V17 + Newton + kernel PI.
 
 The kernel stress: when the inductor saturates, its effective
 small-signal inductance collapses by ~100x. The plant's
@@ -9,7 +9,7 @@ combination of:
 
   * V17 saturable inductor (Newton refresh + sat-history)
   * Smooth-blend diode (Newton)
-  * Software PI in step_observer
+  * PI in the kernel control graph (bind_pi_to_switch, node feedback)
   * Cache lookup per step
 
 is the densest "everything-at-once" stress test we can build.
@@ -84,23 +84,22 @@ def build_plant() -> p.CircuitBuilder:
     b.add_diode  ("D_boost", "sw", "vout", 1e3, 1e-9, V_th=0.5)
     b.add_capacitor("C_out",  "vout", "gnd", 100e-6)
     b.add_resistor ("R_load", "vout", "gnd", 20.0)
+    # feedback low-pass on the board, read by the PI at node vfb
+    b.add_resistor("R_fb", "vout", "vfb", 1e6)
+    b.add_capacitor("C_fb", "vfb", "gnd", TAU_LPF / 1e6)
     return b
 
 
 def make_setpoint(t_step: float, v1: float, v2: float,
                     soft_start_t: float = 1.0e-3):
     """Soft-start ramp 0→v1 over `soft_start_t` to limit cold-start
-    inrush through the saturable L."""
-    def sp(t: float) -> float:
-        if t < soft_start_t:
-            return v1 * (t / soft_start_t)
-        return v1 if t < t_step else v2
-    return sp
+    inrush through the saturable L. A kernel table on time."""
+    return p.LookupTable1D(xs=(0.0, soft_start_t, t_step, t_step),
+                           ys=(0.0, v1, v1, v2))
 
 
 def main() -> None:
     builder = build_plant()
-    vout_idx = builder.node_id_of("vout")
     print(f"  num_branches:   {builder.num_branches}")
     print(f"  num_switches:   {builder.graph.num_switches}")
     print(f"  has_nonlinear:  {builder.pool.has_nonlinear_devices()}")
@@ -110,24 +109,20 @@ def main() -> None:
         output_min=DUTY_MIN, output_max=DUTY_MAX,
         integrator_state=0.10,
     )
-    # LPF runs every `dt` (composed observer below); the PI reads
-    # its filtered state once per PWM period.
-    lpf = p.FirstOrderLowPass(tau=TAU_LPF)
+    # The RC on the board (R_fb, C_fb) low-passes V_out; the PI reads its
+    # node vfb once per PWM period in the kernel.
 
     setpoint_fn = make_setpoint(T_STEP, V_REF, V_REF_2)
 
     loop = p.bind_pi_to_switch(
         builder,
         pi=pi,
-        measured=lambda x: lpf.state,
+        measured="vfb",
         setpoint=setpoint_fn,
         switch="Q1",
         freq=F_PWM,
     )
 
-    def combined_observer(t: float, x) -> None:
-        lpf.update(input_value=float(x[vout_idx]), dt=DT)
-        loop.step_observer(t, x)
 
     print("\n  Closed-loop SATURABLE boost:")
     print(f"    PI(Kp={KP}, Ki={KI}), duty ∈ [{DUTY_MIN}, {DUTY_MAX}]")
@@ -137,7 +132,7 @@ def main() -> None:
     res = p.simulate(
         builder, t_end=T_END, dt=DT,
         switch_fn=loop.switch_fn,
-        step_observer=combined_observer,
+        step_observer=loop.step_observer,
         max_event_iterations=12,
         max_newton_iterations=100,
     )
@@ -150,7 +145,7 @@ def main() -> None:
         duty_hist = np.interp(res.times, d_times, d_vals, left=d_vals[0])
     else:
         duty_hist = np.zeros(res.num_steps())
-    setpoint_hist = np.asarray([setpoint_fn(t) for t in res.times])
+    setpoint_hist = np.asarray([setpoint_fn.update(x=t) for t in res.times])
 
     times = np.asarray(res.times) * 1e3
     v_out_arr = res.v("vout")

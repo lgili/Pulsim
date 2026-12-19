@@ -24,6 +24,8 @@
 // and many simulation steps re-use that base. Only the small
 // nonlinear delta changes per iteration.
 
+#include <cstring>
+
 #include "pulsim/numeric/dense.hpp"
 #include "pulsim/numeric/types.hpp"
 #include "pulsim/pwl/device_pool.hpp"
@@ -81,13 +83,20 @@ using NonlinearRefreshFn = std::function<
 /// run: never shared between threads.
 struct NewtonWorkspace {
     sparse::Backend backend = sparse::Backend::Pulsim;
+    // Opt-in (the transient engines' run workspaces): after a failed line search, later
+    // searches of that solve may take 32 halvings instead of 8. See the backtrack in solve_with_newton_in_place.
+    bool deep_backtrack = false;
 
     // Counters, monotonic over the workspace's life.
     std::uint64_t solves         = 0;   // solve_with_newton_b_extra calls
     std::uint64_t iterations     = 0;   // Newton iterations
     std::uint64_t analyses       = 0;   // symbolic analyses (plain path)
     std::uint64_t factorizations = 0;   // numeric factorisations (plain path)
+    std::uint64_t factor_skips   = 0;   // factorisations skipped: same bits as the last one
+    std::uint64_t partial_refactors = 0;   // only the device (trailing) columns redone
     std::uint64_t lm_attempts    = 0;   // LM factorisation attempts
+    std::uint64_t lm_floor_accepts = 0; // LM solves accepted at their floor (see NewtonCounters)
+    std::uint64_t lm_plain_retakes = 0; // requested-LM solves a plain retake finished
     std::vector<std::uint16_t> iterations_per_solve;   // per call
 
     /// Move the counters out, for `SimulationResult::newton`.
@@ -97,7 +106,11 @@ struct NewtonWorkspace {
         c.iterations = iterations;
         c.analyses = analyses;
         c.factorizations = factorizations;
+        c.factor_skips = factor_skips;
+        c.partial_refactors = partial_refactors;
         c.lm_attempts = lm_attempts;
+        c.lm_floor_accepts = lm_floor_accepts;
+        c.lm_plain_retakes = lm_plain_retakes;
         c.iterations_per_solve = std::move(iterations_per_solve);
         return c;
     }
@@ -116,8 +129,57 @@ struct NewtonWorkspace {
     Vector f_nl, f_nl_trial, jx, f, neg_f, dx, x_trial, f_trial;
     Vector ro_f, ro_x;   // roundoff acceptance: f(x_k), x_k of the last iteration
     Vector ro_scale;     // roundoff acceptance: row scale at the call's start state
+    Vector ro_ax0, ro_tmp;   // its operands |x_0| and J_nl·|x_0|: no allocation per solve
     Real ro_x0_inf = 0;  // roundoff acceptance: |x_0|_inf of the call
+    Vector ro_cand;      // roundoff acceptance: the last iterate that passed it in the loop
     std::unique_ptr<sparse::DirectSolver> solver;   // analysed for J
+
+    /// Factorise `A` with `solver`, or keep its factor when A's values are bit for bit the
+    /// last factorised ones (memcmp: -0.0 vs +0.0 refactors). The factor is a function of the
+    /// values and the analysis only, so the solve is unchanged. The shockley buck's OFF diode
+    /// underflows to exactly G_min and J repeats while the switch is ON.
+    [[nodiscard]] bool factorize_or_reuse(const sparse::Matrix& A) {
+        const auto nnz = static_cast<std::size_t>(A.nonZeros());
+        if (fact_ok_ && fact_solver_ == solver.get() && fact_vals_.size() == nnz
+            && std::memcmp(fact_vals_.data(), A.valuePtr(), nnz * sizeof(Real)) == 0) {
+            ++factor_skips;
+            return true;
+        }
+        // Only the device columns changed (pwl: same mask and dt): redo those columns of
+        // the factor, bit for bit factorize's (speed plan item 6, B2).
+        if (fact_ok_ && fact_solver_ == solver.get() && fact_vals_.size() == nnz
+            && !trail_rng_.empty() && leading_same_(A) && solver->refactor_trailing(A)) {
+            ++partial_refactors;
+            for (const auto& [b, e] : trail_rng_) {
+                std::copy(A.valuePtr() + b, A.valuePtr() + e, fact_vals_.data() + b);
+            }
+            return true;
+        }
+        ++factorizations;
+        fact_ok_ = solver->factorize(A);
+        fact_solver_ = solver.get();
+        if (fact_ok_) fact_vals_.assign(A.valuePtr(), A.valuePtr() + nnz);
+        return fact_ok_;
+    }
+    /// Analyse `A` (= L + N) with N's columns ordered last (B1), so `factorize_or_reuse`
+    /// can redo only them while L's values hold.
+    [[nodiscard]] bool analyze(const sparse::Matrix& A, const sparse::Matrix& N) {
+        trail_cols_.clear();
+        for (Index c = 0; c < N.outerSize(); ++c) {
+            if (N.outerIndexPtr()[c + 1] > N.outerIndexPtr()[c]) trail_cols_.push_back(c);
+        }
+        solver->set_trailing_columns(trail_cols_);
+        trail_rng_.clear();
+        if (!solver->analyze(A)) return false;
+        if (solver->trailing_active()) {
+            for (const Index c : trail_cols_) {
+                trail_rng_.push_back({A.outerIndexPtr()[c], A.outerIndexPtr()[c + 1]});
+            }
+        }
+        return true;
+    }
+    /// A new solver (analysis) was made: its factor is not the remembered one.
+    void forget_factor() { fact_ok_ = false; }
     std::vector<Real> ls, ns;            // operands scattered on J
 
     /// Write `J = L + N` (bit-equal to `L; += N` in Eigen) and return
@@ -157,6 +219,23 @@ struct NewtonWorkspace {
 
 private:
     bool valid_ = false;
+    bool fact_ok_ = false;
+    const sparse::DirectSolver* fact_solver_ = nullptr;
+    std::vector<Real> fact_vals_;
+    std::vector<Index> trail_cols_;                    // N's columns, ordered last
+    std::vector<std::pair<Index, Index>> trail_rng_;   // their value ranges in J
+    // Every value outside the trailing columns equals the last factorised one.
+    bool leading_same_(const sparse::Matrix& A) const {
+        const Real* a = A.valuePtr();
+        Index p = 0;
+        for (const auto& [b, e] : trail_rng_) {
+            if (std::memcmp(fact_vals_.data() + p, a + p, static_cast<std::size_t>(b - p) * sizeof(Real)) != 0)
+                return false;
+            p = e;
+        }
+        const auto nnz = static_cast<Index>(fact_vals_.size());
+        return std::memcmp(fact_vals_.data() + p, a + p, static_cast<std::size_t>(nnz - p) * sizeof(Real)) == 0;
+    }
     std::vector<Index> l_outer_, l_inner_, n_outer_, n_inner_, l2j_, n2j_;
 
     static bool same_pattern_(const sparse::Matrix& A,
@@ -216,6 +295,8 @@ struct NewtonRoundoffAcceptance {
     /// Run budget: the longest run of accepted solves with no converged
     /// solve between them. Accepts are for isolated solves; a run of
     /// them is a state the solver is not tracking (BUDGET in DECISIONS).
+    /// With cap_by_row_rounding an accept at its own propagated rounding
+    /// is not counted (design.md D6).
     Size max_consecutive = Size{130};
     /// Also judge a floating-point fixed point at its own magnitudes
     /// (DECISIONS 12). Off: the 2.1.0 test (start-state scale only), which
@@ -407,15 +488,15 @@ inline bool newton_direct_form_iterate(
         sparse::compress_in_place(J_nl);
         if (!w.combine(*L, J_nl) || !w.solver) {
             w.solver = sparse::make_default_solver(n, w.backend);
+            w.forget_factor();
             ++w.analyses;
-            if (!w.solver->analyze(w.J)) break;
+            if (!w.analyze(w.J, J_nl)) break;
         }
         // the tie node's diagonal is in J's pattern: the tie resistor stamps it
         if (tie != nullptr) {
             for (const Index t : tie->nodes) w.J.coeffRef(t, t) += tie->G;
         }
-        ++w.factorizations;
-        if (!w.solver->factorize(w.J)) break;
+        if (!w.factorize_or_reuse(w.J)) break;
         w.f = seg.J * x + seg.b_constant + b_extra + f_nl;   // the residual at x_k
         rhs = J_nl * x - f_nl - seg.b_constant - b_extra;
         xn.setZero(static_cast<Index>(n));
@@ -512,6 +593,9 @@ inline void solve_with_newton_in_place(
         *fail = f;
     };
     const bool ro_on = roundoff != nullptr && roundoff->enabled;
+    // LM asked for by the caller (enable_newton_lm), not promoted below
+    const bool lm_requested = enable_lm;
+    const bool line_search_in = enable_line_search;
     if (roundoff != nullptr) {
         roundoff->accepted = false;
         roundoff->fixed_point = false;
@@ -529,6 +613,44 @@ inline void solve_with_newton_in_place(
     // is exhausted (the fixed engine paid 1.9 % per step for the shift).
     Real ro_ring[2 * kRoWindow];
     int ro_n = 0;
+    // The variable-step engine's candidate (cap_by_row_rounding): the last
+    // iterate x_k that passed the acceptance test below (stagnated windows, the
+    // plain dx cap, the start-scale backward error) inside the loop. A round-off
+    // cycle with a rare excursion (ll13: ||dx|| 4e-9..1.6e-8 V for 45 iterations,
+    // then 1.35e-6 V in the last two; a clamped flyback: 1.004e-6 A with
+    // 2.95e-5 A at iterations 17 and 48) is read as growing by the windows taken
+    // at the budget's end, and the solve was declined at h_min. The candidate's
+    // backward error bounds it as the final iterate's would: a later excursion
+    // does not make it less of an exact solution of a nearby problem.
+    // What is committed: x_k itself (w.ro_x at that iteration), the point
+    // whose residual f(x_k) the test read, never x_k + dx_k; the final test
+    // commits the same kind of point (the last x_k). The caller stamps the
+    // device history from the returned x alone, so the iterates after x_k
+    // leave nothing behind. Taken only when the final test declines: a
+    // solve that converges or passes at its end is unchanged.
+    // Engines: the variable-step engine only (cap_by_row_rounding), where a
+    // declined solve at h_min aborts the run. The fixed engine keeps 2.1.0's
+    // test bit for bit (DECISIONS 12): a declined solve there walks its
+    // dt-halving ladder instead.
+    bool ro_have_cand = false;
+    Real ro_cand_omega = 0;
+    Index ro_cand_row = kInvalidIndex;
+    // ||dx|| of the last 2·kw iterations stagnated (the windows of the final test)
+    const auto ro_stagnated_now = [&]() {
+        const int kw = std::min(kRoWindow, ro_n / 2);
+        auto dx_at = [&](int k) { return ro_ring[(ro_n - 1 - k) & (2 * kRoWindow - 1)]; };
+        for (int kk = kw; kk >= std::max(2, std::min(kRoMinSplit, kw)); --kk) {
+            Real bn = std::numeric_limits<Real>::infinity(), bo = bn, mn = 0, mo = 0;
+            for (int k = 0; k < kk; ++k) {
+                bn = std::min(bn, dx_at(k));
+                mn = std::max(mn, dx_at(k));
+                bo = std::min(bo, dx_at(kk + k));
+                mo = std::max(mo, dx_at(kk + k));
+            }
+            if (bn >= Real{0.25} * bo && mn <= Real{2} * mo) return true;
+        }
+        return false;
+    };
     if (static_cast<Size>(x.size()) != n) {
         x = Vector::Zero(static_cast<Index>(n));
     }
@@ -545,6 +667,37 @@ inline void solve_with_newton_in_place(
     }
     NewtonWorkspace& w = ws != nullptr ? *ws : *local_ws;
     ++w.solves;
+    // Requested LM's floor (no damped step improves a residual under tol_res, or the plain
+    // finishing steps stalled) is not a root test: on ll08 one row read 22.8 V off a 24 V
+    // range and on ll12 500 rows were more than 1 % off. The solve is retaken as a plain one
+    // (what the run without LM does) from the state it started at; only a retake that fails
+    // keeps the floor's iterate, counted in lm_floor_accepts (review 2026-12-11p M5).
+    Vector x_in;
+    if (lm_requested) x_in = x;
+    const auto floor_accept = [&](bool count = true) {
+        if (roundoff != nullptr) roundoff->consecutive = 0;
+        if (lm_requested) {
+            Vector x_lm = x;
+            x = x_in;
+            NewtonFailure f2;
+            bool ok = false;
+            try {
+                solve_with_newton_in_place(seg, refresh, graph, pool, x, b_extra, max_iters, tol_dx,
+                                           tol_res, line_search_in, false, &w, roundoff, &f2);
+                ok = f2.kind == NewtonFailure::Kind::None;
+            } catch (const std::exception&) {
+                ok = false;
+            }
+            if (ok) return;
+            x = std::move(x_lm);
+            if (!count) return;
+            if (roundoff != nullptr) {
+                roundoff->accepted = false;
+                roundoff->consecutive = 0;
+            }
+        }
+        ++w.lm_floor_accepts;
+    };
     // A transient solve whose delta form exhausts its budget gets the direct
     // form (newton_direct_form_retry) before it fails; a pass is a converged solve.
     const auto direct_retry = [&]() -> bool {
@@ -611,11 +764,13 @@ inline void solve_with_newton_in_place(
     // change, default settings recover automatically.
     constexpr Size kNearMissStreak = Size{3};
     Size near_miss_streak = Size{0};
+    bool lm_finish_failed = false;   // a plain finishing step's factor failed
 
     // Residual of the PREVIOUS iteration, for the line-search
     // auto-promotion above. Infinity on the first pass so it never
     // fires before there is something to compare against.
     Real prev_baseline_norm = std::numeric_limits<Real>::infinity();
+    bool bt_deep = false;   // a line search of this solve already failed: see the backtrack
 
     for (Size iter = 0; iter < max_iters; ++iter) {
         // Defense-in-depth (audit 2026-05 critic): a non-finite iterate means
@@ -686,12 +841,15 @@ inline void solve_with_newton_in_place(
         // runs on. Read at a diverging iterate it grew with |x| and let a
         // 2.4e13 A state through (ll16_flyback_closed_loop on pwl).
         if (ro_on && !ro_scaled) {
-            const Vector ax0 = x.cwiseAbs();
-            w.ro_scale = L->cwiseAbs() * ax0;
+            // noalias + a separate J_nl product: the sums of the aliased temporaries, in the
+            // same order (bit-identical), into workspace buffers.
+            w.ro_ax0 = x.cwiseAbs();
+            w.ro_scale.noalias() = L->cwiseAbs() * w.ro_ax0;
             w.ro_scale += seg.b_constant.cwiseAbs() + b_extra.cwiseAbs()
                         + f_nl.cwiseAbs();
             if (J_nl.nonZeros() > 0) {
-                w.ro_scale += J_nl.cwiseAbs() * ax0;
+                w.ro_tmp.noalias() = J_nl.cwiseAbs() * w.ro_ax0;
+                w.ro_scale += w.ro_tmp;
             }
             w.ro_x0_inf = x.size() == 0 ? Real{0} : x.cwiseAbs().maxCoeff();
             ro_scaled = true;
@@ -735,20 +893,43 @@ inline void solve_with_newton_in_place(
         //        retry.
         Real alpha = Real{1};
         last_step_plain = false;
-        if (enable_lm) {
+        // Requested LM finishes with plain steps once the residual is under
+        // tol_res: a damped step understates the error (a voltage source's
+        // row, zero on the diagonal, read 1.9992 V for 2 V at ||dx|| < 1e-4),
+        // and LM's L2 objective trades volt rows against ampere rows. The
+        // plain step's dx is the error the convergence test reads.
+        // The residual's tolerance is the plain exit's scale-relative one (below): at h_min the
+        // shockley buck's Vin row reads |b| = 8e10 (2L/h) and its residual floor 0.30 A, so the
+        // absolute tol_res was never met, the damped steps stalled (λ·I on the source's zero
+        // diagonal) and trbdf2 aborted at 15 us, where the plain run converges on the same step.
+        const Real res_scale = !lm_requested ? Real{1} : std::max({
+            Real{1}, x.size() == 0 ? Real{0} : x.cwiseAbs().maxCoeff(),
+            seg.b_constant.size() == 0 ? Real{0} : seg.b_constant.cwiseAbs().maxCoeff(),
+            b_extra.size() == 0 ? Real{0} : b_extra.cwiseAbs().maxCoeff()});
+        const bool lm_now = enable_lm
+            && !(lm_requested && !lm_finish_failed && baseline_norm < tol_res * res_scale);
+        if (lm_now) {
             // LM inner loop. Acceptance uses the L2 norm of f
             // (the natural LM objective ||f||₂²) since the
             // infinity norm can plateau when the worst residual
             // row is stable.
             const Real baseline_l2 = f_combined.norm();
-            // Early-exit: if the baseline residual is already
-            // at convergence, return immediately. Otherwise LM
-            // would try to "improve" a near-zero residual and
-            // fail by definition.
-            if (baseline_norm < tol_res) {
-                last_dx_norm  = Real{0};
+            // Requested LM converges only on BOTH tests, as the plain step
+            // does: a small residual alone says nothing on a row a 1e-9 S
+            // off-state conductance holds (1e-9 A there is a volt; a six-step
+            // drive's boost island stopped 0.43 V off at the first step, and
+            // 62 V off with tol_newton_res = 1e-5). LM PROMOTED from a plain
+            // solve keeps the residual-only exit (update-3.0-follow-ups 13.28:
+            // tightening it moved shockbuck_trbdf2 and runs with LM off).
+            const auto converged_here = [&] {
                 last_res_norm = baseline_norm;
                 if (roundoff != nullptr) roundoff->consecutive = 0;
+            };
+            if (baseline_norm < tol_res && (!lm_requested || last_dx_norm < tol_dx)) {
+                if (!lm_requested) last_dx_norm = Real{0};
+                converged_here();
+                // a damped step's dx understates the error: retaken plain as at the floor
+                if (lm_requested && !last_step_plain) floor_accept(false);
                 return;
             }
             sparse::Matrix& J_nl_trial = w.J_nl_trial;
@@ -775,6 +956,11 @@ inline void solve_with_newton_in_place(
                     !lm_solver->factorize(J_lm)) {
                     // Singular at this λ — grow and retry.
                     lm_lambda *= lm_grow;
+                    if (lm_lambda > lm_max && baseline_norm < tol_res) {
+                        converged_here();   // at its floor: nothing improves it
+                        floor_accept();
+                        return;
+                    }
                     if (lm_lambda > lm_max) {
                         throw std::runtime_error(std::format(
                             "solve_with_newton (LM): factor "
@@ -807,12 +993,22 @@ inline void solve_with_newton_in_place(
                 }
                 // Reject; grow λ.
                 lm_lambda *= lm_grow;
+                if (lm_lambda > lm_max && baseline_norm < tol_res) {
+                    converged_here();   // at its floor: nothing improves it
+                    floor_accept();
+                    return;
+                }
                 if (lm_lambda > lm_max) {
                     throw std::runtime_error(std::format(
                         "solve_with_newton (LM): λ exceeded "
                         "limit at iter {}",
                         iter));
                 }
+            }
+            if (!accepted && baseline_norm < tol_res) {
+                converged_here();   // at its floor: nothing improves it
+                floor_accept();
+                return;
             }
             if (!accepted) {
                 throw std::runtime_error(std::format(
@@ -826,8 +1022,15 @@ inline void solve_with_newton_in_place(
             // pattern, reused while the pattern holds (stage A1).
             if (!reuse_analysis || !w.solver) {
                 w.solver = sparse::make_default_solver(n, w.backend);
+                w.forget_factor();
                 ++w.analyses;
-                if (!w.solver->analyze(J_combined)) {
+                const bool analyzed = w.analyze(J_combined, J_nl);
+                if (!analyzed && enable_lm) {
+                    w.solver.reset();          // a finishing step: LM keeps it
+                    lm_finish_failed = true;
+                    continue;
+                }
+                if (!analyzed) {
                     auto& solver = w.solver;
                     std::string msg = std::format(
                         "solve_with_newton: combined matrix is "
@@ -840,8 +1043,7 @@ inline void solve_with_newton_in_place(
                 }
             }
             auto& solver = w.solver;
-            ++w.factorizations;
-            if (!solver->factorize(J_combined)) {
+            if (!w.factorize_or_reuse(J_combined)) {
                 // Auto-LM promotion (GUI integration findings T1.2):
                 // numerically singular Jacobian usually means a
                 // multi-stage switched topology hit a mask combo
@@ -850,6 +1052,7 @@ inline void solve_with_newton_in_place(
                 // throwing, flip into LM mode and retry this
                 // iteration via `continue` — the LM branch above
                 // builds J_lm = J + λ·I, which restores full rank.
+                if (enable_lm) lm_finish_failed = true;   // finish damped
                 enable_lm = true;
                 continue;
             }
@@ -858,7 +1061,27 @@ inline void solve_with_newton_in_place(
             solver->solve(neg_f, dx);
             last_step_plain = true;
 
-            if (enable_line_search) {
+            // A full step already under the round-off dx cap (dx_rel_max of
+            // the start state) is taken whole on the variable-step engine:
+            // backtracking it only measures rounding. A clamp-less
+            // flyback's output diode turning off at h_min (sec2 9.8 V ->
+            // -7.34e5 V in one solve, the node then unresolvable): the line
+            // search, promoted by a residual rising from 1.205e-4 to
+            // 1.221e-4 A on a row whose rounding floor is 8.7e-4 A, halved
+            // every later step down to the round-off cycle (45 iterations)
+            // and then cut the cycle's 1.5e-5 V steps to 4.8e-8 V, which the
+            // acceptance windows read as still contracting: the solve was
+            // declined at h_min. Path only; the fixed engine is unchanged.
+            // The cap is relative to the LARGEST start component, so beside an
+            // unrelated 1 MV node a 1 V junction step also skips the search; a
+            // per-component cap was not adopted: no case where this hurts was
+            // found (a two-diode rectifier beside 1 MV / 100 MV: bit-identical,
+            // review 2026-12-11) and each variant needs the flyback draw counts.
+            const bool step_at_cap = roundoff != nullptr && roundoff->enabled
+                && roundoff->cap_by_row_rounding && ro_scaled && dx.size() > 0
+                && dx.cwiseAbs().maxCoeff()
+                       <= roundoff->dx_rel_max * std::max(Real{1}, w.ro_x0_inf);
+            if (enable_line_search && !step_at_cap) {
                 sparse::Matrix& J_nl_trial = w.J_nl_trial;
                 if (J_nl_trial.rows() != static_cast<Index>(n)) {
                     J_nl_trial.resize(static_cast<Index>(n),
@@ -868,7 +1091,15 @@ inline void solve_with_newton_in_place(
                 Vector& f_nl_trial = w.f_nl_trial;
                 f_nl_trial.setZero(static_cast<Index>(n));
                 bool accepted = false;
-                for (Size bt = 0; bt < Size{8}; ++bt) {
+                // 8 halvings, then the full step. With w.deep_backtrack (transient run workspaces)
+                // a solve whose search already failed may halve 32 times: an emitter-follower IGBT's
+                // logistic channel (kappa 10-100, width ~0.1 V) beside only h/(2L) proposes 2e6 V
+                // steps that 1/256 never shrinks, and the full step 2-cycled (trbdf2 diode probe,
+                // ground-referenced gate buck; pwl's buck_igbt at 7.8e-6 s). Not global: 32 from the
+                // first search crawls along a residual floor (kappa 20 rectifier: alpha 2.4e-4 .. 9.3e-10 at ||f|| 3.080e-2, 200 iterations,
+                // abort) and 32 after a failed search broke the gmin-stepped DC operating point.
+                const Size bt_max = bt_deep && w.deep_backtrack ? Size{32} : Size{8};
+                for (Size bt = 0; bt < bt_max; ++bt) {
                     Vector& x_trial = w.x_trial;
                     x_trial = x + alpha * dx;
                     (void)refresh(x_trial, J_nl_trial, f_nl_trial,
@@ -887,6 +1118,7 @@ inline void solve_with_newton_in_place(
                 }
                 if (!accepted) {
                     alpha = Real{1};
+                    bt_deep = true;
                 }
             }
         }
@@ -932,6 +1164,25 @@ inline void solve_with_newton_in_place(
         if (ro_on) {
             ro_ring[ro_n & (2 * kRoWindow - 1)] = last_dx_norm;
             ++ro_n;
+            if (roundoff->cap_by_row_rounding && ro_set && ro_scaled
+                && ro_n >= 2 * kRoMinSplit
+                && last_dx_norm <= roundoff->dx_rel_max * std::max(Real{1}, w.ro_x0_inf)
+                && ro_stagnated_now()) {
+                Real om = Real{0};
+                Index om_row = kInvalidIndex;
+                for (Index i = 0; i < static_cast<Index>(n); ++i) {
+                    const Real fi = std::abs(w.ro_f[i]), sc = w.ro_scale[i];
+                    const Real be = fi <= tol_res ? Real{0} : sc > Real{0} ? fi / sc
+                        : (fi == Real{0} ? Real{0} : std::numeric_limits<Real>::infinity());
+                    if (be > om) { om = be; om_row = i; }
+                }
+                if (om <= roundoff->omega_max) {
+                    w.ro_cand = w.ro_x;
+                    ro_have_cand = true;
+                    ro_cand_omega = om;
+                    ro_cand_row = om_row;
+                }
+            }
         }
         if (last_dx_norm < tol_dx && last_res_norm < tol_res) {
             if (roundoff != nullptr) roundoff->consecutive = 0;
@@ -987,6 +1238,17 @@ inline void solve_with_newton_in_place(
             if (near_miss_streak >= kNearMissStreak) {
                 enable_lm = true;
             }
+        } else if (lm_requested && last_step_plain
+                   && last_res_norm < tol_res && last_dx_norm >= tol_dx) {
+            // Requested LM's plain finishing steps stalled the same way: the
+            // undamped step put x at its round-off (a 1e-9 S island beside
+            // 100 S rows resolves to ~1e-6 V, not tol_dx), so the solve ends
+            // where the promoted path above ends it (373 budget-length
+            // round-off accepts on the six-step drive otherwise).
+            if (++near_miss_streak >= kNearMissStreak) {
+                floor_accept();
+                return;
+            }
         } else {
             near_miss_streak = Size{0};
         }
@@ -1001,6 +1263,37 @@ inline void solve_with_newton_in_place(
     // error against the call's own scale). Nothing taken from the iterate
     // can make the test easier as the iterate diverges. The absolute
     // tol_dx stays the test everywhere else.
+    // Requested LM that spent the budget damped (ll16 at 4.75e-5 s: residual 5.5e5 A at the
+    // drain after 50 iterations, where the run without LM converges) is retaken plain from the
+    // state it started at, as at its floor; a retake that fails keeps the LM failure.
+    if (lm_requested) {
+        Vector x_lm = x;
+        // the round-off acceptance below judges LM's own last iterate: the retake runs on
+        // the same workspace, so its fields are restored if the retake fails (it would
+        // otherwise judge the retake's residual and commit the retake's iterate, w.ro_x)
+        Vector ro_f = w.ro_f, ro_x = w.ro_x, ro_scale = w.ro_scale, ro_cand = w.ro_cand;
+        const Real ro_x0_inf = w.ro_x0_inf;
+        x = x_in;
+        NewtonFailure f2;
+        bool ok = false;
+        try {
+            solve_with_newton_in_place(seg, refresh, graph, pool, x, b_extra, max_iters, tol_dx,
+                                       tol_res, line_search_in, false, &w, roundoff, &f2);
+            ok = f2.kind == NewtonFailure::Kind::None;
+        } catch (const std::exception&) {
+            ok = false;
+        }
+        if (ok) {
+            ++w.lm_plain_retakes;
+            return;
+        }
+        x = std::move(x_lm);
+        w.ro_f = std::move(ro_f);
+        w.ro_x = std::move(ro_x);
+        w.ro_scale = std::move(ro_scale);
+        w.ro_cand = std::move(ro_cand);
+        w.ro_x0_inf = ro_x0_inf;
+    }
     NewtonFailure nf;   // the failure, its round-off note filled below
     nf.kind = NewtonFailure::Kind::NotConverged;
     if (ro_on && ro_set && ro_scaled) {
@@ -1054,7 +1347,12 @@ inline void solve_with_newton_in_place(
             row = kInvalidIndex;
             for (Index i = 0; i < static_cast<Index>(n); ++i) {
                 const Real fi = std::abs(ro_f[i]);
-                const Real be = scale[i] > Real{0}
+                // A row inside the absolute residual test is converged as the plain
+                // test reads it: only the dx test failed, and that is what this
+                // acceptance judges. Its own scale can be far below any resolvable
+                // current: ll11's rectifier node sec2 at 1e-27 A read 1.6e-31 A as
+                // 4.5e4 eps, declined down to h_min, and the run aborted.
+                const Real be = fi <= tol_res ? Real{0} : scale[i] > Real{0}
                     ? fi / scale[i]
                     : (fi == Real{0} ? Real{0}
                                      : std::numeric_limits<Real>::infinity());
@@ -1117,8 +1415,11 @@ inline void solve_with_newton_in_place(
         // down to h_min. A diverging iterate never takes a step at its own
         // rounding (10a stands for it); the stagnation windows and the dx
         // cap still apply.
-        if (roundoff->judge_own_scale && stagnated && dx_capped
-            && !(omega <= roundoff->omega_max)) {
+        // Every component of the last step within tol_dx, 4 eps of its own
+        // value, or the rounding propagated to it (below); `sk` receives
+        // x_k's own row magnitudes.
+        Vector sk;
+        const auto step_at_own_rounding = [&]() {
             bool fixed_point = true;
             for (Index i = 0; i < static_cast<Index>(n); ++i) {
                 const Real d = std::abs(dx[i]);
@@ -1130,7 +1431,7 @@ inline void solve_with_newton_in_place(
                 }
             }
             const Vector axk = w.ro_x.cwiseAbs();
-            Vector sk = seg.J.cwiseAbs() * axk;
+            sk = seg.J.cwiseAbs() * axk;
             sk += seg.b_constant.cwiseAbs() + b_extra.cwiseAbs() + f_nl.cwiseAbs();
             if (J_nl.nonZeros() > 0) sk += J_nl.cwiseAbs() * axk;
             // A component can also sit at the rounding PROPAGATED to it: a
@@ -1170,14 +1471,35 @@ inline void solve_with_newton_in_place(
                     }
                 }
             }
+            return fixed_point;
+        };
+        if (roundoff->judge_own_scale && stagnated && dx_capped
+            && !(omega <= roundoff->omega_max)) {
+            const bool fixed_point = step_at_own_rounding();
             if (fixed_point) {
                 backward_error(sk.cwiseMax(w.ro_scale));
                 own_scale = true;
             }
         }
-        if (stagnated && dx_capped
-            && omega <= roundoff->omega_max) {
-            if (roundoff->consecutive + 1 > roundoff->max_consecutive) {
+        const bool take_cand = !(stagnated && dx_capped && omega <= roundoff->omega_max)
+                               && ro_have_cand;
+        if (take_cand) {
+            omega = ro_cand_omega;
+            row = ro_cand_row;
+            own_scale = false;
+        }
+        if ((stagnated && dx_capped
+             && omega <= roundoff->omega_max) || take_cand) {
+            // RUN BUDGET. An accept whose last step is, in every component,
+            // within the rounding propagated to it (the floating-point fixed
+            // point above, own_scale or tested here) is as converged as the
+            // arithmetic allows: the absolute test it missed asks for a step
+            // under tol_dx where rounding alone moves that component by more.
+            // It is not counted (nor does it reset the run). The variable-step
+            // engine only; derivation: add-newton-roundoff-acceptance design.md D6.
+            const bool counted = !(roundoff->cap_by_row_rounding && !take_cand
+                                   && (own_scale || step_at_own_rounding()));
+            if (counted && roundoff->consecutive + 1 > roundoff->max_consecutive) {
                 throw NewtonRoundoffBudgetExceeded(std::format(
                     "solve_with_newton: {} consecutive Newton solves ended "
                     "at the iteration budget and would each have been "
@@ -1192,12 +1514,12 @@ inline void solve_with_newton_in_place(
                     omega / std::numeric_limits<Real>::epsilon(),
                     roundoff->total));
             }
-            x = w.ro_x;
+            x = take_cand ? w.ro_cand : w.ro_x;
             roundoff->accepted = true;
             roundoff->fixed_point = own_scale;
             roundoff->omega = omega;
             roundoff->row = row;
-            ++roundoff->consecutive;
+            if (counted) ++roundoff->consecutive;
             ++roundoff->total;
             roundoff->longest = std::max(roundoff->longest,
                                          roundoff->consecutive);

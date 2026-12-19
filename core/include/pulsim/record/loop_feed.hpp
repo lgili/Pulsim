@@ -503,7 +503,9 @@ private:
                 if (d.entry < 0) throw std::logic_error("LoopFeed: capacitor not in the history");
             }
             const auto& e = es[static_cast<Size>(d.entry)];
-            if (probe_right && view.probe_dt != nullptr && *view.probe_dt > Real{0}) {
+            if (probe_right && view.cap_event != nullptr) {
+                i = view.cap_event[d.entry];
+            } else if (probe_right && view.probe_dt != nullptr && *view.probe_dt > Real{0}) {
                 const Real v = stamping::read_node_voltage(x, e.from) -
                                stamping::read_node_voltage(x, e.to);
                 i = models::Capacitor::g_eq(*view.probe_dt, models::Capacitor::Params{e.C_or_L}) *

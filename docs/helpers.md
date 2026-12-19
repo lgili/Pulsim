@@ -37,7 +37,7 @@ Print a runnable code snippet:
 >>> p.example("PIController")   # closed-loop PI pattern
 >>> p.example("bode")           # AC sweep recipe
 >>> p.example("tune")           # auto-tune from Bode
->>> p.example("rc")             # simplest 3-line RC charge
+>>> p.example("rc")             # simplest RC charge (8 lines)
 >>> p.example("yaml")           # load a YAML netlist
 >>> p.example("boost")          # open-loop boost
 ```
@@ -45,8 +45,8 @@ Print a runnable code snippet:
 Calling with an unknown name prints the list of available snippets.
 
 ### `p.tour()`
-One-page walking tour of pulsim — six steps from "build a circuit" to
-"auto-tune from a measured Bode". Read top to bottom for the
+One-page walking tour of pulsim — seven steps from "build a circuit" to
+"auto-tune from a measured Bode" and "discover more". Read top to bottom for the
 end-to-end story.
 
 ### `p.list_topologies()`
@@ -270,7 +270,7 @@ res = p.simulate(b, t_end=2e-4, engine="trbdf2", switch_fn=gate,
   above equals the edge list `[(k*T, q, True), ((k + d_k)*T, q, False)]`
   (`python/tests/test_modulators.py`).
 
-A complete buck closed-loop in ~25 lines lives at
+A complete buck closed-loop in ~45 lines of code lives at
 [`examples/scripts/run_buck_with_helper.py`](https://github.com/lgili/Pulsim/blob/main/examples/scripts/run_buck_with_helper.py).
 
 ### 5.3 Builder ergonomics (`add-python-builder-ergonomics`)
@@ -341,7 +341,7 @@ the same PR that introduced the helpers:
 |---|---|---|
 | Closed-loop (PI + PWM) | `run_{buck,boost,flyback,boost_saturable,pfc_boost}_closed_loop.py` | `current_duty = [...]` closure → `bind_pi_to_switch` |
 | Open-loop / single-shot | `run_{buck,boost_realistic_mosfet_v14,ldo_with_opamp,common_source_amplifier,flyback,phase_shift_full_bridge,pwm_chopper_realistic_mosfet,three_phase_inverter,3phase_rectifier_grid,thermal_buck,rlc_step_response,half_wave_rectifier,dc_motor_speed}.py` | `states[:, node_id_of(name)]` → `res.v(name)`; `pool.branch_var_id_for_inductor(...)` → `res.i(name)` |
-| Reference | `run_buck_with_helper.py` | New — 30-line minimal showcase |
+| Reference | `run_buck_with_helper.py` | New — minimal showcase (54 lines with comments) |
 
 All 18 scripts produce numerically-equivalent KPIs to their
 pre-migration baselines (verified within ±1% for closed-loop scripts
@@ -349,24 +349,11 @@ where the throttle-cadence detail can cause sub-percent drift; bit-
 equal for open-loop scripts where the migration is just a different
 spelling of the same column read).
 
-### Notebooks (`examples/notebooks/`, `projects/*/*/*.ipynb`) — pending
+### Notebooks (`examples/notebooks/`, `projects/*/*/*.ipynb`)
 
-The 29 pulsim-using notebooks pre-date the v1.3 namespace flatten and
-still target the **v0 `ps.Circuit()` API**: `add_pwm_voltage_source`
-+ `add_virtual_component("pi_controller", ...)` + period-by-period
-`run_transient_compat` loops. Migrating them to v1.5 requires:
-
-1. Rewrite `ps.Circuit()` → `ps.CircuitBuilder()` (different add_*
-   signatures, no virtual components).
-2. Replace the virtual `pi_controller` with a Python-side
-   `bind_pi_to_switch(...)` call.
-3. Collapse the per-period `for period in range(n_periods)` loop
-   into a single `pulsim.simulate(..., closed_loops=[loop])`.
-4. Re-execute every notebook so the rendered plots reflect the new
-   solver path (the period-by-period vs `simulate(...)` paths have
-   slightly different switching-edge resolution and would produce
-   visibly different waveforms — the existing PNGs in the notebook
-   outputs would mislead readers post-rewrite).
-
-That's a separate effort tracked under a future "legacy notebook
-modernisation" change.
+Counted on 3.1.0: 89 notebooks, 50 of them import `pulsim`, and 35 build
+their circuits with `CircuitBuilder`. None uses the v0 idioms this section
+used to list for 29 notebooks (`ps.Circuit()`, `add_virtual_component`,
+`run_transient_compat`), and none uses `closed_loops` or
+`bind_pi_to_switch`. Whether each notebook's stored outputs match a run on
+the current build is not checked here (not re-run in this pass).

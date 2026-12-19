@@ -67,7 +67,9 @@ or an expression of them (`"v(out)*i(L1)"`).
 `res.stats` is a `RunStats`: engine-independent counters, zero where an
 engine does not report one — `engine`, `n_steps`, `n_accept`, `n_reject`,
 `n_solves`, `n_factorizations`, `n_newton_iterations`,
-`n_newton_retries`, `n_forced_accepts`, `n_mode_events`,
+`n_newton_retries`, `n_newton_start_retries` (trbdf2: Newton solves of the first step
+retaken from the step's linear solve after failing from the start state),
+`n_forced_accepts`, `n_mode_events`,
 `n_state_events`, `n_gate_events`, `n_ctrl_ticks`, `n_chatter_breaks`,
 `n_exact_steps`, `n_rk45_steps`, `n_bdf2_steps`, `n_gate_undersampled`,
 `gate_pulse_min`, `gate_sample_spacing_max`, `cpu_time_seconds`.
@@ -153,6 +155,12 @@ With `simulate(recorders=[pulsim.Recorder(...)])`:
   brackets on the fixed engine. An instant can carry two rows (a restart's jump and the commutation there). Under `store_every > 1` the rows added from stored masks span a stored interval. Runs that do not ask pay nothing: no feed
   is attached. A pwl / trbdf2 route that cannot be fed in the loop is
   refused (`UnsupportedError`, feature `event_rows`).
+
+On `trbdf2` the gate edges' right limits (`res.right_limit_index` /
+`right_limit_states`, `res.gate_edge_right_limits`, and what `with_event_limits`,
+`res.avg`, `res.rms` and `res.minmax` read from them) are stored only with
+`simulate(..., edge_limits=True)`; the default keeps the 3.1.0 records (see
+[known limitations](known-limitations.md) for why it is opt-in).
 
 The arithmetic, window rules and feeding table are in
 [Kernel recorders](api-reference.md#kernel-recorders-simulaterecorders).

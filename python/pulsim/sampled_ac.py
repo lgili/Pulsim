@@ -103,7 +103,7 @@ def frequency_response(builder, *, period: float,
         `PeriodicSteadyStateResult`.
     """
     from . import simulate as _simulate
-    from .steady_state import steady_state as _steady_state, _snapshot_like
+    from .steady_state import steady_state as _steady_state, _snapshot_like, _linear_history
 
     freqs = np.asarray(frequencies, dtype=float)
     if freqs.size == 0:
@@ -198,8 +198,7 @@ def frequency_response(builder, *, period: float,
             f"dt/period = {dt / period:g}, or a finer dt.")
 
     pert = one_period(h0, sf1)
-    B = (np.asarray(list(pert.final_snapshot.history), dtype=float)
-         - h0) / du
+    B = (_linear_history(pert.final_snapshot) - h0) / du
     D = (sampled_output(pert) - y0) / du
     n_runs += 1
 

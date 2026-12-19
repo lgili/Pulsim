@@ -13,11 +13,11 @@ Circuit: cl_boost_pi's loop (5 V -> 10 V boost, PI from duty 0, 100 kHz),
 
 | gate | accepted | solves | first 0.1 ms | periods 1-2 | rises / falls | v(out) at 0.3 ms |
 |---|---:|---:|---:|---:|---:|---:|
-| opaque (learned) | 2,357 | 5,304 | 1,294 | 866 | 29 / 30 | 9.841689179 |
-| declared | 1,594 | 3,776 | 532 | 110 | 29 / 30 | 9.841689184 |
+| opaque (learned) | 2,524 | 6,139 | 1,345 | 876 | 29 / 30 | 9.841689182 |
+| declared | 1,763 | 4,620 | 585 | 121 | 29 / 30 | 9.841689182 |
 
-Opaque, accepted steps per period (first 12): 36, 577, 289, 56, 56, 55, 58, 57, 56, 54, 57, 56; median of the last 10
-periods: 56.5.
+Opaque, accepted steps per period (first 12): 36, 582, 294, 62, 62, 61, 64, 63, 61, 60, 63, 61; median of the last 10
+periods: 62.5.
 
 Rounding fuzz, opaque gate (20 runs, R_dcr and L1 x (1 + 1e-15 u)):
-accepted 2,357 .. 2,357; v(out) spread 7.42e-09 V.
+accepted 2,524 .. 2,524; v(out) spread 1.12e-08 V.

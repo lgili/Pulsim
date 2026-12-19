@@ -55,6 +55,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <vector>
 #include <format>
 #include <string>
 
@@ -147,6 +148,128 @@ struct ImplausibleVoltage {
     return v_max;
 }
 
+/// A dependent source defeats the source bound (see find_implausible_voltage).
+[[nodiscard]] inline bool has_dependent_source(const topology::Graph& graph,
+                                               const pwl::DevicePool& pool) {
+    using SK = pwl::DevicePool::StoredKind;
+    for (Index b = 0; b < graph.num_branches(); ++b) {
+        if (graph.branch(b).kind != topology::BranchKind::Source || !pool.is_registered(b))
+            continue;
+        const SK k = pool.kind_of(b);
+        if (k == SK::VCVS || k == SK::VCCS || k == SK::CCCS || k == SK::CCVS
+            || k == SK::Gyrator) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/// The bar for describe_implausible_state at an abort: lower than the result
+/// check's 100 because it only adds a hint to a run that already failed, and a
+/// resonant tank's own voltages stay a few × its source (an LLC's Cr at Q ~ 1-3);
+/// ll11's fuzz draws started their failed step from 3e4 V (75 ×) as well as 7e6 V.
+inline constexpr Real kAbortStateFactor = 10;
+
+/// For an abort: when the state the failed step started from already holds a
+/// node beyond `factor` × the sources' reach, the failure is the circuit's, not
+/// the solver's — an inductor current interrupted with no path left the node on
+/// the switches' off-conductance (ll11: S_lo opened on 4.7 A with no body diode,
+/// res at 6.8e6 V, sources 400 V; a solve's common mode there is round-off / g_off,
+/// past any absolute Newton tolerance). Names the node and the switching devices
+/// at the nodes beyond the bound. Empty when the state is plausible.
+[[nodiscard]] inline std::string describe_implausible_state(
+    const topology::Graph& graph, const pwl::DevicePool& pool, const Vector& x,
+    Real factor = Real{100}) {
+    if (has_dependent_source(graph, pool)) return {};
+    const Real scale = max_source_magnitude(graph, pool);
+    if (!(scale > Real{0})) return {};
+    const Real bound = factor * scale;
+    const Index n = std::min<Index>(graph.num_nodes(), static_cast<Index>(x.size()));
+    Index peak = kInvalidIndex;
+    for (Index i = 0; i < n; ++i) {
+        if (!(std::abs(x[i]) <= bound) && (peak == kInvalidIndex || !(std::abs(x[i]) <= std::abs(x[peak]))))
+            peak = i;
+    }
+    if (peak == kInvalidIndex) return {};
+    // The hint's claim, checked on the state: the node reaches ground only through branches
+    // that block more than the bound (an open switch, diode, MOSFET or IGBT, or a resistor
+    // that drops more than the bound and does not dominate the off-conductances: a 1 GOhm
+    // from ll11's mid node next to 1e-8 S switches is no path for the tank's amperes; a
+    // 1 kOhm a 1 A source drives to 1000 V holds its node, the voltage is its, not g_off's). Capacitors and voltage sources always join (their voltage is a state or
+    // given: a boost's output precharged to 300 V is held, also through its conducting
+    // diode); inductors and current sources never do (they force a current, not a voltage).
+    using K = pwl::DevicePool::StoredKind;
+    std::vector<char> in_peak(static_cast<std::size_t>(graph.num_nodes()), 0);
+    auto v = [&](Index node) { return node >= 0 && node < n ? x[node] : Real{0}; };
+    // a resistor 1e3 × the largest switch / diode off-conductance sets its node's voltage
+    Real g_off_max = Real{0};
+    for (Index b = 0; b < graph.num_branches(); ++b) {
+        if (!pool.is_registered(b)) continue;
+        const K k = pool.kind_of(b);
+        if (k == K::Switch) g_off_max = std::max(g_off_max, pool.switch_g_off(b));
+        else if (k == K::Diode) g_off_max = std::max(g_off_max, pool.diode_params(b).g_off);
+    }
+    auto blocks = [&](const topology::Branch& br) { return !(std::abs(v(br.from) - v(br.to)) <= bound); };
+    {
+        const Index nn = graph.num_nodes();
+        std::vector<Index> up(static_cast<std::size_t>(nn) + 1);
+        for (Index i = 0; i <= nn; ++i) up[static_cast<std::size_t>(i)] = i;
+        auto root = [&](Index i) {
+            Index r = i < 0 || i >= nn ? nn : i;
+            while (up[static_cast<std::size_t>(r)] != r) r = up[static_cast<std::size_t>(r)];
+            return r;
+        };
+        for (Index b = 0; b < graph.num_branches(); ++b) {
+            const auto& br = graph.branch(b);
+            bool joins = !blocks(br);
+            if (pool.is_registered(b)) {
+                const K k = pool.kind_of(b);
+                if (k == K::Inductor || k == K::SaturableInductor || k == K::CurrentSource
+                    || k == K::SineCurrentSource || k == K::PulseCurrentSource || k == K::PwlCurrentSource)
+                    joins = false;
+                else if (k == K::Resistor && pool.resistor_params(b).G >= Real{1e3} * g_off_max)
+                    joins = true;
+                else if (k == K::Capacitor || k == K::NonlinearCapacitor || k == K::VoltageSource
+                         || k == K::PWMVoltageSource || k == K::SineVoltageSource || k == K::PulseVoltageSource)
+                    joins = true;
+            }
+            if (joins) up[static_cast<std::size_t>(root(br.from))] = root(br.to);
+        }
+        if (root(peak) == root(-1)) return {};
+        for (Index i = 0; i < nn; ++i) in_peak[static_cast<std::size_t>(i)] = root(i) == root(peak);
+    }
+    // a device is named only at a high node of the peak's own group (a switch elsewhere
+    // did not strand this node)
+    auto high = [&](Index node) {
+        return node >= 0 && node < n && in_peak[static_cast<std::size_t>(node)]
+            && !(std::abs(x[node]) <= bound);
+    };
+    std::string devs;
+    for (Index b = 0; b < graph.num_branches(); ++b) {
+        const auto& br = graph.branch(b);
+        bool sw = br.kind == topology::BranchKind::Switch;
+        if (pool.is_registered(b)) {
+            const K k = pool.kind_of(b);
+            sw = sw || k == K::Diode || k == K::NonlinearDiode || k == K::ShockleyDiode
+                || k == K::LauritzenDiode || k == K::MosfetLevel1 || k == K::IgbtLevel1;
+        }
+        if (sw && blocks(br) && (high(br.from) || high(br.to)))
+            devs += std::format("{}'{}'", devs.empty() ? "" : ", ", graph.branch_name(b));
+    }
+    return std::format(
+        " The step started from {} at {:.3e} V, {:.0f} × the {:.4g} V the circuit's "
+        "sources reach, and the node reaches ground only through switches, diodes and "
+        "inductors: an inductor current that lost its path when {} opened leaves it on "
+        "their off-conductances, where a solve's common mode is its round-off divided by "
+        "them (a shorter run may finish, but its values there are not trustworthy). "
+        "Most likely the circuit as drawn: give that current a path "
+        "(a body / freewheel diode, the switch's output capacitance, or a snubber "
+        "across {}).",
+        pwl::row_label(graph, pool, peak), std::abs(x[peak]), std::abs(x[peak]) / scale,
+        scale, devs.empty() ? std::string("a switching device") : devs,
+        devs.empty() ? std::string("the switching device") : devs);
+}
+
 /// Scan a finished run for a node voltage the circuit's sources
 /// cannot account for. Returns `node == kInvalidIndex` when the
 /// trace is plausible, which is the overwhelmingly common case.
@@ -169,17 +292,7 @@ struct ImplausibleVoltage {
     // would trip it. Folding the gain in instead would define the
     // bound in terms of the thing being checked. Neither is honest,
     // so the check declines to have an opinion.
-    for (Index b = 0; b < graph.num_branches(); ++b) {
-        if (graph.branch(b).kind == topology::BranchKind::Source &&
-            pool.is_registered(b) &&
-            (pool.kind_of(b) == pwl::DevicePool::StoredKind::VCVS ||
-             pool.kind_of(b) == pwl::DevicePool::StoredKind::VCCS ||
-             pool.kind_of(b) == pwl::DevicePool::StoredKind::CCCS ||
-             pool.kind_of(b) == pwl::DevicePool::StoredKind::CCVS ||
-             pool.kind_of(b) == pwl::DevicePool::StoredKind::Gyrator)) {
-            return out;
-        }
-    }
+    if (has_dependent_source(graph, pool)) return out;
 
     const Real scale = max_source_magnitude(graph, pool);
     if (!(scale > Real{0})) {
