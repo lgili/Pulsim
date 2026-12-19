@@ -6,6 +6,28 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed (wave 45, variable step)
+
+- `engine="trbdf2", integrator="esdirk43"`: a diode bridge at light load no longer skips
+  recharges. On a step much longer than the turn-on recharge (1 uF through 2 mOhm, 2 ns, on a
+  14 ns step) the integrator's middle stage read the conducting pair's current below zero
+  while both ends of the step carried +0.9 mA, and that reading was taken as a turn-off: the
+  pair opened 26 ns into its recharge and later recharges were missed. The 40-60 ms average
+  was 8.901 V against `dsed`'s 9.137 V (-2.6 %), on all 61 one-ulp draws; it is now within
+  1.8e-7 V of `dsed`. A crossing seen only at the middle stage is now checked by re-solving
+  the step up to that instant, and the step is retaken at half length when the check does not
+  cross. Cost: the reference circuits take the same steps; a half-wave rectifier with 10 pF
+  beside a 20.3 kHz switch takes about 9 % more steps on `esdirk43`. On two references,
+  twelve `esdirk43` readings move by at most 3e-5 in duty and 2.6e-5 V, in both directions
+  against `dsed`.
+- `engine="trbdf2"` (both integrators): with two or more floating islands, the step after a
+  gate edge no longer moves an island's output by millivolts. Two interleaved flybacks: the
+  second island's 94 uF output capacitor took 11.8 A for 2.12 A from the edge's probe, and the
+  largest step error against `dsed` was 2.7e-3 V (14 of 61 one-ulp draws above 1e-5 V); now
+  3.0e-6 V on `trbdf2` and 9.5e-7 V on `esdirk43`. The wave 43 correction covered one of the
+  two paths an edge can take; it now covers both. Single-island flybacks move at round-off
+  level (step error against `dsed` within 1e-8 V of before, averages within 1e-6).
+
 ### Fixed (wave 44, variable step)
 
 - `trbdf2` / `integrator="esdirk43"`: a diode no longer stays on for a half-cycle when a load

@@ -1339,7 +1339,9 @@ after:
   although the average is right (2.6e-6).
 - A run resumed from a snapshot taken 1 to 10 ns after such an edge (1 pF + 1 pF, 1 us before
   the zero, `rtol=1e-6`) still turns off 247 us late (average -0.476 V against -0.318 V).
-  Cause not found. Take the snapshot before the edge or a step later.
+  The resumed run re-decides the reversed diode as off at its start and then reads it from
+  the capacitors' history of the on state, which turns it back on with no event recorded.
+  Not fixed. Take the snapshot before the edge.
 
 The same drop with no loop (one output capacitor) is right. Workaround: `engine='dsed'`.
 Measured 2026-12-19.
