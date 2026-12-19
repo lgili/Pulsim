@@ -11,7 +11,6 @@ Oracle: dsed at dt = 1e-9.
 import warnings
 
 import numpy as np
-import pytest
 
 import pulsim as p
 
