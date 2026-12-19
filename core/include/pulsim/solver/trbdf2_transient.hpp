@@ -8182,6 +8182,7 @@ inline SimulationResult run_transient_trbdf2(
                 tb_begin();
             };
             auto tw_on_step = [&]() PULSIM_STEP_PHASE {
+                if (has_diodes) diodes.note_on_peak(x);   // events::held_tolerance's scale
                 if (hooks == nullptr) return;
                 if (t == t_start) {
                     hook_contig = false;

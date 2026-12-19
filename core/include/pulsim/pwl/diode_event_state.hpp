@@ -247,6 +247,9 @@ public:
         Real  I_H = Real{0};
         bool  g = true;   // gate bit of the latest apply_gates
         bool  ideal = false;   // branch form with R_on = 0
+        /// Largest forward signal v_D - V_f an ON conductance-form diode
+        /// was committed at (trbdf2 records it, `note_on_peak`); 0 = none.
+        Real  on_peak = Real{0};
 
         /// The voltage the diode law reads for state `on`: v_a - v_k; for
         /// an ON branch-form diode V_f + i_s (see the constructor).
@@ -266,6 +269,16 @@ public:
     entries() const noexcept {
         return std::span<const DiodeEntry>{
             diodes_.data(), diodes_.size()};
+    }
+
+    /// trbdf2: records each ON conductance-form diode's forward signal at a
+    /// committed state (`DiodeEntry::on_peak`, read by events::held_tolerance).
+    void note_on_peak(const Vector& x) noexcept {
+        for (auto& d : diodes_) {
+            if (!d.is_on || d.var >= 0) continue;
+            const Real s = d.law_voltage(x, true) - d.V_f;
+            if (s > d.on_peak) d.on_peak = s;
+        }
     }
 
     /// Reset all diodes to OFF.
