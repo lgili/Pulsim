@@ -9,10 +9,10 @@ trbdf2 / esdirk43: the recorder's event row was the cascade's trapezoidal probe,
 the mode or past it (the probe's reflection of the pre-event inductor voltage: v(sw) 24.78 V on a
 24 V rail, which turned Q1's body diode on for a zero-time round; rows -18.4 .. +4.6 V off v(vout)).
 A flip the probe's backward-Euler twin does not propose is held now, so the body diode never
-conducts (no reverse current exists to turn it on). The in-loop event row is still that probe;
-result.events now takes the row's right state from result.right_limit_states where the run stored
-one at that instant under the same mask (v(vout)). The in-loop window/period statistics still read
-the probe (computed in C++)."""
+conducts (no reverse current exists to turn it on). The in-loop event row is now the stored right
+limit where it differs from the probe past the tolerance, with its capacitor currents (KCL holds);
+result.events also takes the row's right state from result.right_limit_states at such an instant.
+The in-loop window statistics follow (window average of v(sw) -0.75 % -> 2.4e-6 of dsed)."""
 import warnings
 
 import numpy as np
@@ -108,5 +108,27 @@ def test_event_rows_take_the_stored_right_limit(kw, monkeypatch):
     # measured |gap| <= 3.6e-15 V (pwl and dsed read 0.000); 1e-9 V leaves a 2.8e5x margin,
     # the feed's probe rows were 4.7 .. 19.5 V off
     assert np.max(np.abs(gap)) < 1e-9, (gap.min(), gap.max())
+    # the feed's own rows are the right limit too now (they were the probe, 4.7 .. 19.5 V off)
     old_gap = old.right_states[off, col["V(sw)"]] - old.right_states[off, col["V(vout)"]]
-    assert np.max(np.abs(old_gap)) > 1.0   # the control: the feed's own rows are the probe
+    assert np.max(np.abs(old_gap)) < 1e-9, (old_gap.min(), old_gap.max())
+
+
+@pytest.mark.parametrize("rl", [30.0, 100.0])
+@pytest.mark.parametrize("kw", _KW[1:])
+def test_in_loop_window_statistics_start_from_the_right_limit(kw, rl):
+    """The in-loop Recorder's window line after a turn-off starts from the event row: the probe
+    made the window average of v(sw) -0.75 % low (RL 30) and the window max 24.0019 V on a 24 V
+    rail. Oracle: the exact engine's average (dsed). Measured |rel| <= 2.4e-6 (trbdf2 RL 30) and
+    0 (esdirk43); band 2e-5. Not res.avg: trbdf2's stored rows are themselves -1.5e-4 off dsed
+    (the stored probe row after each turn-off), larger than this band."""
+    W = (5e-4, 1e-3)
+    b, fn = _buck(rl)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(b, t_end=1e-3, switch_fn=fn,
+                       recorders=[p.Recorder("w", ["v(sw)"], keep="every", windows=[W])], **kw)
+        b2, fn2 = _buck(rl)
+        ref = p.simulate(b2, t_end=1e-3, switch_fn=fn2, engine="dsed").avg("v(sw)", *W)
+    w = r.recorded["w"].windows["v(sw)"]
+    assert abs(w["avg"][0] - ref) <= 2e-5 * abs(ref), (w["avg"][0], ref)
+    assert w["max"][0] <= 24.0 + 1e-6, w["max"][0]

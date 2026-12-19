@@ -3104,6 +3104,10 @@ inline SimulationResult run_transient_trbdf2(
     };
     Real last_edge_t = opts.t_start;   // the last gate edge taken (record_right_limit's t_res)
     std::vector<Real> rl_keep, rl_d;   // record_right_limit's buffers
+    // per history entry, a capacitor's current at the last held right limit (the event row's
+    // StepRunView::cap_event): the companion's, with the history it solved, v_prev - w_j
+    // (M u_j = c_j holds state j at -1: see A ~ -I below)
+    std::vector<Real> rl_cap;
     Vector rl_bd, rl_corr, rl_w;
     DenseMatrix rl_U, rl_A;
     auto record_right_limit = [&](const SwitchStateMask& m, const Vector& xp,
@@ -3278,6 +3282,14 @@ inline SimulationResult run_transient_trbdf2(
             if (ok) {
                 for (Index j = 0; j < K; ++j) x_rr += rl_w[j] * rl_U.col(j);
                 rr_dt = Real{0};
+                rl_cap.assign(k, Real{0});
+                for (Size j = 0; j < k; ++j) {
+                    const auto& en = entries[j];
+                    if (en.kind != pwl::DevicePool::StoredKind::Capacitor) continue;
+                    rl_cap[j] = models::Capacitor::g_eq(last_probe_dt, models::Capacitor::Params{en.C_or_L})
+                                    * (entry_v(en, x_rr) - en.v_prev + rl_w[static_cast<Index>(j)])
+                                - en.i_prev;
+                }
             } else {
                 x_rr = xp;
             }
@@ -7693,13 +7705,34 @@ inline SimulationResult run_transient_trbdf2(
                                 result.right_limit_states.data() + result.right_limit_states.size() - wr,
                                 static_cast<Index>(wr));
                         }
-                        // probes R2: the landing (under the step's mask) and the cascade's settled
-                        // probe. (Not the right limit just recorded: the feed reads a capacitor's
-                        // current off the row through the probe's companion, which a row at t with
-                        // its states held does not obey: KCL off by 3.9 A on the buck.)
+                        // probes R2: the landing (under the step's mask) and the right limit just
+                        // recorded where it differs from the cascade's settled probe past the
+                        // tolerance (a DCM turn-off's 3e-13 s leak mode: the probe read v(sw) up to
+                        // 24.0019 V on a 24 V rail, the in-loop window average 0.75 % low), with its
+                        // capacitor currents (the probe's companion at held states broke KCL by 3.9 A).
+                        // Elsewhere the probe, which is that instant to round-off.
                         if (hooks != nullptr && hooks->has_event()) {
-                            hooks->event(t, x, mask_step, ev_row(x_trial, gates_decided, last_probe_dt),
-                                         gates_decided);
+                            const Size w = static_cast<Size>(x.size());
+                            const Vector& xp_row = ev_row(x_trial, gates_decided, last_probe_dt);
+                            bool rl_row = rl_solved && result.right_limit_states.size() >= w
+                                          && rl_cap.size() == entries.size();
+                            const Real* xr = rl_row ? result.right_limit_states.data()
+                                                          + result.right_limit_states.size() - w
+                                                    : nullptr;
+                            if (rl_row) {
+                                rl_row = false;
+                                for (Size i = 0; i < w && !rl_row; ++i) {
+                                    const Real a = xr[i], c = xp_row[static_cast<Index>(i)];
+                                    rl_row = !(std::abs(a - c)
+                                               <= opts.atol + opts.rtol * std::max(std::abs(a), std::abs(c)));
+                                }
+                            }
+                            if (rl_row) {
+                                hooks->event(t, x, mask_step, Eigen::Map<const Vector>(xr, static_cast<Index>(w)),
+                                             gates_decided, rl_cap.data());
+                            } else {
+                                hooks->event(t, x, mask_step, xp_row, gates_decided);
+                            }
                         }
                     }
                     device_state_once(t, x);   // #31: the landing committed them
