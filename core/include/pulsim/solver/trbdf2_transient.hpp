@@ -2161,6 +2161,8 @@ inline SimulationResult run_transient_trbdf2(
     bool x_mask_known = !initial_seeded;
     SwitchStateMask peak_mask = x_mask;   // the mask of the last on_peak note
     Real peak_t = std::numeric_limits<Real>::quiet_NaN();   // an edge's notes were taken at t
+    bool peak_probe = false;   // the last note read an edge's probe: the next commit restarts it
+    Real peak_probe_t = std::numeric_limits<Real>::quiet_NaN();   // where that probe reached
     // a seeded start decides its mode at the first step (from x0: no event)
     if (sens.on() && x_mask_known) [[unlikely]] sens.start_mode(initial_mask);
     // A resumed run continues its mode: no re-initialisation at the seam
@@ -3397,13 +3399,17 @@ inline SimulationResult run_transient_trbdf2(
         if (lt) lt->event(t, x, x_mask, x_trial, m_probe);
         // The turn-off band's scale from the new mode's right limit: the first commit after
         // an edge may already lie past the diode's current zero (a load dropped 1 us before
-        // it: the heavy band was kept and the diode stayed on for a half-cycle).
+        // it: the heavy band was kept and the diode stayed on for a half-cycle). The probe is
+        // provisional: the next commit restarts the peak again unless it is past the zero (a
+        // 1 pF output capacitor still carried the heavy current 2 fs after the drop).
         // The pre-edge commit is noted first (the iteration's end, which would, skips this t).
         if (has_diodes) {
-            if (peak_t != t) diodes.note_on_peak(x, !(x_mask == peak_mask));
+            if (peak_t != t) diodes.note_on_peak(x, !(x_mask == peak_mask) || peak_probe);
             diodes.note_on_peak(x_trial, !(m_probe == x_mask));
             peak_mask = m_probe;
             peak_t = t;
+            peak_probe = true;
+            peak_probe_t = t + last_probe_dt;   // a committed probe is that state: not a restart
         }
         const Real dtp = last_probe_dt;
         ++st.n_derivative_refreshes;
@@ -8211,9 +8217,10 @@ inline SimulationResult run_transient_trbdf2(
                 tb_begin();
             };
             auto tw_on_step = [&]() PULSIM_STEP_PHASE {
-                if (has_diodes && t != peak_t) {   // events::held_tolerance's scale
-                    diodes.note_on_peak(x, x_mask != peak_mask);
+                if (has_diodes && t != peak_t && t != peak_probe_t) {   // events::held_tolerance's scale
+                    diodes.note_on_peak(x, x_mask != peak_mask || peak_probe);
                     peak_mask = x_mask;
+                    peak_probe = false;
                 }
                 if (hooks == nullptr) return;
                 if (t == t_start) {

@@ -108,3 +108,25 @@ def test_snapshot_without_band_still_loads():
     old.__setstate__(tuple(state[:22]))
     sec = _run(1.25e-3, 0.0, "trbdf2", 3e-3, resume_from=old)
     assert _offs(sec, 1.3e-3)[:2] == pytest.approx([ZERO, 2.5e-3], abs=T_TOL)
+
+
+@pytest.mark.parametrize("c1", [1e-12, 1e-11])
+@pytest.mark.parametrize("integrator", ["trbdf2", "esdirk43"])
+def test_drop_with_an_output_capacitor_uses_the_settled_light_signal(c1, integrator):
+    """A small capacitor on the output carries the heavy current for femtoseconds after the drop,
+    so the edge's probe still reads the heavy signal; the first commit after it sets the band.
+    Reading the probe alone kept the band 640x too wide (turn-off +6.5 us at 1 pF, +101 us at
+    10 pF; the 05de8afa package +2.1 / +41.7 us). The diode current i = v/R + C1 dv/dt vanishes
+    atan(w R C1)/w before the source zero (closed form; dsed 4e-9 s from it)."""
+    b, fn = _circuit(ZERO - 1e-4, 0.0)
+    b.add_capacitor("C1", "o", "gnd", c1)
+    kw = {"integrator": "esdirk43"} if integrator == "esdirk43" else {}
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        res = p.simulate(b, t_end=2.2e-3, engine="trbdf2", switch_fn=fn, **kw)
+    w = 2 * np.pi * 1e3
+    t_off = ZERO - np.arctan(w * 1e6 * c1) / w
+    offs = [t for t in _offs(res, ZERO - 1e-4) if t < 2e-3]
+    # measured within 1.3e-8 s (a trbdf2 cell turns off, on and off again 13 ns apart); a band
+    # from the probe alone is microseconds late
+    assert offs and abs(offs[-1] - t_off) <= 5e-8
