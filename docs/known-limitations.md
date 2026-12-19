@@ -1312,15 +1312,6 @@ wave 41 changes gives the same 11 seeds), 8 of 61 with the plugin of 2026-12-18 
 RNG). The "2 of 61" given here before was not reproduced with either plugin. The output
 matched `dsed` to 1e-6 V on the draws checked before; not re-checked on these.
 
-## trbdf2: one flyback step several times the tolerance after a gate edge
-
-On a flyback under few-ulp draws of the component values, a gate edge can store a
-femtosecond-long row followed by one accepted step whose error is several times the
-tolerance: 0.88 mV on vout against `dsed` for one 153 ns step (the offset before it was
-1.25e-4 V). `rtol=1e-6` or tighter avoids it. The cause is in the restart after a gate edge:
-the 2 fs probe solve leaves the output capacitor's stored current at 1.138 A against a true
-0.376 A, and the next step integrates that error. Not yet fixed. Measured 2026-12-19.
-
 ## trbdf2: a snapshot pickled by an older version resumes late near a current zero
 
 Snapshots taken on this version hold each diode's turn-off band, and a resumed run turns the
@@ -1329,16 +1320,17 @@ loads but has no band: taken shortly before a light-load diode's current zero, i
 a late turn-off (up to a whole half-cycle, 1.0 ms at 1 kHz). Take the snapshot again on this
 version, or resume away from the current zero. Measured 2026-12-19.
 
-## trbdf2: a load drop whose edge also closes a capacitor loop turns the diode off late
+## trbdf2: a load drop whose edge also closes a capacitor loop can turn the diode off late
 
 On `trbdf2` and `integrator='esdirk43'`, when the gate edge that drops a load also closes an
 ideal switch across two capacitors (a capacitor loop), a drop shortly before a diode's
-current zero turns the diode off late. Half-wave rectifier (1 V, 1 kHz, g_off 1e-6 S into
+current zero can keep the diode on. Half-wave rectifier (1 V, 1 kHz, g_off 1e-6 S into
 1 MOhm, 1 pF at the output, a 10 Ohm load dropped while an ideal switch connects a second
-1 pF), drop 1 us before the 1.5 ms zero: the turn-off is 245 us late and avg v(o) over
-1.5-2 ms reads -0.475 V against `dsed`'s -0.318 V. Drops 10 us or 100 us before the zero are
-right, and so is the same drop without the capacitor loop. Workaround:
-`engine='dsed'` or `engine='pwl'`. Open defect. Measured 2026-12-19.
+capacitor). The 1 pF + 1 pF case at the default tolerance is right. Still wrong: a 10 pF
+second capacitor with the drop 5 us or 10 us before the zero (231-238 us late, average 46 %
+off, both integrators); 10 pF at 1 us (38 us late on trbdf2, 59 us on esdirk43); the 1 pF
+circuit at `rtol=1e-6`, 1 us (246 us late). The same drop with no loop (one 4 pF or 11 pF
+output capacitor) is right. Workaround: `engine='dsed'`. Open defect. Measured 2026-12-19.
 
 ## trbdf2: more step rejections on diodes carrying nanoamperes
 
