@@ -124,6 +124,33 @@ def test_bad_windows_raise(kw, msg):
         p.time_rms(t, t, **kw)
 
 
+def test_a_window_ending_an_ulp_past_the_last_sample_ends_at_it():
+    """pwl with t_end=0.1 stores its last sample at 0.09999999999999999 (1 ulp short): a
+    window ending at 0.1 is clamped to that sample (within 4 ulp), on arrays and on a
+    result; one ending clearly past the run is still refused (control)."""
+    t = np.linspace(0.0, 0.1, 101)
+    t[-1] = np.nextafter(0.1, 0.0)
+    y = np.sin(40.0 * t)
+    assert p.time_average(t, y, 0.05, 0.1) == p.time_average(t, y, 0.05, t[-1])
+    assert time_window(t, y, 0.05, 0.1)[0][-1] == t[-1]
+    with pytest.raises(ValueError, match="empty time window"):   # clamped to zero width
+        p.time_average(t, y, t[-1], 0.1)
+    for past in (t[-1] + 5 * np.spacing(t[-1]), 0.1 + 1e-9):
+        with pytest.raises(ValueError, match="outside the simulated span"):
+            p.time_average(t, y, 0.05, past)
+    b = p.CircuitBuilder()
+    b.add_voltage_source("V", "a", "gnd", 1.0)
+    b.add_resistor("R", "a", "o", 1.0)
+    b.add_capacitor("C", "o", "gnd", 1e-2)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        res = p.simulate(b, 0.1, engine="pwl", dt=1e-6)
+    assert res.times[-1] < 0.1
+    s = p.steady_state_stats(res, "o", t_from=0.05, t_to=0.1)
+    assert s.mean == pytest.approx(p.steady_state_stats(res, "o", t_from=0.05).mean,
+                                   rel=0, abs=1e-15)
+
+
 @pytest.mark.parametrize("t, y, msg", [
     ([0.0, 0.2, 0.1], [1.0, 2.0, 3.0], "non-decreasing"),
     ([0.0, 1.0], [1.0, 2.0, 3.0], "same shape"),

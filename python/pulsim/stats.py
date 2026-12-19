@@ -111,6 +111,10 @@ def time_window(
     b = float(tt[-1]) if t_to is None else float(t_to)
     if not (np.isfinite(a) and np.isfinite(b)):
         raise ValueError(f"window bounds must be finite, got [{a}, {b}]")
+    if tt[-1] < b <= tt[-1] + 4 * np.spacing(tt[-1]):
+        # pwl's stored end can miss t_end by an ulp (0.09999999999999999
+        # for t_end=0.1): an end that close to the last sample is it
+        b = float(tt[-1])
     if not b > a:
         raise ValueError(
             f"empty time window: t_from={a!r} must be < t_to={b!r}")
