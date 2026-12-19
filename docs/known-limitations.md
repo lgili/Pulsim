@@ -1227,7 +1227,7 @@ the instant (v(sw) 0.046 V under v(out)), and the next stored step draws a 1 us 
 row: -2.2e-8 V*s per period, the whole gap. The in-loop `Recorder` receives the stored right
 limit, so its window and `period=` statistics are the closer reading (16.668373 V, 2.4e-6 from
 `dsed`; DCM boost 11.99997 V against 11.99999 V; `period=` statistics within 2.6e-6).
-`integrator="esdirk43"` stores interval means and is not affected. Two cures were measured and
+Two cures were measured and
 withdrawn on 2026-12-19: dropping the probe row broke 13 tests that depend on it and moved the
 PSFB reading away from `dsed`; reading the row as the right limit in `res.avg` moved 15 of 18
 changed `trbdf2` readings away from `dsed`, because on circuits with real fast dynamics that row
@@ -1270,7 +1270,7 @@ most ramps and up to 3.3 % off for the shortest, at the default `max_dt_halvings
 uniform pieces per step that touches a gate ramp). The error is the piece count alone: a
 level-1 MOSFET on a 2-step ramp turns its current off within about 0.84 ns of a 10 ns step,
 5 of the 64 pieces, and the reading moves with where the ramp sits on the grid (-2.69 % to
--3.51 % over a 20 fs shift). Oracle: `trbdf2` at rtol 1e-8 (rtol 1e-10 agrees to 0.04 %, and
+-3.51 % over a 20 ps shift). Oracle: `trbdf2` at rtol 1e-8 (rtol 1e-10 agrees to 0.04 %, and
 `pwl` at dt/4 converges onto it), half-bridge leg 100 V / 10 A, dt 10 ns, windows ending on the
 grid, ramps of 2, 3, 4, 8, 16 and 64 steps. Worst cell per family, and the Newton iterations of
 a 12 -> 34 V boost at dt 10 ns / 50 ns (3.1.0, without sub-steps: 45,150 / 10,299, with its
