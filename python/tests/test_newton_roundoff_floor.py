@@ -45,18 +45,28 @@ def _run(dt, L, n=200):
 # luck; the other cases still need the acceptance. Release defaults (the
 # restart rule's SDIRK start, device_path='interface'): 100 uH at 1e-11 s
 # stalls again (7 acceptances) — the same roundoff luck, the other way.
+#
+# None: rounding decides. Here one ulp of 0.9 A in the companion term (2L/dt) i is
+# 2.2e-16 x 0.9 x 2L/dt = 3.6e-8 .. 4e-6 V (100 uH at 1e-12, 1e-13 s; 10 mH at
+# 1e-9, 1e-12 s: 2L/dt = 2e8 .. 2e10 ohm), 36 .. 4000 x the 1e-9 V Newton
+# tolerance, so whether a solve stalls is the cancellation's luck. Under the fuzz
+# plugin (8 ulp on R) the stall flips on seeds 0..60: 15, 16, 10 and 26 of 61 draws
+# (10 mH at 1e-12 s: 0 or 88 acceptances); the answer below holds on every draw
+# (worst |rel| 5.3e-6, 10 mH at 1e-12 s). The five other cases never flip and keep
+# the check (the control: a False case that stalled, or a True one that did not).
 CASES = [(100e-6, 1e-10, False), (100e-6, 1e-11, True),
-         (100e-6, 1e-12, True), (100e-6, 1e-13, True),
-         (10e-3, 1e-8, False), (10e-3, 1e-9, True), (10e-3, 1e-10, True),
-         (10e-3, 1e-11, True), (10e-3, 1e-12, False)]
+         (100e-6, 1e-12, None), (100e-6, 1e-13, None),
+         (10e-3, 1e-8, False), (10e-3, 1e-9, None), (10e-3, 1e-10, True),
+         (10e-3, 1e-11, True), (10e-3, 1e-12, None)]
 
 
 @pytest.mark.parametrize("L, dt, needs_acceptance", CASES)
 def test_roundoff_stall_completes_and_is_reported(L, dt, needs_acceptance):
     r, msgs = _run(dt, L)
     n_acc = r.newton_roundoff_accepts
-    assert (n_acc > 0) == needs_acceptance
-    if needs_acceptance:
+    if needs_acceptance is not None:
+        assert (n_acc > 0) == needs_acceptance
+    if n_acc > 0:
         assert r.newton_roundoff_omega_max <= 8 * np.finfo(float).eps
         assert any("accepted" in m and "8 eps" in m for m in msgs), msgs
     # The answer is the physics, not noise. Truth: the ODE linearised at
@@ -83,18 +93,20 @@ def test_a_run_that_converged_is_untouched():
 
 
 def test_the_run_budget_is_an_option_and_its_abort_is_typed():
-    """100 uH at dt = 1e-13 s accepts every step at roundoff. With the
-    budget at 2 the third consecutive acceptance raises the typed
-    NewtonRoundoffBudgetExceeded, a SimulationAborted carrying the
-    partial result; the default (130) is not reached in 50 steps."""
+    """10 mH at dt = 1e-11 s accepts at roundoff (>= 20 of 50 steps on every
+    fuzz draw, seeds 0..60; 100 uH at 1e-13 s, the subject before, stalls on
+    only 45 of 61). With the budget at 2 the third consecutive acceptance
+    raises the typed NewtonRoundoffBudgetExceeded (61 of 61 draws), a
+    SimulationAborted carrying the partial result; the default (130) is not
+    reached in 50 steps."""
     assert issubclass(p.NewtonRoundoffBudgetExceeded, p.SimulationAborted)
     b = p.CircuitBuilder()
     b.add_voltage_source("V", "in", "gnd", 10.0)
     b.add_resistor("R", "in", "a", 10.0)
-    b.add_inductor("L1", "a", "m", 100e-6, 0.9)
-    b.add_inductor("L2", "m", "d", 100e-6, 0.9)
+    b.add_inductor("L1", "a", "m", 10e-3, 0.9)
+    b.add_inductor("L2", "m", "d", 10e-3, 0.9)
     b.add_shockley_diode("D", "d", "gnd")
-    kw = dict(t_end=50e-13, dt=1e-13, engine="pwl", max_dt_halvings=0)
+    kw = dict(t_end=50e-11, dt=1e-11, engine="pwl", max_dt_halvings=0)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         assert p.simulate(b, **kw).newton_roundoff_accepts > 2
