@@ -4000,24 +4000,6 @@ inline SimulationResult run_transient_trbdf2(
                          : switch_fn(t);
         // the row only (x_sig is the crossing signal's); BE over be_dt: the companion at 2·be_dt
         if (cm_on) [[unlikely]] xr = &cm_row(*xr, m_row, be_dt > Real{0} ? Real{2} * be_dt : last_probe_dt);
-        // A diode right limit stored at t that the row departs from past the tolerance: the row is
-        // part-way through the fast mode the right limit resolved (a DCM buck's 3e-13 s leak mode:
-        // v(sw) 0.046 V under v(vout) 1e-10 s on, joined by a line to the next step 1 us later:
-        // res.avg -1.5e-4 off dsed). The record's line starts from the right limit instead.
-        if (!result.right_limit_index.empty() && !rl_from_diode.empty() && rl_from_diode.back() != 0
-            && result.right_limit_index.back() == result.times.size() - 1
-            && result.times.back() == t) {
-            const Size w = static_cast<Size>(xr->size());
-            if (result.right_limit_states.size() >= w) {
-                const Real* xrl = result.right_limit_states.data() + result.right_limit_states.size() - w;
-                for (Size i = 0; i < w; ++i) {
-                    const Real a = xrl[i], c = (*xr)[static_cast<Index>(i)];
-                    if (!(std::abs(a - c) <= opts.atol + opts.rtol * std::max(std::abs(a), std::abs(c)))) {
-                        return;
-                    }
-                }
-            }
-        }
         push_time(tp, "post-event");
         result.probe_rows.push_back(result.times.size() - 1);
         result.states.push_back(*xr);
