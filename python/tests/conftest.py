@@ -9,6 +9,20 @@ import warnings
 
 import pytest
 
+# pytest.approx(x, rel=...) keeps a default abs=1e-12, which swallows the comparison on a
+# small quantity (a 1e-9 band on 3 uV became 3e-7; a 5 % miss on 6e-15 J passed). In this
+# suite a relative band without abs= means abs=0. Give abs= explicitly where one is meant.
+_approx_default = pytest.approx
+
+
+def _approx_rel_means_rel(expected, rel=None, abs=None, nan_ok=False):  # noqa: A002
+    if rel is not None and abs is None:
+        abs = 0.0  # noqa: A001
+    return _approx_default(expected, rel=rel, abs=abs, nan_ok=nan_ok)
+
+
+pytest.approx = _approx_rel_means_rel
+
 
 def _normalize_path(path: str) -> str:
     return os.path.normcase(os.path.normpath(os.path.abspath(path)))

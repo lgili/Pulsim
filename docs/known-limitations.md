@@ -1304,3 +1304,30 @@ pair turns off first, and the other is then held until its leakage reaches the t
 one more diode event (20 for 19) on 2 of 61 one-ulp draws of the component values (8 of 61
 before the band was capped at 1e-3 of the diode's own peak forward signal). The output matches
 `dsed` to 1e-6 V on those draws. Measured 2026-12-19.
+
+## esdirk43: one-sample spikes where a diode turn-on lands at a gate edge
+
+On `boost_pfc_open_loop` with `integrator="esdirk43"`, a diode turn-on that lands within a few
+nanoseconds of a gate edge stores one sample far from the waveform: `min` of v(ac_p) reads
+-8.48 V and of v(ac_n) -7.11 V where `dsed` gives -0.04 V and -0.13 V. Averages and RMS values
+are within 1e-5 of `dsed` (the spikes are single samples). Plain `trbdf2` does not show them.
+Use `res.avg` / RMS or plain `trbdf2` for extrema there. Open defect. Measured 2026-12-19.
+
+## trbdf2: more step rejections on diodes carrying nanoamperes
+
+A clamp diode carrying 10 nA to 1 uA costs 244 step rejections where 3.1.0 took 69, with a
+smallest step of 2.4e-9 s against 3e-8 s; the answers are the same. Measured 2026-12-19.
+
+## pwl: a run whose `t_end` is not a multiple of `dt` stops one step short
+
+`pwl` stops at the last whole step (`t_end=0.1` at `dt=3e-6` ends at 0.099999 s), and a window
+ending at `t_end` is refused there. End the window at `res.times[-1]`. Measured 2026-12-19.
+
+## dsed: refusals and slow runs decided by round-off
+
+Three behaviours of `engine='dsed'` change with one-ulp changes of component values. A
+well-posed rectifier is refused on 24 of 61 draws ("D OFF at 30.2 V forward": a turn-on at
+7.6 us is never fired after the ON segment leaks 1e-13 V). Ten paralleled bridges at the
+default output rule can hit the output-sample cap at every step after a diode event (67 k rows
+at 7.03 ms against 23 k; memory grows until the run is stopped); `output_rtol=0` avoids it.
+Open defects. Measured 2026-12-19.
