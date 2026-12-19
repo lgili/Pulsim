@@ -261,8 +261,9 @@ def _bench_pair(ref):
             try:
                 out.append((b, p.simulate(b, case.t_end, switch_fn=sfn, **kw)))
             except p._pulsim.DiodeModeInconsistentError as e:
-                # dsed refuses active_clamp_forward on 20 of 61 ulp draws (D_fw ON at -11.5 mA,
-                # t = 0.639 ms; fuzz 2026-12-18): no reference on that draw, said by name
+                # dsed refused active_clamp_forward on 20 of 61 ulp draws before wave 41 (D_fw
+                # ON at -11.5 mA, t = 0.639 ms); 0 of 61 since (2026-12-19). Kept: no
+                # reference on such a draw, said by name
                 pytest.skip(f"the dsed reference refuses this draw: {e}")
     return case.t_end, out
 

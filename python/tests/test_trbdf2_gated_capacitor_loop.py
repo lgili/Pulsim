@@ -147,13 +147,25 @@ def test_a_diode_entry_beside_an_unrelated_gate_edge_is_a_record_too(off):
     # periodic crossings: 3.2e-4 of C·V_th). Measured: 3e-6 .. 2.1e-5 without the edge, up to
     # 1.18e-4 (esdirk43, the records after the edge, 3.5e-13 s late) with it; the old
     # with-vs-without rel 1e-6 was never met (it passed through approx's abs=1e-12)
+    # Why the band is not tighter (re-measured 2026-12-19): no closed form bounds the located
+    # time better than the 1e-12 s asserted above. Against the closed-form crossings
+    # (_crossings, the g_off leak left out) the trbdf2 records sit 9.9e-12 s early: the diode's
+    # turn-off band holds it ON past the current zero and keeps ~3e-14 C off C, so the closed
+    # form's crossing times are not this run's. The band stays 3.3e-4 of C·V_th at the
+    # periodic crossings. The first record (from rest, no turn-off before it) has a closed-form
+    # time: ∫0^t (1 + A sin(Ws)) ds = C·V_th, t1 = 1e-11 s less A·W·t1²/2 = 3e-17 s. Its time
+    # term is i·|t - t1| (doubled: two resolutions) instead of i·1e-12 s = 0.1 of the record.
+    # Measured: |t - t1| 1.7e-16 s, record 2.1e-5 off (trbdf2); 0 s, 3.1e-6 (esdirk43).
     from test_exact_simple_diode_start import A, C, W  # noqa: PLC0415
-    for q, q0 in zip(recs, rec0):
+    held = C * 1e-8 * (1 + 2e-3)
+    t1 = C * 1e-3 - A * W * (C * 1e-3) ** 2 / 2
+    for n, (q, q0) in enumerate(zip(recs, rec0)):
         assert abs(q.t - q0.t) <= 1e-12
-        band = C * 1e-8 * (1 + 2e-3) + abs(1 + A * np.sin(W * q.t)) * 1e-12
+        dt = abs(q.t - t1) if n == 0 else 1e-12
+        band = held + abs(1 + A * np.sin(W * q.t)) * (2 * dt if n == 0 else dt)
         assert abs(q.lambda_) == pytest.approx(C * 1e-3, rel=0, abs=band)
-        # control: past the first (1 A) entry the band stays a fraction of the record
-        assert q.t < 1e-9 or band < 4e-4 * C * 1e-3
+        # control: every record's band stays a fraction of the record (0.1 before for n = 0)
+        assert band < 4e-4 * C * 1e-3
 
 
 def test_a_source_in_the_loop_counts_as_an_impulse_path():

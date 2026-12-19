@@ -285,7 +285,7 @@ def test_a_numeric_segment_counts_its_integrator_steps():
     assert r.n_rk45_steps + r.n_bdf2_steps > 0
 
 
-def _paralleled_bridges(n):
+def _paralleled_bridges(n, c=2e-3, r=5.0, rg=1e6):
     b = p.CircuitBuilder()
     for k in range(n):
         for ph, ang in (("a", 0.0), ("b", -120.0), ("c", 120.0)):
@@ -294,9 +294,9 @@ def _paralleled_bridges(n):
             b.add_inductor(f"L{k}{ph}", f"s{k}{ph}", f"x{k}{ph}", 0.2e-3)
             b.add_diode(f"Dt{k}{ph}", f"x{k}{ph}", "p", GON, GOFF, 0.0)
             b.add_diode(f"Db{k}{ph}", "n", f"x{k}{ph}", GON, GOFF, 0.0)
-    b.add_capacitor("C", "p", "n", 2e-3)
-    b.add_resistor("R", "p", "n", 5.0)
-    b.add_resistor("Rg", "n", "gnd", 1e6)
+    b.add_capacitor("C", "p", "n", c)
+    b.add_resistor("R", "p", "n", r)
+    b.add_resistor("Rg", "n", "gnd", rg)
     return b
 
 
@@ -328,6 +328,45 @@ def test_ten_paralleled_bridges_agree_with_pwl(mode):
     # release: the default run (output rule 1e-5; F-X-1 refused it at 19.969 ms) runs, and its
     # stored chords are within the rule's promise of the same answer (measured 2.6e-3 V)
     assert np.abs(bus(r) - want).max() <= 1e-3 + 1e-5 * (want.max() - want.min())
+
+
+# Two few-ulp draws of (C, R, Rg), in units of 2.2e-16 (the fuzz plugin's hash draws 7 and 14),
+# on which the exact engine at the default output rule split every interval after a diode event
+# down to the sample cap. Before the wave 41 fix: draw 7 grew past 1 GB in 202 s, draw 14
+# stored 128 392 rows (18.9 x nominal). Now 9 798 and 7 853 rows in ~6 s. Bound: twice the
+# nominal 6 788 rows; over hash draws 1..60 the largest is 10 839 (1.60 x, measured 2026-12-19).
+# Each run is a subprocess under a wall-clock cap (dsed has no should_continue), so a regressed
+# build fails in _GRIND_CAP_S instead of eating memory: the pre-fix build fails both draws at
+# the 30 s cap, peak 756 MB (measured 2026-12-19; ~6 s each here, 5x headroom).
+_GRIND_DRAWS = {7: (7, -8, 2), 14: (-1, -1, 8)}
+_NOMINAL_ROWS, _GRIND_CAP_S = 6788, 30
+
+
+@pytest.mark.parametrize("draw", sorted(_GRIND_DRAWS))
+def test_ten_paralleled_bridges_store_bounded_rows_on_ulp_draws(draw):
+    import os
+    import subprocess
+    import sys
+    kc, kr, kg = _GRIND_DRAWS[draw]
+    code = (
+        "import warnings, pulsim as p\n"
+        "from tests.test_exact_route import _paralleled_bridges\n"
+        f"b = _paralleled_bridges(10, 2e-3 * (1 + {kc} * 2.2e-16), 5.0 * (1 + {kr} * 2.2e-16),"
+        f" 1e6 * (1 + {kg} * 2.2e-16))\n"
+        "with warnings.catch_warnings():\n"
+        "    warnings.simplefilter('ignore')\n"
+        "    r = p.simulate(b, 0.02, engine='dsed')\n"
+        "print(len(r.times), repr(float(r.times[-1])), p.__file__)\n")
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)}
+    try:
+        out = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True,
+                             text=True, timeout=_GRIND_CAP_S, check=True).stdout.split()
+    except subprocess.TimeoutExpired:
+        pytest.fail(f"draw {draw}: not done in {_GRIND_CAP_S} s (the output-rule grind)")
+    rows, t_last, mod = int(out[0]), float(out[1]), out[2]
+    assert Path(mod).resolve() == Path(p.__file__).resolve()   # the package under test
+    assert t_last == pytest.approx(0.02, rel=1e-9, abs=0)
+    assert rows <= 2 * _NOMINAL_ROWS, rows
 
 
 @functools.cache

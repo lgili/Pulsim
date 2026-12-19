@@ -320,7 +320,11 @@ def test_guard_repairs_a_settle_left_in_a_wrong_mode(conductance):
     # draws (8 ulp on C and R, seeds 0..60; 0..20 otherwise). The section below repairs on
     # every draw (1..19) and keeps the >= 1.
     assert len(list(off.event_iteration_breaches)) >= g["repairs"]
-    assert all(v > 0 for v in g["repair_violations"])
+    # a repair is a breach of the judge's band, never rounding: an OFF reading must exceed
+    # tol·vscale with tol = 1e-9 and vscale's 1 V floor (pwl::judge_mode; "v > 0" could not
+    # fail, the judge reports a positive worst whenever it repairs). Measured 2026-12-19, seeds
+    # 0..60: smallest 9.75e-7 V here, 1.08e-4 V in the restart-only cell below.
+    assert all(v > 1e-9 for v in g["repair_violations"])
     assert np.max(np.abs(pn(on) - pn(off))) <= 1e-9
     # the restart rule alone (split off): 12 repairs, each a real violation; a repaired step takes
     # the restart's stages instead of the trapezoid, so mid-run the waveform moves by that path's
@@ -329,7 +333,7 @@ def test_guard_repairs_a_settle_left_in_a_wrong_mode(conductance):
     off = _sim(B.FAMILIES["bridge1_vf0"].builder(0.0), 0.2, 1e-5, guard=False, **alone)
     on = _sim(B.FAMILIES["bridge1_vf0"].builder(0.0), 0.2, 1e-5, **alone)
     g = on.diagnostics["mode_guard"]
-    assert g["repairs"] >= 1 and all(v > 0 for v in g["repair_violations"])
+    assert g["repairs"] >= 1 and all(v > 1e-9 for v in g["repair_violations"])
     d = np.abs(pn(on) - pn(off))
     assert d.max() <= 3e-7 * 1.01 and d[-1] <= 1e-9
     # the release default (restart + split): the split's settle takes the floating island's KCL

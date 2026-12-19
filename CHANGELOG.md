@@ -13,9 +13,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   turn-off band back to the wide leakage band. An edge just before the current zero then kept
   the diode on until the next edge. Half-wave rectifier (g_off 1e-6 S into 1 MOhm) beside an
   unconnected 100.3 kHz switch: the turn-off was up to 3.49 us late and the average was off by
-  -8.9e-5 (trbdf2) / -4.6e-5 (esdirk43). Now the turn-off is at most 5.7e-10 s late and the
-  average is off by -4.3e-5 / -1.5e-10, at 100.3, 99.7, 20.3 and 7.7 kHz (closed form). Without
-  the switch the errors are -5.3e-5 / 9e-10.
+  -8.9e-5 (trbdf2) / -4.6e-5 (esdirk43). Now the turn-off is at most 5.7e-10 s late. The
+  average against the closed form, trbdf2 / esdirk43: -4.29e-5 / -1.46e-10 at 100.3 kHz,
+  -4.27e-5 / -5.93e-10 at 99.7 kHz, -5.13e-5 / -1.33e-9 at 20.3 kHz, -5.19e-5 / -8.57e-10 at
+  7.7 kHz (measured 2026-12-19). Without the switch the errors are -5.3e-5 / 9e-10.
 - `integrator="esdirk43"`: no more one-sample spikes where a diode turns on within nanoseconds
   of a gate edge. On `boost_pfc_open_loop`, `min` of v(ac_n) was -7.11 V and is now -0.1268 V;
   `min` of v(ac_p) was -8.48 V and is now -0.0424 V (`dsed`: -0.127 / -0.042 V). Every node
@@ -28,7 +29,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   component value moves by an ulp. Two round-off defects hid its turn-on: 1e-13 V leaked into
   the shorted capacitor (now ~1e-24 V), and a crossing straight after a turn-off was skipped
   as a zero-length re-fire. Before: 5 of 17 one-ulp values of C refused
-  ("OFF while forward-biased") and 24 of 61 random few-ulp draws. Now: none of either.
+  ("OFF while forward-biased"). Over a wider sweep (C = 10 nF moved by -40 to +40 ulp, plus 60
+  draws at relative 1e-12; 141 runs of 2 ms against the closed-form crossings), 39 runs were
+  refused before and 0 now. On those 39 draws, 1 to 3 of the 400 crossings now log a second
+  event within 1e-6 relative of the first (53 crossings in all); no crossing is missed, no
+  event lies away from a crossing, and the worst event time is 5.0e-11 relative. Measured
+  2026-12-19.
 - `engine='dsed'` at the default output rule: ten paralleled bridges no longer grind on a
   few-ulp draw. Before, the run split every interval down to the sample cap after a diode
   event: 657 571 rows and 2.4 GB by 8 ms, then stopped. Now the 20 ms run stores 10 839 rows

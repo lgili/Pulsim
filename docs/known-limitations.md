@@ -1259,8 +1259,12 @@ impulse-energy warning says so. Add the reset path, clamp or snubber, or read lo
   (the consistent restart cannot carry a Jiles-Atherton core's flux jump); 4 ns and 2 ns run
   on every draw. No other engine runs this circuit, so its step error is known only by
   extrapolation (2.6e-4 V at 4 ns).
-- `dsed` on `active_clamp_forward` refuses on 20 of 61 round-off draws
-  (`DiodeModeInconsistentError`, D_fw ON at -11.5 mA at 0.639 ms); nominal values run.
+- `dsed` on `active_clamp_forward` refused on 20 of 61 round-off draws
+  (`DiodeModeInconsistentError`, D_fw ON at -11.5 mA at 0.639 ms). Fixed by the wave 41
+  exact-engine changes: re-measured 2026-12-19 with the same method (the esdirk43-against-dsed
+  readings test in `test_interval_means.py`, seeds 0..60), 0 of 61 draws refused on the new
+  build, 20 of 61 on the build before those changes with the fuzz plugin of 2026-12-18 (a
+  running RNG), and 0 of 61 against 16 of 61 with the current plugin (a hash of each value).
 
 ## pwl gate ramps beside a Shockley freewheel diode
 
@@ -1301,10 +1305,12 @@ device is refused unless `allow_non_passive=True`. Measured 2026-12-19.
 
 On the light-load diode bridge of the counter gate, round-off decides which diode of a series
 pair turns off first, and the other is then held until its leakage reaches the turn-off band:
-one more diode event (20 for 19) on 2 of 61 one-ulp draws of the component values (8 of 61
-before the band was capped at 1e-3 of the diode's own peak forward signal). The output matches
-`dsed` to 1e-6 V on those draws. Measured 2026-12-19, before the band was kept across
-unrelated mode changes; the counts were not re-measured after that change.
+one more diode event (20 for 19). Re-measured 2026-12-19 after the band was kept across
+unrelated mode changes, with the counter gate's `diode_bridge_rectifier` cell over fuzz seeds
+0..60: 11 of 61 draws with the current fuzz plugin (a hash of each value; the build before the
+wave 41 changes gives the same 11 seeds), 8 of 61 with the plugin of 2026-12-18 (a running
+RNG). The "2 of 61" given here before was not reproduced with either plugin. The output
+matched `dsed` to 1e-6 V on the draws checked before; not re-checked on these.
 
 ## trbdf2: one flyback step several times the tolerance after a gate edge
 
@@ -1316,9 +1322,28 @@ and is not yet fixed. Measured 2026-12-19.
 
 ## trbdf2: a run resumed just before a diode's current zero turns off late
 
-A run resumed from a snapshot taken 1 us before a light-load diode's current zero turns the
-diode off 5e-7 s late (a continuous run: 1.1e-10 s), because the snapshot does not hold the
-diode's turn-off band. Resume away from the current zero. Measured 2026-12-19.
+A run resumed from a snapshot taken shortly before a light-load diode's current zero turns
+the diode off late, because the snapshot does not hold the diode's turn-off band. Half-wave
+rectifier (1 V, 1 kHz, g_off 1e-6 S into 1 MOhm), snapshot 1 us or 100 ns before the 1.5 ms
+zero, `trbdf2` and `integrator='esdirk43'` alike: with an unrelated 20.3 kHz switch in the
+circuit the diode turns off 2.46e-6 s late, at that switch's next edge; with the switch idle it
+stays on until the next zero, 1.0 ms late. The continuous run turns off 4e-10 to 6.2e-10 s
+after the zero, and a snapshot 22 us or more before the zero resumes to within 4e-10 s. (The
+5e-7 s given here before was not reproduced on this circuit.) Resume away from the current
+zero. Measured 2026-12-19.
+
+## trbdf2: a load dropped just before a diode's current zero keeps the diode on
+
+On `trbdf2` and `integrator='esdirk43'`, a load switched off within about 1 us before a
+diode's current zero keeps the diode conducting through the whole next half-cycle. Half-wave
+rectifier (1 V, 1 kHz, g_off 1e-6 S into 1 MOhm, a 10 Ohm load switched off) with the load
+dropped 1 us or 100 ns before the 1.5 ms zero: the diode turns off at 2.5 ms instead of
+1.5 ms, and avg v(o) over 1.5-2 ms reads -0.6366 V against the closed form -0.3183 V (the OFF
+divider: half the source). A drop 10 us or more before the zero is right. `engine='dsed'`
+and `engine='pwl'` (dt 1e-7) read -0.3183 V in every case; 3.1.0 did not turn the diode off
+after 1.3 ms in any of these cases (with drops 10 us and 100 us before the zero too).
+Workaround: `engine='dsed'` or `engine='pwl'` for such a load step. Open defect. Measured
+2026-12-19.
 
 ## trbdf2: more step rejections on diodes carrying nanoamperes
 
@@ -1332,11 +1357,11 @@ ending at `t_end` is refused there. End the window at `res.times[-1]`. Measured 
 
 ## dsed: round-off-decided refusals and high-node diode currents
 
-One behaviour of `engine='dsed'` still changes with one-ulp changes of component values:
-`active_clamp_forward` is refused on 20 of 61 draws (see "Round-off-decided refusals";
-not re-measured after the fixes below). The ideal-diode rectifier refused on 24 of 61 draws
-and the ten-bridge output-rule grind are fixed: 0 of 61 draws refused, 10 839 rows for the
-20 ms run on the draw that ground. Diode currents read as a 1 kS on-conductance times the
+The round-off-decided refusals of `engine='dsed'` listed before are fixed:
+`active_clamp_forward` (20 of 61 draws refused before, 0 now: see "Round-off-decided
+refusals"), the ideal-diode rectifier (39 of 141 swept values of C refused before, 0 now) and
+the ten-bridge output-rule grind (at most 10 839 rows for the 20 ms run over 60 draws, nominal
+6 788). Diode currents read as a 1 kS on-conductance times the
 difference of two ~100 V node voltages carry about 3e-3 A of round-off per sample
 (`psfb_full_bridge_zvs` D5 and D6); read the series diode across a low node instead (D8 and
 D7 agree with the exact solution to 1e-7 A). Measured 2026-12-19.
