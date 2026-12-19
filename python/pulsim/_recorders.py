@@ -616,6 +616,8 @@ def record_result(res, recs: "list[Recorder]", stream: bool = True,
     from . import _pulsim
     from ._result_views import with_inner_events, with_right_limits
 
+    if flips:
+        res = _probe_rows_at_right_limits(res)
     # the events inside a stored step (the fixed engine's split under the
     # restart rule) as rows, as the in-loop feed takes them
     res = with_inner_events(res)
@@ -685,6 +687,37 @@ def record_result(res, recs: "list[Recorder]", stream: bool = True,
                     d[kind][f] = dm[kind][f]
         out[r.name] = _checked(r, d, t[0], t[-1], "stored-arrays")
     return out
+
+
+def _probe_rows_at_right_limits(res):
+    """``res`` with every probe row (``res.probe_rows``) that directly follows a stored right
+    limit, and departs from it, read as that right limit. trbdf2 stores the probe 1e-10 s after
+    a DCM turn-off. That probe is part-way through the 3e-13 s leak mode, which the right limit
+    has already resolved (v(sw) 0.046 V under v(vout)), and the next step joins it by a line
+    1 us long. Without this, res.avg v(sw) read -1.5e-4 off dsed. The rows stay in place for
+    every other consumer. The tolerance passes gate-edge rows, which equal their right limit."""
+    from ._result_views import _ResultView, states_as_array
+    pr, idx = getattr(res, "probe_rows", None), getattr(res, "right_limit_index", None)
+    rls = getattr(res, "right_limit_states", None)
+    if pr is None or idx is None or rls is None or not len(idx):
+        return res
+    pr, idx = np.asarray(pr, dtype=bool), np.asarray(idx, dtype=np.int64)
+    st = states_as_array(res)
+    rl = np.asarray(rls, dtype=float).reshape(idx.size, -1)
+    nxt = idx + 1
+    ok = nxt < pr.size
+    ok[ok] = pr[nxt[ok]]
+    if not ok.any() or rl.shape[1] != st.shape[1]:
+        return res
+    a, c = rl[ok], st[nxt[ok]]
+    far = np.any(np.abs(a - c) > 1e-9 + 1e-6 * np.maximum(np.abs(a), np.abs(c)), axis=1)
+    if not far.any():
+        return res
+    st = np.array(st, dtype=float, copy=True)
+    st[nxt[ok][far]] = a[far]
+    view = _ResultView(res)
+    view.states = st
+    return view
 
 
 def _flip_pass(res, t, left):
