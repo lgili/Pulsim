@@ -108,8 +108,15 @@ def test_gapped_core_energy_splits_between_core_and_gap():
     assert E_gap[k] / E_core[k] == pytest.approx(P_CORE / P_GAP, rel=1e-9)
     # Total = L·i²/2, and the source supplied it (discrete identity).
     assert E_core[k] + E_gap[k] == pytest.approx(0.5 * L_GAPPED * i[k] ** 2, rel=1e-9)
-    E_in = np.sum(np.diff(res.times) * mid(res.v("e")) * mid(i))
-    assert E_in == pytest.approx(E_core[k] + E_gap[k], rel=1e-9)
+    # the t = 0 row is the zero state before the source steps on (v = 0 V there, 1 V
+    # on (0, h]): the first step's source voltage is its right limit v[1]. With v[0]
+    # it read h·i[1]/4 = 2.24e-13 J (3.1e-6) low at dt = 1e-8, h^2 smaller at 1e-9
+    # (measured 3.1e-8); with the right limit the ramp's trapezoid is exact
+    v = np.asarray(res.v("e"), float)
+    E_in = np.sum(np.diff(res.times) * mid(np.r_[v[1], v[1:]]) * mid(i))
+    assert E_in == pytest.approx(E_core[k] + E_gap[k], rel=1e-9, abs=0)
+    E_left = np.sum(np.diff(res.times) * mid(v) * mid(i))   # control: the left limit misses
+    assert E_left != pytest.approx(E_core[k] + E_gap[k], rel=1e-9, abs=0)
     # B and H from geometry.
     assert res.b_field("G")[k] == pytest.approx(phi_g[k] / A_G, rel=1e-12)
     F_gap = res.v("m2")[k]
