@@ -733,8 +733,13 @@ def test_a_newton_failure_at_the_chatter_floor_does_not_loop():
 # target (1.46e-5 V) was one 2 ns draw minus one 1 ns draw, not an error. This test pins
 # the measured spread so it cannot grow (a branch flip or a refusal would).
 _HYST_LIMIT = 6.6987368
-_HYST_P2P_4NS = 1.2 * 4.31e-4       # K = 1.2 x the 120-draw spread at 4 ns
-_HYST_DEV_4NS = 1.2 * 5.54e-4       # K = 1.2 x the worst |draw - limit| over those draws
+# K = 1.5, not 1.2: the 120 draws were taken on macOS arm64. Linux CI (ubuntu-24.04, Python
+# 3.10-3.13, run 50438375867) read a spread of 5.184e-4 V on this test's own draws, 1.203 x
+# the macOS 120-draw spread, and failed K = 1.2 by 0.2 %. The spread is the extreme of a
+# round-off-decided distribution (which diode of the pair turns off first), so another
+# platform samples it differently. Worst Linux |draw - limit| was 6.2e-4 V (1.11 x).
+_HYST_P2P_4NS = 1.5 * 4.31e-4       # K = 1.5 x the 120-draw spread at 4 ns
+_HYST_DEV_4NS = 1.5 * 5.54e-4       # K = 1.5 x the worst |draw - limit| over those draws
 
 
 def test_the_hysteretic_primary_spreads_over_round_off_by_its_measured_band(monkeypatch):
