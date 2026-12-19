@@ -132,7 +132,7 @@ def test_drop_with_an_output_capacitor_uses_the_settled_light_signal(c1, integra
     assert offs and abs(offs[-1] - t_off) <= 5e-8
 
 
-def _loop_circuit(t_sw, loop):
+def _loop_circuit(t_sw, loop, c2=1e-12):
     b = p.CircuitBuilder()
     b.add_sine_voltage_source("V", "a", "gnd", 0.0, 1.0, 1e3)
     b.add_diode("D1", "a", "o", G_ON, G_OFF)
@@ -140,7 +140,7 @@ def _loop_circuit(t_sw, loop):
     b.add_capacitor("C1", "o", "gnd", 1e-12)
     b.add_switch("S", "o", "h", 1e3, G_SW_OFF)
     b.add_resistor("Rh", "h", "gnd", 10.0)
-    b.add_capacitor("C2", "q", "gnd", 1e-12)
+    b.add_capacitor("C2", "q", "gnd", c2)
     b.add_ideal_switch("Q", "o", "q")
     n, ks, kq = b.graph.num_switches, b.switch_index_of("S"), b.switch_index_of("Q")
 
@@ -177,3 +177,34 @@ def test_drop_at_an_edge_that_closes_a_capacitor_loop(lead, loop, integrator):
     # measured within 1.6e-5 relative; the stuck diode read 0.49 relative off
     assert out["trbdf2"].avg("v(o)", ZERO, 2e-3) == pytest.approx(ex.avg("v(o)", ZERO, 2e-3),
                                                                   rel=1e-4)
+
+
+@pytest.mark.parametrize(("c2", "lead", "rtol"), [(1e-11, 5e-6, None), (1e-11, 1e-6, None),
+                                                  (1e-12, 1e-6, 1e-6), (1e-11, 1e-4, 1e-6)])
+@pytest.mark.parametrize("integrator", ["trbdf2", "esdirk43"])
+def test_drop_into_a_larger_capacitor_loop_turns_off(c2, lead, rtol, integrator):
+    """As above with a larger second capacitor or a tight rtol: the band stayed heavy (the diode is
+    already reversed at the first commit after the edge, or a commit inside the ~11 ps recharge
+    read 7.3 A for a 0.5 uA load) and the turn-off was 38-246 us late, the average up to 0.47
+    relative off. The band's restart now takes |s| and goes on while each commit halves the signal.
+    Oracle: dsed."""
+    out = {}
+    for eng in ("dsed", "trbdf2"):
+        b, fn = _loop_circuit(ZERO - lead, True, c2)
+        kw = {}
+        if eng == "trbdf2":
+            kw = ({"integrator": "esdirk43"} if integrator == "esdirk43" else {}) | (
+                {"rtol": rtol} if rtol else {})
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            out[eng] = p.simulate(b, t_end=2.2e-3, engine=eng, switch_fn=fn, **kw)
+    ex = out["dsed"]
+    t_ex = [float(t) for t, k in zip(np.asarray(ex.event_times), list(ex.event_types))
+            if int(k) == 2 and t > ZERO - lead - 1e-9]
+    offs = _offs(out["trbdf2"], ZERO - lead - 1e-9)
+    # a stuck diode is 3.8e-5..2.46e-4 s late; measured within 2.2e-6 s: a diode already reversed
+    # after the edge's recharge is seen at the first commit, up to one step after dsed's instant
+    assert offs and t_ex and abs(offs[0] - t_ex[0]) <= 5e-6
+    # measured within 4.3e-4 relative (the same first step); a stuck diode read 0.02-0.47
+    assert out["trbdf2"].avg("v(o)", ZERO, 2e-3) == pytest.approx(ex.avg("v(o)", ZERO, 2e-3),
+                                                                  rel=2e-3)
