@@ -187,17 +187,18 @@ def test_preflight_warns_once_and_is_greppable():
 
 def test_auto_tie_matches_the_hand_written_one():
     """The tie must be electrically invisible: the whole reason it is
-    1 GΩ and not the 1 µΩ an older tutorial suggested."""
-    auto = _run(isolated_transformer_secondary())
-
-    manual = p.CircuitBuilder()
-    manual.add_voltage_source("Vin", "vin", "gnd", 12.0)
-    manual.add_resistor("Rp", "vin", "p1", 0.1)
-    manual.add_transformer("T1", "p1", "gnd", "s1", "s_gnd",
-                           1e-3, 4e-3, 0.98)
-    manual.add_resistor("Rs", "s1", "s_gnd", 10.0)
-    manual.add_resistor("R_iso", "s1", "gnd", 1e9)
-    hand = _run(manual)
+    1 GΩ and not the 1 µΩ an older tutorial suggested. The hand-written
+    tie goes on the SAME builder after the auto run (simulate leaves the
+    caller's builder as written), so both runs share every other value,
+    bit for bit, also under the ulp fuzz (two builders drew different
+    Rp / Rs perturbations: up to 8 ulps, failing atol 1e-9 on every
+    non-zero seed)."""
+    b = isolated_transformer_secondary()
+    auto = _run(b)
+    assert len(auto.plan.ties) == 1
+    b.add_resistor("R_iso", "s1", "gnd", 1e9)
+    hand = _run(b)
+    assert len(hand.plan.ties) == 0          # the hand-written tie, not a second auto one
 
     np.testing.assert_allclose(np.asarray(auto.states),
                                np.asarray(hand.states),
