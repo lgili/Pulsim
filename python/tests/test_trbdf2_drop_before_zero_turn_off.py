@@ -130,3 +130,50 @@ def test_drop_with_an_output_capacitor_uses_the_settled_light_signal(c1, integra
     # measured within 1.3e-8 s (a trbdf2 cell turns off, on and off again 13 ns apart); a band
     # from the probe alone is microseconds late
     assert offs and abs(offs[-1] - t_off) <= 5e-8
+
+
+def _loop_circuit(t_sw, loop):
+    b = p.CircuitBuilder()
+    b.add_sine_voltage_source("V", "a", "gnd", 0.0, 1.0, 1e3)
+    b.add_diode("D1", "a", "o", G_ON, G_OFF)
+    b.add_resistor("R", "o", "gnd", 1e6)
+    b.add_capacitor("C1", "o", "gnd", 1e-12)
+    b.add_switch("S", "o", "h", 1e3, G_SW_OFF)
+    b.add_resistor("Rh", "h", "gnd", 10.0)
+    b.add_capacitor("C2", "q", "gnd", 1e-12)
+    b.add_ideal_switch("Q", "o", "q")
+    n, ks, kq = b.graph.num_switches, b.switch_index_of("S"), b.switch_index_of("Q")
+
+    def fn(t):
+        m = p.SwitchStateMask(n)
+        m.set(ks, bool(t < t_sw))
+        m.set(kq, bool(loop and t >= t_sw))
+        return m
+
+    return b, fn
+
+
+@pytest.mark.parametrize("lead", [1e-4, 1e-6, 1e-7, 1e-8])
+@pytest.mark.parametrize("loop", [False, True])
+@pytest.mark.parametrize("integrator", ["trbdf2", "esdirk43"])
+def test_drop_at_an_edge_that_closes_a_capacitor_loop(lead, loop, integrator):
+    """The drop's gate edge also closes an ideal switch onto a second 1 pF capacitor: the edge
+    takes the loop-entry path, which returned before the band was noted, so the heavy band was
+    kept and the diode turned off 245 us late (avg v(o) 1.5-2 ms -0.475 V against dsed's
+    -0.318 V). The band is now taken from the loop's right limit. Oracle: dsed."""
+    out = {}
+    for eng in ("dsed", "trbdf2"):
+        b, fn = _loop_circuit(ZERO - lead, loop)
+        kw = {"integrator": "esdirk43"} if eng == "trbdf2" and integrator == "esdirk43" else {}
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            out[eng] = p.simulate(b, t_end=2.2e-3, engine=eng, switch_fn=fn, **kw)
+    ex = out["dsed"]
+    t_ex = [float(t) for t, k in zip(np.asarray(ex.event_times), list(ex.event_types))
+            if int(k) == 2 and t > ZERO - lead - 1e-9]
+    offs = _offs(out["trbdf2"], ZERO - lead - 1e-9)
+    # a late turn-off is ~2.45e-4 s off; measured within 1e-9 s
+    assert offs and t_ex and abs(offs[0] - t_ex[0]) <= T_TOL
+    # measured within 1.6e-5 relative; the stuck diode read 0.49 relative off
+    assert out["trbdf2"].avg("v(o)", ZERO, 2e-3) == pytest.approx(ex.avg("v(o)", ZERO, 2e-3),
+                                                                  rel=1e-4)

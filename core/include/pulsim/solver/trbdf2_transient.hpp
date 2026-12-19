@@ -3320,6 +3320,7 @@ inline SimulationResult run_transient_trbdf2(
     std::function<bool(const SwitchStateMask&, const Vector&)> project_loop_entry;
     Real loop_entry_t = std::numeric_limits<Real>::quiet_NaN();
     SwitchStateMask loop_entry_m = initial_mask;
+    bool loop_rl_ok = false;   // project_loop_entry's last call left its right limit in x_sig
     // A gate edge that changes the mode (ESDIRK43's interpolation test starts there).
     bool ip_e_gate = false;
     auto restart_after_gate_event = [&](bool settled, Real t_gates,
@@ -3353,7 +3354,17 @@ inline SimulationResult run_transient_trbdf2(
         // is recorded here, at the edge (project_loop_entry).
         if (structure.active()
             && !reinit.entering(structure, m_probe, false).empty()) {
-            project_loop_entry(m_probe, x_trial);
+            // the band's scale from the loop's right limit, not the impulse probe: a load
+            // dropped 1 us before the diode's zero at this edge kept the heavy band and the
+            // turn-off was 245 us late (avg v(o) -0.475 V against dsed's -0.318 V)
+            if (project_loop_entry(m_probe, x_trial) && loop_rl_ok && has_diodes) {
+                if (peak_t != t) diodes.note_on_peak(x, !(x_mask == peak_mask) || peak_probe);
+                diodes.note_on_peak(x_sig, true);
+                peak_mask = m_probe;
+                peak_t = t;
+                peak_probe = true;   // the restart's commit restarts the peak
+                peak_probe_t = std::numeric_limits<Real>::quiet_NaN();
+            }
             return;
         }
         // A source edge across a capacitor (0 -> 10 V at 1 us into 1 uF || 1k): the probe
@@ -4150,6 +4161,7 @@ inline SimulationResult run_transient_trbdf2(
     project_loop_entry = [&](const SwitchStateMask& m, const Vector& xp) -> bool {
         // shortcut: a sensitivity run keeps the restart that integrates the jump (the
         // projection's parameter derivatives are not carried), until the tracker takes one
+        loop_rl_ok = false;
         if (sens.on()) return false;
         // Recorded already at this instant under this mode: a diode landing just after an
         // unrelated gate edge takes this path, and the next step's edge probe re-reads the
@@ -4209,6 +4221,7 @@ inline SimulationResult run_transient_trbdf2(
         if (be_solve(m, last_probe_dt, x_rl)) {
             x_sig = x_rl;
             record_right_limit(m, x_sig, true);
+            loop_rl_ok = true;
         }
         return true;
     };
