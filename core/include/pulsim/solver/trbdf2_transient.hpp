@@ -7394,6 +7394,24 @@ inline SimulationResult run_transient_trbdf2(
                                                              Real{1e-4} * h)
                                 && spike_ok(b.sb_raw) && on_spike_ok(b.sb_raw);
                     };
+                    // ESDIRK43's x_g (stage c = 1/2) is a trapezoid of h/2, R = (1+z/4)/(1-z/4):
+                    // across a mode faster than h/4 it reads the decay past its end value (a bridge
+                    // pair's recharge after its turn-on, tau 2 ns, h 14 ns: the stage read the pair's
+                    // current below zero while both step ends carried +0.9 mA; located there, the
+                    // pair turned off at once and v_C missed the recharge, the average 2.6 % low
+                    // against dsed). A crossing seen at that stage only is re-stepped to the stage's
+                    // instant; a re-step on the start's side retakes the step at half length.
+                    if constexpr (kE) {
+                        if (!sdirk && tb < t + h && h_pt > h_lo
+                            && (loc_signal(x_1) > Real{0}) == (sa > Real{0})) {
+                            Real sm = 0;
+                            if (loc_trial(tb, sm) && (sm > Real{0}) == (sa > Real{0})) {
+                                ++st.n_reject;
+                                h = h_pt;
+                                return step::Verdict::Reject;
+                            }
+                        }
+                    }
                     (void)events::illinois(br, 40, loc_skip, loc_trial, loc_moved, loc_done);
                     // A turn-off whose zero lies inside the conditioning floor of the step's
                     // start, bracketed only by an end far past it: the secant fell below the
