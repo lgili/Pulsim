@@ -67,8 +67,9 @@ def test_light_phase_after_heavy_matches_closed_form(g_off, integrator, t_drop):
 
 
 # snapshot before the drop (diode ON at the heavy peak), inside the first light conduction
-# interval, and in a later OFF interval; the resumed run must match the continuous one
-@pytest.mark.parametrize("t_snap", [0.25e-3, 1.3e-3, 1.7e-3])
+# interval, and in a later OFF interval, and exactly at the drop (the mode change); the resumed
+# run must match the continuous one
+@pytest.mark.parametrize("t_snap", [0.25e-3, 1e-3, 1.3e-3, 1.7e-3])
 @pytest.mark.parametrize("integrator", ["trbdf2", "esdirk43"])
 def test_resume_matches_continuous_and_closed_form(integrator, t_snap):
     g_off = 1e-6

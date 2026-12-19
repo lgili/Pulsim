@@ -251,10 +251,12 @@ public:
         /// `note_on_peak`): the largest forward signal v_D - V_f an ON
         /// conductance-form diode was committed at since its turn-on or the
         /// last mode change (`on_max`), published in `on_peak` once a
-        /// committed signal fell below half of it. 0 = none: a fresh diode keeps the
-        /// leakage band until it has shown its scale.
+        /// committed signal fell below half of the largest since its turn-on
+        /// (`on_top`, not restarted by mode changes). 0 = none: a fresh diode
+        /// keeps the leakage band until it has shown its scale.
         Real  on_peak = Real{0};
         Real  on_max = Real{0};
+        Real  on_top = Real{0};
 
         /// The voltage the diode law reads for state `on`: v_a - v_k; for
         /// an ON branch-form diode V_f + i_s (see the constructor).
@@ -279,17 +281,23 @@ public:
     /// trbdf2: records each ON conductance-form diode's forward signal at a
     /// committed state (`DiodeEntry::on_peak`). `mode_changed` (a switch or
     /// diode bit moved since the previous commit) restarts every peak, so
-    /// the band follows what the diode carries in the present topology.
+    /// the band follows what the diode carries in the present topology. A
+    /// published band is never dropped back to the leakage band by a mode
+    /// change: it takes the present signal, or is kept while that is <= 0;
+    /// and "past its peak" is judged against the peak since the turn-on. A
+    /// PWM switch not connected to the diode (100 kHz, edge just before the
+    /// current zero) kept it on until the next edge, 3.5 us late: restarted
+    /// every 5 us, the peak was never fallen below half of, so never published.
     void note_on_peak(const Vector& x, bool mode_changed) noexcept {
         for (auto& d : diodes_) {
-            if (!d.is_on || d.var >= 0) { d.on_peak = d.on_max = Real{0}; continue; }
+            if (!d.is_on || d.var >= 0) { d.on_peak = d.on_max = d.on_top = Real{0}; continue; }
             const Real s = d.law_voltage(x, true) - d.V_f;
             // past its peak: below half of it, which a fall to zero crosses and
             // a turn-on transient does not (a clamp relaxes 9.8e-12 -> 8.0e-12 V)
-            const bool falling = !mode_changed && s < Real{0.5} * d.on_max;
-            if (mode_changed) d.on_peak = Real{0};
+            const bool falling = s < Real{0.5} * d.on_top;
+            d.on_top = std::max(d.on_top, s);
             d.on_max = mode_changed ? std::max(s, Real{0}) : std::max(d.on_max, s);
-            if (falling || d.on_peak > Real{0}) d.on_peak = d.on_max;
+            if ((falling || d.on_peak > Real{0}) && d.on_max > Real{0}) d.on_peak = d.on_max;
         }
     }
 
