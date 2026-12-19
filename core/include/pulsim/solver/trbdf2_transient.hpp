@@ -3669,8 +3669,19 @@ inline SimulationResult run_transient_trbdf2(
             const bool be = (dtp > hp * Real{1.0001} || !(m_probe == x_mask)) && !hs.any()
                             && be_probe_step(m_probe, t, dtp, x_be);
             if (be) x_trial = x_be;
+            // the committed probe's island capacitor slots, as on the slots-from-probe path
+            // below (two interleaved flybacks: the second island at 1.2e7 V common mode on a
+            // 1.2e-14 s probe, its 94 uF output's slot 11.8 A for 2.12 A, vout2 1.3 mV off dsed
+            // after the next step)
+            isl_fix.clear();
+            if (cm_on && !sens.on()) [[unlikely]] edge_island_slots(m_probe, dtp);
             step::commit(history, hs, x_trial, dtp,
                          be ? pwl::TrBdf2Stage::BackwardEuler : pwl::TrBdf2Stage::Trapezoidal);
+            if (!isl_fix.empty()) [[unlikely]] {
+                history.snapshot_into(isl_hv);
+                for (const auto& [k, i_new] : isl_fix) isl_hv[k].i_prev = i_new;
+                history.restore(isl_hv);
+            }
             if (learn_gates) {
                 gate.learn_toggles(diodes.num_gated() > 0 ? switch_fn(t_gates)
                                                           : m_probe, t);
