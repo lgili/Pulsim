@@ -7310,6 +7310,20 @@ inline SimulationResult run_transient_trbdf2(
                             }
                         }
                     }
+                    // ESDIRK43: a turn-on whose secant fell inside the floor (1e-4 h) and that
+                    // the floor end reads far past its threshold is retaken one floor long, so
+                    // the next floor is 1e4 x finer. Landed at the floor, its left-limit row
+                    // was the pre-event mode relaxed for the whole floor: boost_pfc_open_loop's
+                    // floating bridge read ac_n -7.11 V 3.125 ns after a gate edge (a 31 us
+                    // step), dsed's D4 crossing is 15 ps after it and its rows stay near 0 V.
+                    if constexpr (kE) {
+                        if (floor_stop && !turn_off && !on_spike_ok(br.sb_raw)
+                            && dt_floor > Real{64} * h_min) {
+                            ++st.n_reject;
+                            h = dt_floor;
+                            return step::Verdict::Reject;
+                        }
+                    }
                     ta = br.ta;
                     tb = br.tb;
                     sb_raw = br.sb_raw;
