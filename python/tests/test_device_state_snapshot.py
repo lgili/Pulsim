@@ -148,19 +148,53 @@ def test_split_fixed_step_run_is_the_continuous_one_bit_for_bit(t_split, path):
                           np.asarray(full.final_snapshot.dev_state))
 
 
-def test_a_snapshot_without_a_grid_restarts_the_grid_at_its_t():
-    """A 2.0 / version-3 pickle, a hand-built or a variable-step snapshot
-    carries no grid: the resumed grid starts at t_start, as before (within
-    1e-9 of scale of the continuous run, not bit for bit)."""
-    full = _pwl(1e-4)
+def _gridless_resume_err(full, perturb=None):
+    """Per-sample deviation (of each state's scale) of a grid-less resume at 4.2e-5 s from the
+    continuous run, and the mask of the samples in (5e-5, 5e-5 + 2 dt]: the IGBT gate's fall."""
     snap = _pwl(4.2e-5).final_snapshot
     snap.grid_origin = float("nan")
+    if perturb is not None:
+        perturb(snap)
     second = _pwl(1e-4, resume_from=snap)
     i0 = int(np.searchsorted(np.asarray(full.times), snap.t))
     x2 = np.asarray(second.states)
     x_full = np.asarray(full.states)[i0:i0 + len(x2)]
+    t = np.asarray(full.times)[i0:i0 + len(x2)]
     scale = np.abs(x_full).max(axis=0) + 1e-12
-    assert (np.abs(x_full - x2[:len(x_full)]) / scale).max() < 1e-9
+    err = (np.abs(x_full - x2[:len(x_full)]) / scale).max(axis=1)
+    return err, (t > 5e-5) & (t <= 5e-5 + 2 * 2e-8 + 1e-15)
+
+
+def test_a_snapshot_without_a_grid_restarts_the_grid_at_its_t():
+    """A 2.0 / version-3 pickle, a hand-built or a variable-step snapshot
+    carries no grid: the resumed grid starts at t_start, as before (within
+    1e-9 of scale of the continuous run, not bit for bit).
+
+    Within 2 dt after the IGBT gate's fall the bound is 1e-6 of scale. The resumed grid is
+    1.4e-20 s off the continuous one; both runs take the same path (the same restart stages,
+    tail and Lauritzen charges equal to 17 digits at 5.002e-5 s), but the diode crossing
+    located in the step after the edge stops at 5.0024811260652867e-5 s on one run and
+    5.0024811260716605e-5 s on the other (6.4e-17 s, 1.3e-8 of the 4.8e-9 s cut: the
+    locator's own termination), and the restart probe's right limit at that cut moves with
+    V(c)'s slew in the 10 ns ramp: 7e9 V/s x 6.4e-17 s = 4.5e-7 V = 4.47e-9 of the 100 V
+    scale (measured 2026-12-19). With the slew at most 100 V / 1e-8 s, 1e-6 of scale
+    (1e-4 V) allows a stop 1e-14 s apart; the run is 34.7 V from the converged value there
+    (25.389 V, trbdf2 rtol 1e-10 and pwl dt/256) by step error alone."""
+    full = _pwl(1e-4)
+    err, ramp = _gridless_resume_err(full)
+    assert ramp.sum() == 2
+    assert err[~ramp].max() < 1e-9
+    assert err[ramp].max() < 1e-6
+
+    # control: a resume that loses 1e-5 of the IGBT tail charge fails the 1e-9 bound outside
+    # the window (measured 3.8e-9 for a 1e-6 loss)
+    def lose_tail(snap):
+        off, _ = _span(snap, "igbt_tail")
+        state = list(snap.dev_state)
+        state[off] *= 1.0 - 1e-5
+        snap.dev_state = state
+    err, ramp = _gridless_resume_err(full, lose_tail)
+    assert err[~ramp].max() > 1e-9
 
 
 @pytest.mark.parametrize("first_engine,second_engine",
