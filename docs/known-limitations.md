@@ -109,8 +109,7 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
   was located on single SDIRK trials, 0.02–0.04·dt early at τ = dt/5 –
   dt/2.5; now within 3.1e-4·dt). A sub-stepped step keeps every piece as a
   line: its turn-off is an `inner_events` row and its losses are booked per
-  piece (above 1024 pieces, `max_dt_halvings` > 10, the step keeps its ends
-  only). A charge faster than γ²·dt (τ < 0.0858·dt), which the start's
+  piece (at most 1024 pieces per step whatever `max_dt_halvings` asks). A charge faster than γ²·dt (τ < 0.0858·dt), which the start's
   probe reads as a jump, is sub-stepped too when the capacitor's terminals
   carry PWL diodes only and the step (or the split's piece) does not start at a
   time event (a gate edge, a source jump; a pulse ramp's corner is none) or a located diode crossing (it was a `capacitor_loop` record at t = 0 with no
@@ -1282,9 +1281,7 @@ average output 2.3e-4 / 2.8e-4 off the oracle against 1.9e-6 today):
 | 7 | 1.21 % | 0.54 % | 0.22 % | 1.04 % | 162,363 / 57,162 |
 | 8 | 0.25 % | 0.11 % | 0.09 % | 0.19 % | 273,871 / 100,679 |
 
-Set `max_dt_halvings = 8` where per-edge energy on short ramps matters. Values of 11 and above
-keep only each step's ends (a MOSFET leg booked E_off 1.03e-7 J against 3.60e-7 J at 12): do not
-use them here. The same leg with a PWL diode stays within +0.50 % at the default. An
+Set `max_dt_halvings = 8` where per-edge energy on short ramps matters. Values of 11 and above give the pieces of 10 (1024). The same leg with a PWL diode stays within +0.50 % at the default. An
 `add_power_mosfet` with `fq_device=True` (external law) gets no sub-steps. Measured 2026-12-18
 and 2026-12-19.
 
@@ -1300,13 +1297,10 @@ so samples read 10.7 / 40.8 V (8.4 / 8.6 ms) and 30.8 / 60.8 V (25.2 / 25.4 ms) 
 physical OFF root. The same on `pwl`, `trbdf2`, every dt, and 3.1.0. No warning fires. The
 device is refused unless `allow_non_passive=True`. Measured 2026-12-19.
 
-## trbdf2: a diode's turn-off waits for g_off x 1 V of reverse current
+## trbdf2 diode bridge: one extra diode event on some round-off draws
 
-On `trbdf2` an ON diode is held until its reverse current reaches about `g_off` x 1 V, an
-absolute band. With a load so light that the reverse current never gets there (`g_off` x R >= 1)
-the diode never turns off: `g_off = 1e-6` S into 1 Mohm reads 0 V where the half-wave closed
-form is 0.159 V; `g_off = 1e-3` S into 1 kohm reads 0.0405 V. Predicted and measured turn-off
-times agree within 2 us at R = 250, 500, 1 k and 100 k ohm. Circuits carrying amperes are not
-affected; `pwl` is right everywhere. The same in 3.1.0 (at rtol 1e-8; at the default it turns
-off on round-off). A diode bridge shows the same band as one late turn-off of a series pair
-(the output matches `dsed` to 1e-6 V). Open defect, cure planned. Measured 2026-12-19.
+On the light-load diode bridge of the counter gate, round-off decides which diode of a series
+pair turns off first, and the other is then held until its leakage reaches the turn-off band:
+one more diode event (20 for 19) on 2 of 61 one-ulp draws of the component values (8 of 61
+before the band was capped at 1e-3 of the diode's own peak forward signal). The output matches
+`dsed` to 1e-6 V on those draws. Measured 2026-12-19.

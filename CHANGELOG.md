@@ -6,6 +6,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed (wave 39)
+
+- `trbdf2` (both integrators): a leaky diode feeding a light load turns off at its current zero. Its turn-off band held it until the reverse current reached about `g_off` x 1 V, an absolute current, so with `g_off` x R >= 1 it never turned off (half-wave rectifier, `g_off` 1e-6 S into 1 Mohm: 0 V average against the closed form's 0.159 V; the same in 3.1.0). The band is capped at 1e-3 of the diode's own peak forward signal; diodes carrying amperes keep their band. Over `g_off` 1e-3..1e-9 S and R 250 ohm..1 Mohm the average is within 1.3e-5 of the closed form (20 of 32 cells were wrong, up to 100 %). `pwl` and `dsed` are unchanged; no reference reading moved.
+- `pwl`: the built-in Lauritzen diode and its external twin agree to 3.6e-12 of scale from the first sample (was 8.86e-9): the restart probe carries the diode's and the IGBT tail's rebuilt charge over its restore.
+- `pwl`: `max_dt_halvings` of 11 or more no longer loses a sub-stepped step's switching energy. The restart rule's sub-steps stop at 1024 pieces per step (the dt-retry ladder keeps its own depth); before, past 1024 pieces the step booked its losses from its end points only, and a gate-ramp cut lost all of its energy. The default is 6.
+
 ### Fixed (wave 37)
 - `engine='trbdf2'` (both integrators): at a diode turn-off whose state just after the event differs from the solver's probe (a DCM converter's switch node), the in-loop `Recorder` receives the stored right limit, with capacitor currents that close KCL there. DCM buck, window 0.5-1 ms: window average of v(sw) 16.5403 -> 16.6684 V (`dsed` 16.6683 V), window max 24.0019 -> 24.0000 V on a 24 V rail, window average of i(C) -0.3135 -> -0.4216 A (`pwl` -0.4216 A).
 - `steady_state_stats(res, name, ...)`: on results that store each step's interval mean (`engine='dsed'`, `esdirk43`) the `mean` is `res.avg`, as `rms` already was. It integrated the straight line through the two-limit trace: a 230 V bridge diode's mean current read 2.6e-5 high against the capacitor's charge balance (now 9.3e-9). Results without interval means give the same numbers bit for bit.
