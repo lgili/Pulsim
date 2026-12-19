@@ -23,11 +23,11 @@ W = 2 * np.pi * 1e5
 A = 1.001
 
 
-def _circuit():
+def _circuit(c=10e-9):
     b = p.CircuitBuilder()
     b.add_sine_current_source("I1", "a", "gnd", 1.0, A, 1e5)
     b.add_diode("D", "a", "gnd", form="branch", R_on=0.0, g_off=1e-9)
-    b.add_capacitor("CD", "a", "gnd", 10e-9, 0.0)
+    b.add_capacitor("CD", "a", "gnd", c, 0.0)
     return b
 
 
@@ -51,6 +51,26 @@ def test_a_sine_current_into_one_ideal_diode_runs_on_the_analytic_crossings(t_en
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         r = p.simulate(_circuit(), t_end, engine="exact")
+    _check_crossings(r, t_end)
+
+
+@pytest.mark.parametrize("k", range(-8, 9))
+def test_every_one_ulp_value_of_c_runs_on_the_analytic_crossings(k):
+    """C = 10 nF + k ulp, k = -8..8. A one-interval step from the turn-off instant read the
+    diode voltage +8.9e-16 V (inside its band B = 3.8e-14 V, on the event side) at its start
+    and +5.1 V at its end: the turn-on between them was skipped by the last-fired rule (the
+    zero-length re-fire exclusion) and the run was refused later ("OFF while forward-biased").
+    Before: 3 of these 17 refused (5 before the projector refinement), and
+    13 of 61 fuzz draws of the 2 ms test above. The crossings are C-independent up to
+    k ulp (rel 1e-15), far inside the 1e-6 match."""
+    t_end = 2e-3
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(_circuit(10e-9 + k * float(np.spacing(10e-9))), t_end, engine="exact")
+    _check_crossings(r, t_end)
+
+
+def _check_crossings(r, t_end):
     ev = np.asarray(r.event_times)
     ref = _crossings(t_end)
     assert len(ref) == round(2 * t_end / 1e-5)

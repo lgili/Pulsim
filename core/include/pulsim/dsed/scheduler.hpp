@@ -1897,17 +1897,27 @@ private:
             // step lost it whenever it fell inside that step (test_mode_passivity: D1
             // leaves the band 5.84 us after the 5.981 ms tie; lost on >= 10 us steps).
             bool drift_only = false;
-            if (dio && ga == Real{0}) {
+            const bool just_fired = static_cast<int>(ip) == last_fired_index_ && t0 == last_fired_t_;
+            // A value inside B (not zero) that just fired here: the last-fired rule below skips
+            // its drift branch (the zero-length re-fire). When the ladder reads it going to the
+            // admissible side first, a crossing back later in the step is a new event: scan from
+            // the deciding rung, as for a zero start (a one-interval step from an ideal diode's
+            // turn-off read +8.9e-16 V, B = 3.8e-14 V, then +5.1 V at its end: the turn-on between
+            // was lost; 1 of 17 one-ulp values of C refused). Read event-side (a re-fire's drift),
+            // or undecided, the step runs as before.
+            const bool jf_band = dio && ga != Real{0} && just_fired
+                && std::abs(ga) <= bound_at(t0, x0);
+            if (dio && (ga == Real{0} || jf_band)) {
                 Real dj = Real{0};
-                const int sg = static_cast<int>(ip) == last_fired_index_ && t0 == last_fired_t_
+                const int sg = ga == Real{0} && just_fired
                     ? -s
                     : ladder_sign_(t0, x0, *dio, decision_cap_(t0),
                         [&](Real tau, const Vector& xx) {
                             ++result.n_predicate_evals;
                             return p.value(tau, xx);
                         }, dj);
-                if (sg == -s) drift_only = true;
-                else {
+                if (sg == -s) drift_only = ga == Real{0};
+                else if (ga == Real{0} || sg == s) {
                     // the deciding rung, or the cap when undecided (nothing
                     // distinguishable from zero before it)
                     const Real tstart = t0 + dj;
