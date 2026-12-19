@@ -140,9 +140,20 @@ def test_a_diode_entry_beside_an_unrelated_gate_edge_is_a_record_too(off):
     assert i.min() >= -1e-6 and i.max() <= 2.1
     recs = [q for q in r.reinit_records if q.kind == "capacitor_loop"]
     assert len(recs) == len(rec0)
+    # each record moves the charge C·V_th (the OFF diode reaches V_th = 1 mV, then holds 0 V;
+    # closed form). The record reads C·v at its located instant, so its error is the crossing's
+    # location: the OFF diode's held band 1e-8·(1 + V_th + |v|) V, plus the source current
+    # i = 1 + A sin(wt) times the 1e-12 s the times are held to above (3.18e-3 A at the
+    # periodic crossings: 3.2e-4 of C·V_th). Measured: 3e-6 .. 2.1e-5 without the edge, up to
+    # 1.18e-4 (esdirk43, the records after the edge, 3.5e-13 s late) with it; the old
+    # with-vs-without rel 1e-6 was never met (it passed through approx's abs=1e-12)
+    from test_exact_simple_diode_start import A, C, W  # noqa: PLC0415
     for q, q0 in zip(recs, rec0):
         assert abs(q.t - q0.t) <= 1e-12
-        assert q.lambda_ == pytest.approx(q0.lambda_, rel=1e-6)
+        band = C * 1e-8 * (1 + 2e-3) + abs(1 + A * np.sin(W * q.t)) * 1e-12
+        assert abs(q.lambda_) == pytest.approx(C * 1e-3, rel=0, abs=band)
+        # control: past the first (1 A) entry the band stays a fraction of the record
+        assert q.t < 1e-9 or band < 4e-4 * C * 1e-3
 
 
 def test_a_source_in_the_loop_counts_as_an_impulse_path():
