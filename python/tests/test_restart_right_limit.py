@@ -71,9 +71,15 @@ def test_a_closing_records_one_right_limit_and_the_state_is_continuous(split):
     # (2.0, 2.5] us, a tie, taken at the end: 2.5 us. The split lands it at T_E
     # (an inner event, not a sample)
     v, tv, k = _limits(r)
-    assert tv[k] == pytest.approx([T_E if split else 2.5e-6], rel=1e-12)
-    vc, va = np.asarray(v.v("c")), np.asarray(v.v("a"))
     (j,) = k
+    if split:
+        # an opaque switch_fn is bisected until the bracket is <= dt·split_snap (1e-6) and
+        # the edge taken at its upper end: T_E <= t <= T_E + 5e-13 s (measured 4.77e-13 =
+        # dt/2^20 late; rel 1e-12 passed only through approx's abs=1e-12)
+        assert T_E <= tv[j] <= T_E + DT * 1e-6
+    else:
+        assert tv[j] == pytest.approx(2.5e-6, rel=1e-12, abs=0)   # the grid point, its sum's round-off
+    vc, va = np.asarray(v.v("c")), np.asarray(v.v("a"))
     assert vc[j] == 0.0
     assert abs(vc[j + 1] - vc[j]) <= 1e-12 * 10.0
     assert va[j] == 0.0 and va[j + 1] == pytest.approx(10.0, rel=1e-12)
