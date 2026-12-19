@@ -1218,14 +1218,14 @@ re-verified for this page. Its 2.0 engine section covers the
 The library follow-ups are tracked in
 `openspec/changes/add-ai-usage-guide/tasks.md`, section 12.
 
-## In-loop Recorder window statistics at a stored right limit (trbdf2 / esdirk43)
+## `res.avg` of a DCM switch node on plain trbdf2
 
-The in-loop `Recorder` computes its window and period statistics in C++ while the run goes and
-copies the probe row into the window start at an event instant, not the stored right limit
-that `result.events` now reports. On the DCM buck of `test_pwl_dcm_turn_off_right_limit` the
-window average of v(sw) reads 16.540315 V against `res.avg` 16.665883 V (-0.75 %), and a window
-max on its RL = 100 case reads 24.0019 V on a 24 V rail. `res.avg`, `res.minmax` and the loss
-summary are right; use them for these readings. Measured 2026-12-18.
+On plain `trbdf2`, `res.avg` of a DCM converter's switch node reads 1.5e-4 low against `dsed`
+(16.6659 V against 16.6683 V on the buck of `test_pwl_dcm_turn_off_right_limit`): the stored
+row just after each diode turn-off is the solver's probe. The in-loop `Recorder` receives the
+stored right limit since [Unreleased], so its window average is the closer reading there
+(16.668373 V, 2.4e-6 from `dsed`). Not re-measured: `keep='times'` and `period=` Recorder
+statistics. Measured 2026-12-18.
 
 ## esdirk43 light-load bridge: a missed early recharge (1 mV droop)
 
@@ -1257,14 +1257,19 @@ impulse-energy warning says so. Add the reset path, clamp or snubber, or read lo
 - `dsed` on `active_clamp_forward` refuses on 20 of 61 round-off draws
   (`DiodeModeInconsistentError`, D_fw ON at -11.5 mA at 0.639 ms); nominal values run.
 
-## pwl gate ramps of 2-3 steps beside a Shockley freewheel diode
+## pwl gate ramps beside a Shockley freewheel diode
 
-On `pwl` with a Shockley freewheel diode, a gate ramp of 2-3 steps reads E_off / E_on up to
-3.3 % low on a level-1 MOSFET, and an IGBT ramp of 4-8 steps reads E_on about 1.1 % low, at
-the default `max_dt_halvings = 6` (oracle: `trbdf2` rtol 1e-8, half-bridge leg 100 V / 10 A,
-dt 10 ns). The residual is the sub-step cap's: `max_dt_halvings = 8` reads within 0.25 %.
-Longer ramps are within 0.25 % at the default. An `add_power_mosfet` with `fq_device=True`
-(external law) gets no sub-steps. Measured 2026-12-18.
+On `pwl` with a Shockley freewheel diode, per-edge switching energies are within about 1 % for
+most ramps and up to 3.3 % off for the shortest, at the default `max_dt_halvings = 6`. Oracle:
+`trbdf2` at rtol 1e-8 (rtol 1e-10 agrees to 0.04 %, and `pwl` at dt/4 converges onto it),
+half-bridge leg 100 V / 10 A, dt 10 ns, windows ending on the grid. Measured 2026-12-18 and,
+independently, 2026-12-19: level-1 MOSFET, 2-step ramp E_off -3.3 %, 3 steps E_on -2.3 %,
+4 steps E_off +0.98 %, 8 steps E_on -0.31 %; IGBT with V_T 12, 8 steps E_on -2.16 % /
+E_off -0.75 %, 16 steps E_on -1.04 %; default IGBT, 8 steps E_off -0.73 %. The same leg with a
+PWL diode stays within +0.50 %. `max_dt_halvings = 8` tightens the short ramps (0.25 % on the
+first set of cases). The sub-steps cost 2.3-3.4x the Newton iterations of 3.1.0 on a 12 -> 34 V
+boost (whose average output error fell from 7.7 mV to 0.06 mV). An `add_power_mosfet` with
+`fq_device=True` (external law) gets no sub-steps.
 
 ## `steady_state_stats` on `dsed`: the line between rows
 
