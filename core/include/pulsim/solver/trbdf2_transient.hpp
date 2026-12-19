@@ -3323,6 +3323,72 @@ inline SimulationResult run_transient_trbdf2(
     bool loop_rl_ok = false;   // project_loop_entry's last call left its right limit in x_sig
     // A gate edge that changes the mode (ESDIRK43's interpolation test starts there).
     bool ip_e_gate = false;
+    // edge_island_slots: (entry, slot) of each island capacitor whose edge slot is re-read
+    // from a longer probe (restart_after_gate_event, below); empty: none
+    std::vector<std::pair<Size, Real>> isl_fix;
+    std::vector<pwl::HistoryEntry> isl_hv;
+    Vector x_isl;
+    auto edge_island_slots = [&](const SwitchStateMask& m, Real dtp) PULSIM_STEP_DRIVER {
+        constexpr Real kEps = std::numeric_limits<Real>::epsilon();
+        auto noisy = [&](const pwl::HistoryEntry& e, const Vector& xv, Real dt) {
+            const Real mag = std::max(std::abs(stamping::read_node_voltage(xv, e.from)),
+                                      std::abs(stamping::read_node_voltage(xv, e.to)));
+            return Real{8} * kEps * mag * Real{2} * e.C_or_L / dt
+                   > opts.rtol * std::abs(e.i_prev) + opts.atol;
+        };
+        bool any = false;
+        for (const auto& e : entries) {
+            any = any || (e.kind == pwl::DevicePool::StoredKind::Capacitor && noisy(e, x_trial, dtp));
+        }
+        if (!any) return;
+        const Real dtp_keep = last_probe_dt, learned_keep = h_probe_learned;
+        const bool ok_keep = last_probe_ok;
+        const pwl::NewtonRoundoffAcceptance ro_keep = newton_roundoff;
+        const Size ro_n = ro_accepts, retries = n_probe_newton_retries;
+        const Real ro_w = ro_omega_max;
+        const Index ro_r = ro_row;
+        const bool err_keep = !newton_last_error.empty();
+        if (err_keep) newton_last_error_box[1] = newton_last_error;
+        const pwl::StepCtx ctx_keep = step_ctx;
+        const Real d_cap = std::min(span_ref * Real{1e-6}, Real{0.01} * h_max);
+        Real d = dtp;
+        bool clean = false;
+        while (!clean && d * Real{100} <= d_cap) {
+            d *= Real{100};
+            x_isl = x_trial;
+            bool ok = false;
+            try {
+                ok = probe_solve(m, t, d, x_isl) && x_isl.allFinite();
+                d = last_probe_dt;
+            } catch (const std::runtime_error&) {
+                ok = false;
+            }
+            if (!ok) break;
+            clean = true;
+            for (const auto& e : entries) {
+                clean = clean && !(e.kind == pwl::DevicePool::StoredKind::Capacitor
+                                   && noisy(e, x_isl, d));
+            }
+        }
+        last_probe_dt = dtp_keep;
+        h_probe_learned = learned_keep;
+        last_probe_ok = ok_keep;
+        newton_roundoff = ro_keep;
+        ro_accepts = ro_n;
+        n_probe_newton_retries = retries;
+        ro_omega_max = ro_w;
+        ro_row = ro_r;
+        if (err_keep) newton_last_error = newton_last_error_box[1]; else newton_last_error.clear();
+        step_ctx = ctx_keep;
+        if (!clean) return;
+        for (Size k = 0; k < entries.size(); ++k) {
+            const auto& e = entries[k];
+            if (e.kind != pwl::DevicePool::StoredKind::Capacitor || !noisy(e, x_trial, dtp)) continue;
+            const Real v_p = stamping::read_node_voltage(x_isl, e.from)
+                             - stamping::read_node_voltage(x_isl, e.to);
+            isl_fix.emplace_back(k, Real{2} * e.C_or_L / d * (v_p - e.v_prev) - e.i_prev);
+        }
+    };
     auto restart_after_gate_event = [&](bool settled, Real t_gates,
                                         Real hp, bool commit) {
         edge_layer_t1 = -std::numeric_limits<Real>::infinity();   // every path: no layer yet
@@ -3669,7 +3735,22 @@ inline SimulationResult run_transient_trbdf2(
             sens_stage(0, step::psi_trapezoidal(dtp), m_probe, dtp, x_trial, t_plus);
             sens.adopt_stage_slots();
         }
+        // A floating island's probe sits at the solve's round-off common mode (eps·C/(h·g): the
+        // flyback's secondary, 47 uF on a 1 MOhm tie, at 1.07e5 V on a 2 fs probe), so a
+        // capacitor's voltage in it is a difference of two 1e5 V values, good to ~1e-11 V, and its
+        // slot 2C/h·dv is off by amperes (Cout 1.138 A for 0.376 A: the next 153 ns step moved
+        // vout 0.88 mV against dsed). Such a capacitor's slot is read from a probe retaken
+        // longer until that noise (it falls as 1/h^2) is below its tolerance; the edge's rows,
+        // its other slots and its sample keep the short probe. (A probe with the island
+        // correction at every solve, cm_u, has its own rule in probe_solve.)
+        isl_fix.clear();
+        if (lin && cm_on && !sens.on()) [[unlikely]] edge_island_slots(m_probe, dtp);
         history.refresh_derivatives(x_trial, dtp);
+        if (!isl_fix.empty()) [[unlikely]] {
+            history.snapshot_into(isl_hv);
+            for (const auto& [k, i_new] : isl_fix) isl_hv[k].i_prev = i_new;
+            history.restore(isl_hv);
+        }
         if (lt) lt->slots_rewritten();
         hs.refresh_derivatives(x_trial, dtp);
         if (lin) {
