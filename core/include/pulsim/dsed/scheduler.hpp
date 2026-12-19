@@ -1921,15 +1921,21 @@ private:
                     // the deciding rung, or the cap when undecided (nothing
                     // distinguishable from zero before it)
                     const Real tstart = t0 + dj;
-                    if (!(tstart < t_at(n_scan))) continue;
-                    // the first scan point past the deciding rung
-                    Size k0 = 0;
-                    while (k0 + 1 < n_scan && !(t_at(k0 + 1) > tstart)) ++k0;
-                    advance_(t0, x0, tstart - t0, x_tmp_);
-                    ++result.n_predicate_evals;
-                    ga = p.value(tstart, x_tmp_);
-                    ta0 = tstart;
-                    scan_from = k0;
+                    if (tstart < t_at(n_scan)) {
+                        // the first scan point past the deciding rung
+                        Size k0 = 0;
+                        while (k0 + 1 < n_scan && !(t_at(k0 + 1) > tstart)) ++k0;
+                        advance_(t0, x0, tstart - t0, x_tmp_);
+                        ++result.n_predicate_evals;
+                        ga = p.value(tstart, x_tmp_);
+                        ta0 = tstart;
+                        scan_from = k0;
+                    } else if (ga == Real{0}) {
+                        continue;
+                    }
+                    // (a just-fired value inside B whose rung lies past the step: the step
+                    // runs as before; the ladder's scale is over the decision cap, not the
+                    // step, so a crossing inside the step may still be significant to it)
                 }
             } else if (ga == Real{0}) {
                 const Real d = std::min(zero_probe_dt_(h),
