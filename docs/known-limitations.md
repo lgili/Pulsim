@@ -1331,8 +1331,10 @@ after `dsed`'s instant, with the half-cycle average up to 4.5e-3 off (half-wave 
 [Unreleased] the same cases were up to 246 us late. Also measured, and the same before and
 after:
 
-- 100 pF switched in 100 us before the zero: the diode turns off 1 ns after the edge and back
-  on 10 ns later (`dsed` has no such pair); the average is 1.7e-5 off.
+- 100 pF switched in 100 us before the zero: the diode turns off 1 to 2 ps after the edge and
+  back on 9 to 18 ps later (`dsed` has no such pair; `esdirk43` at `rtol=1e-6` has two); the
+  average is 1.7e-5 off. On `trbdf2` at `rtol=1e-6` no turn-off event is recorded at all,
+  with the same average.
 - 10 pF, 10 ns before the zero, `esdirk43`, `rtol=1e-6`: no turn-off event is recorded,
   although the average is right (2.6e-6).
 - A run resumed from a snapshot taken 1 to 10 ns after such an edge (1 pF + 1 pF, 1 us before

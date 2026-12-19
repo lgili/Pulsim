@@ -15,7 +15,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   late (average 46 % off) at a 5 or 10 us lead, 38-59 us at 1 us, and 246 us for 1 pF + 1 pF
   at `rtol=1e-6`. Over a sweep of 96 cases (second capacitor 1/3/10/100 pF, leads 1e-4 to
   1e-8 s, both integrators, default `rtol` and 1e-6) the turn-off is now within 2.2 us of
-  `dsed` and the 1.5-2 ms average within 4.5e-3 relative. After a mode change the turn-off
+  `dsed` (two cases record no turn-off event, as before) and the 1.5-2 ms average within 4.5e-3 relative. After a mode change the turn-off
   band now restarts at the size of the present signal, also when the diode is already
   reversed, and keeps restarting while the signal halves at each step. Steps and rejections on
   the four reference circuits measured are identical. What is left is in
