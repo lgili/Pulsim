@@ -190,17 +190,27 @@ TEST_CASE("The recovered answer is the right one",
         }
         return vout(0.5 * (lo + hi));
     };
-    const Real t_retry = coarse.dt_retries.front().t;
-    Size n_checked = 0;
-    for (Size k = 0; k < coarse.num_steps(); ++k) {
-        const Real tk = coarse.times[k];
+    // Its own run to t_end 25 ms (as the Python twin, test_hostile_circuits): past the 8.8 ms
+    // retry it covers the negative half-cycle (off) and the next positive one (conducting); it
+    // stops before the 25 ms turn-off, which lands on another root of the non-passive law
+    // (30.8 / 60.8 V off at 25.2 / 25.4 ms). rect_options' 17 ms left 2 conducting samples.
+    auto b_long = retry_subject();
+    auto opts_long = rect_options(2e-4);
+    opts_long.t_end = 2.5e-2;
+    const auto lng = run(b_long, opts_long);
+    REQUIRE_FALSE(lng.dt_retries.empty());
+    const Real t_retry = lng.dt_retries.front().t;
+    Size n_on = 0, n_off = 0;
+    for (Size k = 0; k < lng.num_steps(); ++k) {
+        const Real tk = lng.times[k];
         const Real vs = 400.0 * std::sin(2.0 * 3.14159265358979323846 * 60.0 * tk);
         if (tk < t_retry || std::abs(vs) < 5.0) continue;
         INFO("t " << tk);
-        REQUIRE(coarse.states[k][vout] == Approx(oracle(vs)).margin(1e-6));
-        ++n_checked;
+        REQUIRE(lng.states[k][vout] == Approx(oracle(vs)).margin(1e-6));
+        ++(vs > 0 ? n_on : n_off);
     }
-    REQUIRE(n_checked > 30);
+    REQUIRE(n_on > 30);
+    REQUIRE(n_off > 30);
 }
 
 TEST_CASE("A run that needs no retry pays nothing and records none",
