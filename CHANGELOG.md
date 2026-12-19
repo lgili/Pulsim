@@ -19,11 +19,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   output capacitor no longer delays the turn-off after such a drop (it was 2.06 / 41.7 us late;
   it is now at `dsed`'s instant).
 - `trbdf2` / `integrator="esdirk43"`: a run resumed from `final_snapshot` now turns a diode off
-  at the same instant as the continuous run, within 1.1e-10 s. Before, a snapshot taken shortly
-  before a light-load diode's current zero resumed with a late turn-off (2.46e-6 s beside a
-  20.3 kHz switch, a whole half-cycle with no switch nearby). The snapshot now holds each
-  diode's turn-off band (a new pickle field). Snapshots pickled by older versions still load;
-  a resume from such a snapshot keeps the old error.
+  at the same instant as the continuous run, within 1.1e-10 s. Before, a snapshot taken within
+  about 1 us of a light-load diode's current zero resumed with a late turn-off, up to a whole
+  half-cycle (1.0 ms at 1 kHz). The snapshot now holds each diode's turn-off band (a new pickle
+  field). Snapshots pickled by older versions still load; a resume from such a snapshot keeps
+  the old error. A snapshot pickled by this version is refused by older versions.
 
 ### Fixed (wave 41, variable step)
 

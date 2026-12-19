@@ -1335,8 +1335,9 @@ On `trbdf2` and `integrator='esdirk43'`, when the gate edge that drops a load al
 ideal switch across two capacitors (a capacitor loop), a drop shortly before a diode's
 current zero turns the diode off late. Half-wave rectifier (1 V, 1 kHz, g_off 1e-6 S into
 1 MOhm, 1 pF at the output, a 10 Ohm load dropped while an ideal switch connects a second
-1 pF): the turn-off is 245 us late and avg v(o) over 1.5-2 ms reads -0.475 V against
-`dsed`'s -0.318 V. Without the capacitor loop the same drop is right. Workaround:
+1 pF), drop 1 us before the 1.5 ms zero: the turn-off is 245 us late and avg v(o) over
+1.5-2 ms reads -0.475 V against `dsed`'s -0.318 V. Drops 10 us or 100 us before the zero are
+right, and so is the same drop without the capacitor loop. Workaround:
 `engine='dsed'` or `engine='pwl'`. Open defect. Measured 2026-12-19.
 
 ## trbdf2: more step rejections on diodes carrying nanoamperes
