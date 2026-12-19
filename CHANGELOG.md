@@ -6,6 +6,25 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed (wave 42, variable step)
+
+- `trbdf2` / `integrator="esdirk43"`: a diode now turns off at its current zero when a load is
+  switched off just before that zero. Before, the diode stayed on for the whole next half-cycle.
+  Half-wave rectifier (g_off 1e-6 S into 1 MOhm), 10 Ohm load dropped 1 us or 100 ns before the
+  1.5 ms zero: the turn-off was at 2.5 ms instead of 1.5 ms, and the 1.5-2 ms average was
+  -0.6366 V against the closed form's -0.3183 V. Beside an unconnected 100.3 / 20.3 kHz switch
+  the turn-off was late until that switch's next edge. Now, for drops 10 ns to 100 us before the
+  zero, with or without the switch, on both integrators: the turn-off is at most 1.4e-10 s late
+  and the average is within 1.6e-5 (trbdf2) / 1e-9 (esdirk43) of the closed form. A 1 pF / 10 pF
+  output capacitor no longer delays the turn-off after such a drop (it was 2.06 / 41.7 us late;
+  it is now at `dsed`'s instant).
+- `trbdf2` / `integrator="esdirk43"`: a run resumed from `final_snapshot` now turns a diode off
+  at the same instant as the continuous run, within 1.1e-10 s. Before, a snapshot taken shortly
+  before a light-load diode's current zero resumed with a late turn-off (2.46e-6 s beside a
+  20.3 kHz switch, a whole half-cycle with no switch nearby). The snapshot now holds each
+  diode's turn-off band (a new pickle field). Snapshots pickled by older versions still load;
+  a resume from such a snapshot keeps the old error.
+
 ### Fixed (wave 41, variable step)
 
 - `trbdf2` / `integrator="esdirk43"`: a switch not connected to a light-load diode no longer

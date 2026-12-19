@@ -1317,33 +1317,27 @@ matched `dsed` to 1e-6 V on the draws checked before; not re-checked on these.
 On a flyback under few-ulp draws of the component values, a gate edge can store a
 femtosecond-long row followed by one accepted step whose error is several times the
 tolerance: 0.88 mV on vout against `dsed` for one 153 ns step (the offset before it was
-1.25e-4 V). `rtol=1e-6` or tighter avoids it. The cause is in the restart after a gate edge
-and is not yet fixed. Measured 2026-12-19.
+1.25e-4 V). `rtol=1e-6` or tighter avoids it. The cause is in the restart after a gate edge:
+the 2 fs probe solve leaves the output capacitor's stored current at 1.138 A against a true
+0.376 A, and the next step integrates that error. Not yet fixed. Measured 2026-12-19.
 
-## trbdf2: a run resumed just before a diode's current zero turns off late
+## trbdf2: a snapshot pickled by an older version resumes late near a current zero
 
-A run resumed from a snapshot taken shortly before a light-load diode's current zero turns
-the diode off late, because the snapshot does not hold the diode's turn-off band. Half-wave
-rectifier (1 V, 1 kHz, g_off 1e-6 S into 1 MOhm), snapshot 1 us or 100 ns before the 1.5 ms
-zero, `trbdf2` and `integrator='esdirk43'` alike: with an unrelated 20.3 kHz switch in the
-circuit the diode turns off 2.46e-6 s late, at that switch's next edge; with the switch idle it
-stays on until the next zero, 1.0 ms late. The continuous run turns off 4e-10 to 6.2e-10 s
-after the zero, and a snapshot 22 us or more before the zero resumes to within 4e-10 s. (The
-5e-7 s given here before was not reproduced on this circuit.) Resume away from the current
-zero. Measured 2026-12-19.
+Snapshots taken on this version hold each diode's turn-off band, and a resumed run turns the
+diode off within 1.1e-10 s of the continuous run. A snapshot pickled by an older version still
+loads but has no band: taken shortly before a light-load diode's current zero, it resumes with
+a late turn-off (up to a whole half-cycle, 1.0 ms at 1 kHz). Take the snapshot again on this
+version, or resume away from the current zero. Measured 2026-12-19.
 
-## trbdf2: a load dropped just before a diode's current zero keeps the diode on
+## trbdf2: a load drop whose edge also closes a capacitor loop turns the diode off late
 
-On `trbdf2` and `integrator='esdirk43'`, a load switched off within about 1 us before a
-diode's current zero keeps the diode conducting through the whole next half-cycle. Half-wave
-rectifier (1 V, 1 kHz, g_off 1e-6 S into 1 MOhm, a 10 Ohm load switched off) with the load
-dropped 1 us or 100 ns before the 1.5 ms zero: the diode turns off at 2.5 ms instead of
-1.5 ms, and avg v(o) over 1.5-2 ms reads -0.6366 V against the closed form -0.3183 V (the OFF
-divider: half the source). A drop 10 us or more before the zero is right. `engine='dsed'`
-and `engine='pwl'` (dt 1e-7) read -0.3183 V in every case; 3.1.0 did not turn the diode off
-after 1.3 ms in any of these cases (with drops 10 us and 100 us before the zero too).
-Workaround: `engine='dsed'` or `engine='pwl'` for such a load step. Open defect. Measured
-2026-12-19.
+On `trbdf2` and `integrator='esdirk43'`, when the gate edge that drops a load also closes an
+ideal switch across two capacitors (a capacitor loop), a drop shortly before a diode's
+current zero turns the diode off late. Half-wave rectifier (1 V, 1 kHz, g_off 1e-6 S into
+1 MOhm, 1 pF at the output, a 10 Ohm load dropped while an ideal switch connects a second
+1 pF): the turn-off is 245 us late and avg v(o) over 1.5-2 ms reads -0.475 V against
+`dsed`'s -0.318 V. Without the capacitor loop the same drop is right. Workaround:
+`engine='dsed'` or `engine='pwl'`. Open defect. Measured 2026-12-19.
 
 ## trbdf2: more step rejections on diodes carrying nanoamperes
 
