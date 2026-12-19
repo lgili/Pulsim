@@ -473,9 +473,15 @@ passes with its mark removed, or the owner accepts it and the acceptance is a
     (a redesign), so this stays open as a performance limitation (`docs/known-limitations.md`);
     the counter cell stays skipped with the new numbers.
   - Accepted (decided 2026-12-10 by the maintainer under the owner's delegation of 2026-12-10): 26-29 s for the 500-section RC ladder on the exact engine, documented in `docs/known-limitations.md` ("On default options: the exact engine on large linear circuits"); the counter cell stays skipped
-- [ ] 9.6 F-Y-5 (restart rule, branch-form switches, opt-in): the charge of a capacitor island
+- [x] 9.6 F-Y-5 (restart rule, branch-form switches, opt-in): the charge of a capacitor island
   over a jump step moves by 1.7205e-17 C of 1.0e-7 C (bound 1e-19 plus the 1e-18 C leak); the
-  conductance form holds. Strict marks in `test_restart_jump_conservation.py` Re-measured 2026-12-17: charge moves 1.7205e-17 C against the bound 1.1e-18.
+  conductance form holds. Re-measured 2026-12-17: charge moves 1.7205e-17 C against the bound
+  1.1e-18. Closed 2026-12-19 as round-off (commit 3a70239c): at R2 = 1 µΩ the solve's backward
+  error through R2's 1e6 S stamp leaves up to h·2·eps·G_R2·v_inf = 1.5e-16 C on the island's
+  charge (the conductance form reads 2.86e-17 C under 8-ulp fuzz draws), so 1.72e-17 C is inside
+  the derived band. The strict xfail is removed;
+  `test_restart_jump_conservation.py::test_f_y_5_the_island_keeps_its_charge_under_the_release_defaults`
+  passes on both split cells.
 - [x] 9.7 F-Y-6 (`mode_selection='auto'`, opt-in): the restart's stage 1 after a jump that also
   turns a diode on is refused (`UnsupportedError` at t = 2.002928932e-6 s, "no conduction state
   of the diodes (Dl) is consistent"); the settle records it. Strict marks in
@@ -536,7 +542,17 @@ passes with its mark removed, or the owner accepts it and the acceptance is a
   (lines 117-134; exact engine at its default options; reason F-SB-3, while CHANGELOG.md
   "Exact engine: every event projection is recorded, rule on or off (F-R-3, F-SB-3)" says the
   projection is now recorded)
-  - 2026-12-16 (Python line): the `[0.0-pwl]` cell of `test_reference_bridge_charge_and_source_kcl` carries no mark any more (passes, `--runxfail` not needed); the `rl_load-dsed` mark is re-labelled to this task (the case still fails without it: left -0.3138 V, right -3.1e-6 V at 10.0999 ms, no record). Still open: every other mark named here fails with the mark off (two `test_the_overlap_of_d2_and_d6_is_kept`, `test_parasitic_cut_does_not_depend_on_t_end`, the two bridge cells of `test_branch_form_switch.py`), so each needs a C++ fix or the owner's acceptance row
+  - 2026-12-16 (Python line): the `[0.0-pwl]` cell of `test_reference_bridge_charge_and_source_kcl` carries no mark any more (passes, `--runxfail` not needed); the `rl_load-dsed` mark is re-labelled to this task (the case still fails without it: left -0.3138 V, right -3.1e-6 V at 10.0999 ms, no record)
+  - 2026-12-18 (commit a0fc886a): three of these marks had wrong targets and are removed. The two
+    bridge marks of `test_branch_form_switch.py` (`_BRIDGE_SPLIT` and "RELEASE_OPEN_DEFECTS (a)"):
+    the forms differ by 1.861e-4 V while each is 1.1503e-2 V from `dt` = 1e-7, so the test now
+    asserts gap <= 0.1 x each form's error and error <= 2e-2 V (control: R_on 10 % off fails).
+    The `rl_load-dsed` cell: -3.1e-6 V is the OFF closed form R·v_in/(1/g_off + R) (rel 1.7e-11),
+    the moved 4.9e-17 J below dsed's record threshold by design; it is now
+    `test_restart_scoreboard_findings.py::test_a_sub_step_transient_at_a_dsed_turn_off_lands_on_its_closed_form`.
+    Still open: the two `test_the_overlap_of_d2_and_d6_is_kept` cells ("F5 (c)") and
+    `test_parasitic_cut_does_not_depend_on_t_end` ("group F, item 6") fail with the mark off, so
+    each needs a C++ fix or the owner's acceptance row
 - [x] 9.13 A default-configuration mark with no finding id: under the event split (on by
   default with the restart rule) a current that a diode stops (1 A in 1 µH into 100 V + 1 kΩ,
   stopped at 2.4 ns) books a false 0.605 µJ record; the samples are right. Non-strict mark on
@@ -670,7 +686,9 @@ passes with its mark removed, or the owner accepts it and the acceptance is a
   F-Y-7 (9.8), F-Y-8 (9.9), F-4-5 and F-SB-2 (9.10), F-R-6 (9.11), F-SB-3 and "F5 (c)" (9.12),
   each in exactly one item; the unnumbered labels ("release group C2, task 3", "trap 9",
   "group F, item 6", "RELEASE_OPEN_DEFECTS (a)", `_BRIDGE_SPLIT`) are each in one item of 9.10
-  or 9.12. The junction-temperature finding (group 12) is renamed F-X-9; F-X-8 keeps its use in
+  or 9.12. Since then the F-Y-5 mark (9.6, 2026-12-19), the two bridge marks
+  ("RELEASE_OPEN_DEFECTS (a)", `_BRIDGE_SPLIT`) and the `rl_load-dsed` F-SB-3 cell (9.12,
+  2026-12-18) are removed. The junction-temperature finding (group 12) is renamed F-X-9; F-X-8 keeps its use in
   the tests, the C++ comments and CHANGELOG [3.0.0] (the output-rule cost); CHANGELOG
   [Unreleased] says so. The release change still needs its own archive decision (11.1 only
   removes the stale index)
