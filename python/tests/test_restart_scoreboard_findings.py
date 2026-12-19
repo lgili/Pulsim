@@ -115,14 +115,6 @@ def test_a_scheduled_switch_edge_is_placed_at_the_edge(kw):
     assert abs(on[0][0] - edge) <= 1e-3 * h, (on[0][0] - edge) / h
 
 
-F_SB_3 = pytest.mark.xfail(strict=True, reason=(
-    "open (update-3.0-follow-ups 9.12; the F-SB-3 record is closed, this case still has none): "
-    "at a diode turn-off behind a transient shorter than the step "
-    "(diode_half_wave_rl_load L1*g_off = 1 ns), the engine records as the right limit a value the "
-    "truth does not have there (dsed V(out): truth -0.314 V, engine -3.1e-6 V, the projected value) "
-    "and writes no projection record at the turn-off instant"))
-
-
 # ll06, restart and split, checked over the whole 2 ms run: every natural (DCM) turn-off is
 # continuous (the row is the state value x(t_e+), F-SB-1). From 1.76 ms ll06 is in continuous
 # conduction: each D1 turn-off there is FORCED by S1's turn-on at the gate edge and V(sw) truly jumps from -i_L/120 V to
@@ -132,8 +124,7 @@ F_SB_3 = pytest.mark.xfail(strict=True, reason=(
 @pytest.mark.parametrize("rel,engine,kw,t_end,col,scale", [
     ("circuits/switching/buck/ll06_buck_vcswitch.yaml", "pwl", RESTART, 2e-3, "sw", 48.0),
     ("circuits/switching/buck/ll06_buck_vcswitch.yaml", "pwl", SPLIT, 2e-3, "sw", 48.0),
-    pytest.param("circuits/diodes/diode_half_wave_rl_load.yaml", "dsed", {}, 0.012, "out", 10.0, marks=F_SB_3),
-], ids=["ll06-restart", "ll06-split", "rl_load-dsed"])
+], ids=["ll06-restart", "ll06-split"])
 def test_a_collapsed_transient_at_a_turn_off_is_recorded(rel, engine, kw, t_end, col, scale):
     case = _netlist(rel, t_end)
     b, _, _ = case.build()
@@ -159,6 +150,35 @@ def test_a_collapsed_transient_at_a_turn_off_is_recorded(rel, engine, kw, t_end,
         # the column is continuous at the turn-off: right == left, or a projection is reported there
         reported = recs.size and np.any(np.abs(recs - te) <= 4 * np.spacing(te))
         assert abs(right - left) <= 1e-3 * scale or reported, (te, left, right)
+
+
+def test_a_sub_step_transient_at_a_dsed_turn_off_lands_on_its_closed_form():
+    """diode_half_wave_rl_load on dsed (was the strict F-SB-3 cell above, whose "right == left
+    or a record" target ignored the engine's record threshold). At the 10.0999 ms natural
+    turn-off i_L = 0 and v_in = v_out(t-) = -0.314 V; after it the RL sees the source through
+    g_off = 1e-6 S (tau = L*g_off = 1 ns), so the OFF steady state is i_L = v_in/(1/g_off + R),
+    v_out = R*i_L = -3.138e-6 V: that is the right limit, not the left one. The state moved
+    by 3.1e-7 A, 1/2*L*i^2 = 4.9e-17 J, 1e-13 of the peak stored 5.0e-4 J; dsed records a
+    move only above 1e-3 of the current scale (~2000 A here), so no record by design.
+    Measured 2026-12-18: right limit rel 1.7e-11 from the closed form; bands rel 1e-9 and
+    energy <= 1e-9 x peak. Control: the left limit (-0.314 V) misses the closed form."""
+    R, L, g_off = 10.0, 1e-3, 1e-6
+    case = _netlist("circuits/diodes/diode_half_wave_rl_load.yaml", 0.012)
+    b, _, _ = case.build()
+    k = b.switch_index_of("D1")
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = case.run("dsed")
+    v = p.with_event_limits(r)
+    t, v_in, i_l = np.asarray(v.times), np.asarray(v.v("in")), np.asarray(v.i("L1"))
+    offs = [f for f in _flips(r, "D1", k, lambda w: w.v("out")) if not f[3] and not f[4]]
+    assert offs and all(f[2] is not None for f in offs)
+    e_peak = 0.5 * L * np.max(i_l ** 2)
+    for te, left, right, _, _ in offs:
+        i_cf = v_in[np.flatnonzero(t == te)[0]] / (1.0 / g_off + R)
+        assert right == pytest.approx(R * i_cf, rel=1e-9), (te, right, R * i_cf)
+        assert left != pytest.approx(R * i_cf, rel=1e-9)          # control
+        assert 0.5 * L * i_cf ** 2 <= 1e-9 * e_peak, (te, i_cf, e_peak)
 
 
 # F-SB-4 closed on the restart line (every crosser is refined on trial solves): the mark is gone

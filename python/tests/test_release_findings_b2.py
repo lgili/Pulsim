@@ -108,9 +108,12 @@ def test_rectifier_every_step_window_charge_is_c_dv(kc):
     combines a few stage-current differences, C·(v_x − v_y)/(γh) times weights of total
     below 6, each difference within 2u·|v| (measured 26.6u·C·|v| on a plain step, 84u on
     a cut step over 25 ulp draws); 64u a piece and StepLines' 10 pieces a step:
-    640u·C·max|v| (7e-16 C at 100 V), 4e4 times below the miss. Not checked: steps holding
-    a located event (inner_events), where a crossing taken unmoved keeps its leftover
-    current (nominal values, 5.981 ms: 1.39e-15 C, the base's too; tasks.md 13.9)."""
+    640u·C·max|v| (7e-16 C at 100 V), 4e4 times below the miss. Steps holding a located
+    event (inner_events) add a crossing taken unmoved, whose leftover current the bound
+    above does not cover: worst 1.393e-15 C at 5.981 / 25.981 ms (1.39e-13 of C·max|v|,
+    ~1255u; Cf at 0, -2, +3, -5 ulps: 1.39e-13 / 1.40e-13 / 1.39e-13 / 5.7e-15, 2026-12-18),
+    round-off scale, not a modelled leak. Banded at 1e-12·C·max|v| (1e-14 C). Control: with
+    the event split named off the three turn-on steps miss by 5.6e-7 C (tasks.md 13.9)."""
     b, t_end = _bridge_cf_scaled(kc)
     c = 100e-6 * (1 + kc * 2.2e-16)
     t = np.asarray(_quiet(p.simulate, b, t_end, dt=1e-6, **RULE).times)
@@ -121,7 +124,8 @@ def test_rectifier_every_step_window_charge_is_c_dv(kc):
     q = np.asarray(res.recorded["r"].windows["i(Cf)"]["integral"])
     tol = 640 * (np.finfo(float).eps / 2) * c * np.maximum(np.abs(v[:-1]), np.abs(v[1:]))
     off = np.abs(q - c * np.diff(v)) > tol
-    off[np.asarray(res.inner_events["after"], dtype=int)] = False
+    ie = np.asarray(res.inner_events["after"], dtype=int)
+    off[ie] = np.abs(q - c * np.diff(v))[ie] > 1e-12 * c * np.max(np.abs(v))
     bad = np.nonzero(off)[0]
     assert not len(bad), [(int(k), float(q[k] - c * (v[k + 1] - v[k]))) for k in bad[:5]]
 
