@@ -1221,11 +1221,17 @@ The library follow-ups are tracked in
 ## `res.avg` of a DCM switch node on plain trbdf2
 
 On plain `trbdf2`, `res.avg` of a DCM converter's switch node reads 1.5e-4 low against `dsed`
-(16.6659 V against 16.6683 V on the buck of `test_pwl_dcm_turn_off_right_limit`): the stored
-row just after each diode turn-off is the solver's probe. The in-loop `Recorder` receives the
-stored right limit since [Unreleased], so its window average is the closer reading there
-(16.668373 V, 2.4e-6 from `dsed`). Not re-measured: `keep='times'` and `period=` Recorder
-statistics. Measured 2026-12-18.
+(16.6659 V against 16.6683 V on the buck of `test_pwl_dcm_turn_off_right_limit`; +7.4e-5 on a
+DCM boost). Measured cause: after each diode turn-off the engine stores its probe 1e-10 s past
+the instant (v(sw) 0.046 V under v(out)), and the next stored step draws a 1 us line from that
+row: -2.2e-8 V*s per period, the whole gap. The in-loop `Recorder` receives the stored right
+limit, so its window and `period=` statistics are the closer reading (16.668373 V, 2.4e-6 from
+`dsed`; DCM boost 11.99997 V against 11.99999 V; `period=` statistics within 2.6e-6).
+`integrator="esdirk43"` stores interval means and is not affected. Two cures were measured and
+withdrawn on 2026-12-19: dropping the probe row broke 13 tests that depend on it and moved the
+PSFB reading away from `dsed`; reading the row as the right limit in `res.avg` moved 15 of 18
+changed `trbdf2` readings away from `dsed`, because on circuits with real fast dynamics that row
+carries them. Measured 2026-12-18 and 2026-12-19.
 
 ## esdirk43 light-load bridge: a missed early recharge (1 mV droop)
 
@@ -1260,13 +1266,47 @@ impulse-energy warning says so. Add the reset path, clamp or snubber, or read lo
 ## pwl gate ramps beside a Shockley freewheel diode
 
 On `pwl` with a Shockley freewheel diode, per-edge switching energies are within about 1 % for
-most ramps and up to 3.3 % off for the shortest, at the default `max_dt_halvings = 6`. Oracle:
-`trbdf2` at rtol 1e-8 (rtol 1e-10 agrees to 0.04 %, and `pwl` at dt/4 converges onto it),
-half-bridge leg 100 V / 10 A, dt 10 ns, windows ending on the grid. Measured 2026-12-18 and,
-independently, 2026-12-19: level-1 MOSFET, 2-step ramp E_off -3.3 %, 3 steps E_on -2.3 %,
-4 steps E_off +0.98 %, 8 steps E_on -0.31 %; IGBT with V_T 12, 8 steps E_on -2.16 % /
-E_off -0.75 %, 16 steps E_on -1.04 %; default IGBT, 8 steps E_off -0.73 %. The same leg with a
-PWL diode stays within +0.50 %. `max_dt_halvings = 8` tightens the short ramps (0.25 % on the
-first set of cases). The sub-steps cost 2.3-3.4x the Newton iterations of 3.1.0 on a 12 -> 34 V
-boost (whose average output error fell from 7.7 mV to 0.06 mV). An `add_power_mosfet` with
-`fq_device=True` (external law) gets no sub-steps.
+most ramps and up to 3.3 % off for the shortest, at the default `max_dt_halvings = 6` (64
+uniform pieces per step that touches a gate ramp). The error is the piece count alone: a
+level-1 MOSFET on a 2-step ramp turns its current off within about 0.84 ns of a 10 ns step,
+5 of the 64 pieces, and the reading moves with where the ramp sits on the grid (-2.69 % to
+-3.51 % over a 20 fs shift). Oracle: `trbdf2` at rtol 1e-8 (rtol 1e-10 agrees to 0.04 %, and
+`pwl` at dt/4 converges onto it), half-bridge leg 100 V / 10 A, dt 10 ns, windows ending on the
+grid, ramps of 2, 3, 4, 8, 16 and 64 steps. Worst cell per family, and the Newton iterations of
+a 12 -> 34 V boost at dt 10 ns / 50 ns (3.1.0, without sub-steps: 45,150 / 10,299, with its
+average output 2.3e-4 / 2.8e-4 off the oracle against 1.9e-6 today):
+
+| `max_dt_halvings` | MOSFET | IGBT default | IGBT kappa 100 | IGBT V_T 12 | boost iterations |
+|---|---|---|---|---|---|
+| 6 (default) | 3.33 % | 1.09 % | 1.10 % | 2.16 % | 105,942 / 35,143 |
+| 7 | 1.21 % | 0.54 % | 0.22 % | 1.04 % | 162,363 / 57,162 |
+| 8 | 0.25 % | 0.11 % | 0.09 % | 0.19 % | 273,871 / 100,679 |
+
+Set `max_dt_halvings = 8` where per-edge energy on short ramps matters. Values of 11 and above
+keep only each step's ends (a MOSFET leg booked E_off 1.03e-7 J against 3.60e-7 J at 12): do not
+use them here. The same leg with a PWL diode stays within +0.50 % at the default. An
+`add_power_mosfet` with `fq_device=True` (external law) gets no sub-steps. Measured 2026-12-18
+and 2026-12-19.
+
+## A non-passive diode law has more than one operating point
+
+A diode declared with `allow_non_passive=True` whose blend makes it deliver power while forward
+biased has three operating points over a range of source voltage whenever the series resistance
+outside the diode is more than about 10 times its on-resistance (the cap-less 400 V / kappa 20
+rectifier of the dt-retry tests: three roots for -69 V < v_ac < 0). Every sample the engines
+return there is an exact, stable root of the stated law, but which root depends on the solver's
+history: after each turn-off the conducting branch is carried until it ends (v_ac = -68.98 V),
+so samples read 10.7 / 40.8 V (8.4 / 8.6 ms) and 30.8 / 60.8 V (25.2 / 25.4 ms) away from the
+physical OFF root. The same on `pwl`, `trbdf2`, every dt, and 3.1.0. No warning fires. The
+device is refused unless `allow_non_passive=True`. Measured 2026-12-19.
+
+## trbdf2: a diode's turn-off waits for g_off x 1 V of reverse current
+
+On `trbdf2` an ON diode is held until its reverse current reaches about `g_off` x 1 V, an
+absolute band. With a load so light that the reverse current never gets there (`g_off` x R >= 1)
+the diode never turns off: `g_off = 1e-6` S into 1 Mohm reads 0 V where the half-wave closed
+form is 0.159 V; `g_off = 1e-3` S into 1 kohm reads 0.0405 V. Predicted and measured turn-off
+times agree within 2 us at R = 250, 500, 1 k and 100 k ohm. Circuits carrying amperes are not
+affected; `pwl` is right everywhere. The same in 3.1.0 (at rtol 1e-8; at the default it turns
+off on round-off). A diode bridge shows the same band as one late turn-off of a series pair
+(the output matches `dsed` to 1e-6 V). Open defect, cure planned. Measured 2026-12-19.
