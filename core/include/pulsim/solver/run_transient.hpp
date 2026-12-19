@@ -7817,8 +7817,12 @@ inline SimulationResult run_transient(
         auto substep_run = [&](auto& lined, auto& rei, Real a, Real h, Real loc, bool ev) PULSIM_STEP_DRIVER {
             constexpr Real g2 = Real{1} - Real{2} * kGamma;
             constexpr Real c3 = (g2 * g2 * g2 + Real{2} * kGamma * kGamma * kGamma) / Real{3};
-            Real n_max =
-                static_cast<Real>(step::HalvingLadder::n_sub(step::HalvingLadder::cap(opts.max_dt_halvings)));
+            constexpr Size kMaxPieceHalvings = 10;
+            // at most 2^10 pieces whatever max_dt_halvings asks (the retry ladder keeps its own
+            // depth): past 1024 the pieces' lines (4 state rows each) were dropped and the step
+            // booked its losses from its ends: a gate-ramp cut lost all 5 J at 11 halvings
+            Real n_max = static_cast<Real>(step::HalvingLadder::n_sub(
+                std::min(step::HalvingLadder::cap(opts.max_dt_halvings), kMaxPieceHalvings)));
             const bool cap = rs_sub.cap;   // uniform pieces: the piece's share of the cap
             if (cap) n_max = gate_ramp_pieces(a, h, n_max);
             rs_sub.cap = false;
@@ -7852,10 +7856,9 @@ inline SimulationResult run_transient(
             // cut step, so the loss tracker books each piece on its own line. A piece adds at
             // most four rows (its start, a cut, each side's mixed-stage held row): the store
             // grows to that for the rest of this step (reset at the next step's first line; a
-            // later interval of the step adds its rows after the pieces'). shortcut: past 1024 pieces (max_dt_halvings > 10) the step
-            // keeps its ends only (lines.ok = false: losses from the ends, no event row)
+            // later interval of the step adds its rows after the pieces').
             StepLines& lines = *L;
-            if (n <= Size{1024}) {
+            {
                 // on top of the rows already there: a second sub-stepped interval of the
                 // same step must not lower the cap below them (review)
                 const Size need = lines.n + StepLines::kMax + Size{4} * n;

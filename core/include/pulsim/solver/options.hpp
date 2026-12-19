@@ -155,6 +155,9 @@ struct SimulationOptions {
     /// are entitled to know about.
     ///
     /// 0 disables the retry and restores the pre-v2.0 hard failure.
+    /// The restart rule's sub-steps (a gate ramp, a fast mode) take at
+    /// most 2^min(max_dt_halvings, 10) pieces per step; the retry ladder
+    /// goes to 2^min(max_dt_halvings, 20).
     Size max_dt_halvings = sim::Defaults::max_dt_halvings;   // dt/64 floor
 
     /// Fixed-step event splitting (add-fixed-step-event-splitting).

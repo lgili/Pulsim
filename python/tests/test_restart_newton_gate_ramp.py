@@ -84,6 +84,24 @@ def test_the_gate_ramp_cut_books_every_joule_in_its_devices(kind, fall):
     assert abs(E - rec - sum(e) - e_l) <= tol, (rec, e, e_l)
 
 
+@pytest.mark.parametrize("kind", ["igbt", "mosfet"])
+@pytest.mark.parametrize("halvings", [11, 12])
+def test_past_ten_halvings_the_cut_is_booked_as_at_ten(kind, halvings):
+    """The pieces stop at 2^10 whatever max_dt_halvings asks. Past 1024 pieces the step kept
+    only its ends and booked from them: at 11 and 12 halvings Q read 1.4e-8 J (MOSFET) /
+    9.8e-7 J (IGBT) and the body / FWD diode ~1e-20 J against the trbdf2 truth (1.539 /
+    3.461 J and 2.857 / 2.143 J at the 100 ps fall), 5 J of the balance missing, silently."""
+    fall = 1e-10
+    r, rec, e, e_l = _run(kind, fall, engine="pwl", max_dt_halvings=halvings, **SPLIT)
+    e10 = _run(kind, fall, engine="pwl", max_dt_halvings=10, **SPLIT)[2]
+    tol = _bound(fall, 10)
+    assert r.counters["restart_gate_ramp_caps"] >= 1
+    assert e == pytest.approx(e10, rel=1e-9)
+    for got, want in zip(e, _truth(kind, fall)):
+        assert abs(got - want) <= tol, (e, _truth(kind, fall), tol)
+    assert abs(E - rec - sum(e) - e_l) <= tol, (rec, e, e_l)
+
+
 def test_the_device_port_agrees_with_the_rows_on_trbdf2():
     """The Newton port (its law's power at the integrator's stage points) against the
     trapezoid of the p(Q) rows (3073 rows over the event)."""
