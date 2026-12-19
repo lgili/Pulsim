@@ -6,6 +6,21 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed (wave 44, variable step)
+
+- `trbdf2` / `integrator="esdirk43"`: a diode no longer stays on for a half-cycle when a load
+  is dropped at a gate edge that also switches a larger second capacitor across its output, or
+  at `rtol=1e-6`. Half-wave rectifier, 10 Ohm load dropped before the 1.5 ms current zero while
+  an ideal switch connects a 10 pF capacitor to the 1 pF output: the turn-off was 231-238 us
+  late (average 46 % off) at a 5 or 10 us lead, 38-59 us at 1 us, and 246 us for 1 pF + 1 pF
+  at `rtol=1e-6`. Over a sweep of 96 cases (second capacitor 1/3/10/100 pF, leads 1e-4 to
+  1e-8 s, both integrators, default `rtol` and 1e-6) the turn-off is now within 2.2 us of
+  `dsed` and the 1.5-2 ms average within 4.5e-3 relative. After a mode change the turn-off
+  band now restarts at the size of the present signal, also when the diode is already
+  reversed, and keeps restarting while the signal halves at each step. Steps and rejections on
+  the four reference circuits measured are identical. What is left is in
+  `docs/known-limitations.md`.
+
 ### Fixed (wave 43, variable step)
 
 - `trbdf2` / `integrator="esdirk43"`: on a circuit with a floating island (a transformer
@@ -20,8 +35,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   tolerance. Half-wave rectifier, 10 Ohm load dropped 1 us to 10 ns before the 1.5 ms current
   zero while a second 1 pF capacitor is switched across the 1 pF output: the turn-off was
   245 us late and the 1.5-2 ms average -0.475 V against `dsed`'s -0.318 V. Now the turn-off
-  is at `dsed`'s instant (within 1e-9 s) and the average within 1.6e-5 relative. A larger
-  second capacitor or `rtol=1e-6` still fails: see `docs/known-limitations.md`.
+  is at `dsed`'s instant (within 1e-9 s) and the average within 1.6e-5 relative. Larger
+  second capacitors and `rtol=1e-6`: see the wave 44 entry above.
 
 ### Fixed (wave 42, variable step)
 

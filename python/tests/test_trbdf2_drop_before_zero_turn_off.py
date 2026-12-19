@@ -8,7 +8,7 @@ past the zero the heavy band was kept: the diode stayed on for the whole next ha
 2.5 ms; the 1.5-2 ms average -0.6366 V against the closed form's -0.3183 V) for drops 100 ns and
 1 us before the zero; beside a 100.3 / 20.3 kHz switch it was late until the next edge. The band
 is now also noted at every gate edge from the new mode's right limit. A run resumed from a snapshot
-1 us before a zero turned off 5e-7 s late (2.46e-6 s beside a 20.3 kHz switch): the snapshot now
+1 us before a zero turned off up to a half-cycle (1.0e-3 s) late: the snapshot now
 carries the band state. Oracle: the closed form (turn-off at the zero, the OFF divider's average).
 """
 

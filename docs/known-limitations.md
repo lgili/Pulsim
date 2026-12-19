@@ -1320,17 +1320,46 @@ loads but has no band: taken shortly before a light-load diode's current zero, i
 a late turn-off (up to a whole half-cycle, 1.0 ms at 1 kHz). Take the snapshot again on this
 version, or resume away from the current zero. Measured 2026-12-19.
 
-## trbdf2: a load drop whose edge also closes a capacitor loop can turn the diode off late
+## trbdf2: a diode turn-off just after a gate edge that closes a capacitor loop can be microseconds late
 
 On `trbdf2` and `integrator='esdirk43'`, when the gate edge that drops a load also closes an
-ideal switch across two capacitors (a capacitor loop), a drop shortly before a diode's
-current zero can keep the diode on. Half-wave rectifier (1 V, 1 kHz, g_off 1e-6 S into
-1 MOhm, 1 pF at the output, a 10 Ohm load dropped while an ideal switch connects a second
-capacitor). The 1 pF + 1 pF case at the default tolerance is right. Still wrong: a 10 pF
-second capacitor with the drop 5 us or 10 us before the zero (231-238 us late, average 46 %
-off, both integrators); 10 pF at 1 us (38 us late on trbdf2, 59 us on esdirk43); the 1 pF
-circuit at `rtol=1e-6`, 1 us (246 us late). The same drop with no loop (one 4 pF or 11 pF
-output capacitor) is right. Workaround: `engine='dsed'`. Open defect. Measured 2026-12-19.
+ideal switch across two capacitors, the diode recharges the shared capacitance in picoseconds
+and the first step after the edge is too long to resolve that. If the diode is already
+reversed at the end of that step, the turn-off is recorded at the step's end: up to 2.2 us
+after `dsed`'s instant, with the half-cycle average up to 4.5e-3 off (half-wave rectifier,
+1 V, 1 kHz, 1 pF output, 100 pF switched in 1 us before the current zero). Before
+[Unreleased] the same cases were up to 246 us late. Also measured, and the same before and
+after:
+
+- 100 pF switched in 100 us before the zero: the diode turns off 1 ns after the edge and back
+  on 10 ns later (`dsed` has no such pair); the average is 1.7e-5 off.
+- 10 pF, 10 ns before the zero, `esdirk43`, `rtol=1e-6`: no turn-off event is recorded,
+  although the average is right (2.6e-6).
+- A run resumed from a snapshot taken 1 to 10 ns after such an edge (1 pF + 1 pF, 1 us before
+  the zero, `rtol=1e-6`) still turns off 247 us late (average -0.476 V against -0.318 V).
+  Cause not found. Take the snapshot before the edge or a step later.
+
+The same drop with no loop (one output capacitor) is right. Workaround: `engine='dsed'`.
+Measured 2026-12-19.
+
+## Flyback rectifier diode loss: the three engines book the turn-off collapse differently
+
+On the flyback reference (off conductances 1e-6 S, no snubber), each switch turn-off collapses
+the leakage energy into the off conductances in about 0.1 ns. Solved in closed form (the two
+coupled windings loaded by the off conductances and the diode's PWL law), the rectifier diode
+dissipates 1.3962 W in that reverse spike plus 0.0478 W in conduction, 1.4439 W, and the
+switch 24.957 W.
+
+- `trbdf2` reports 1.4443 W in the diode (3e-4 relative).
+- `dsed` books the whole collapse to the switch as an impulse (23.631 W impulse + 1.427 W
+  `P_avg`) and reports 1.4091 W in the diode (-2.4 %). With a sampling grid of 1e-9 s it
+  reports 1.591 W, 0.36 W above its own energy balance: the state it holds after the collapse
+  does not follow the winding law. Open defect.
+- `pwl` reports 0.048 W in the diode, its conduction alone, and books the collapse (26.35 W)
+  as impulse energy that is not split per device.
+
+For a per-device loss on a circuit like this use `trbdf2`, or add the snubber or clamp the
+real circuit has. Measured 2026-12-19.
 
 ## trbdf2: more step rejections on diodes carrying nanoamperes
 
