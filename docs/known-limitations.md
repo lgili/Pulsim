@@ -1323,11 +1323,13 @@ smallest step of 2.4e-9 s against 3e-8 s; the answers are the same. Measured 202
 `pwl` stops at the last whole step (`t_end=0.1` at `dt=3e-6` ends at 0.099999 s), and a window
 ending at `t_end` is refused there. End the window at `res.times[-1]`. Measured 2026-12-19.
 
-## dsed: refusals and slow runs decided by round-off
+## dsed: round-off-decided refusals and high-node diode currents
 
-Three behaviours of `engine='dsed'` change with one-ulp changes of component values. A
-well-posed rectifier is refused on 24 of 61 draws ("D OFF at 30.2 V forward": a turn-on at
-7.6 us is never fired after the ON segment leaks 1e-13 V). Ten paralleled bridges at the
-default output rule can hit the output-sample cap at every step after a diode event (67 k rows
-at 7.03 ms against 23 k; memory grows until the run is stopped); `output_rtol=0` avoids it.
-Open defects. Measured 2026-12-19.
+One behaviour of `engine='dsed'` still changes with one-ulp changes of component values:
+`active_clamp_forward` is refused on 20 of 61 draws (see "Round-off-decided refusals";
+not re-measured after the fixes below). The ideal-diode rectifier refused on 24 of 61 draws
+and the ten-bridge output-rule grind are fixed: 0 of 61 draws refused, 10 839 rows for the
+20 ms run on the draw that ground. Diode currents read as a 1 kS on-conductance times the
+difference of two ~100 V node voltages carry about 3e-3 A of round-off per sample
+(`psfb_full_bridge_zvs` D5 and D6); read the series diode across a low node instead (D8 and
+D7 agree with the exact solution to 1e-7 A). Measured 2026-12-19.

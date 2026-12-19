@@ -6,6 +6,23 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed (wave 41, exact engine)
+
+- `engine='dsed'`: an ideal (R_on = 0) diode across a capacitor is no longer refused when a
+  component value moves by an ulp. Two round-off defects hid its turn-on: 1e-13 V leaked into
+  the shorted capacitor (now ~1e-24 V), and a crossing straight after a turn-off was skipped
+  as a zero-length re-fire. Before: 5 of 17 one-ulp values of C refused
+  ("OFF while forward-biased") and 24 of 61 random few-ulp draws. Now: none of either.
+- `engine='dsed'` at the default output rule: ten paralleled bridges no longer grind on a
+  few-ulp draw. Before, the run split every interval down to the sample cap after a diode
+  event: 657 571 rows and 2.4 GB by 8 ms, then stopped. Now the 20 ms run stores 10 839 rows
+  in 211 MB. Nominal values store 6 788 rows instead of 26 097. The output promise is
+  unchanged: worst 0.993 of the tolerance before and after.
+- `engine='dsed'`: diode currents read across a 1 kS on-conductance between two high node
+  voltages (`psfb_full_bridge_zvs` D5, D6) moved by up to 1.8e-3 A in the peak and 2e-5 A in
+  the average. This is round-off in the node voltages: the old and new values are equally
+  far from the exact solution (about 3e-3 A per sample). Event times did not change.
+
 ### Fixed (wave 39)
 
 - `trbdf2` (both integrators): a leaky diode feeding a light load turns off at its current zero. Its turn-off band held it until the reverse current reached about `g_off` x 1 V, an absolute current, so with `g_off` x R >= 1 it never turned off (half-wave rectifier, `g_off` 1e-6 S into 1 Mohm: 0 V average against the closed form's 0.159 V; the same in 3.1.0). The band is capped at 1e-3 of the diode's peak forward signal since its turn-on or the last mode change, so a diode whose heavy load is switched off gets the band of the light load it now carries (the same rectifier with a 10 ohm load opened at 1 or 1.25 ms read 0 V afterwards with a run-long peak; now within 5.2e-5 of the closed form, and a run resumed from a snapshot agrees). A freshly turned-on diode keeps its leakage band until its signal has fallen below half its peak. Over `g_off` 1e-3..1e-9 S and R 250 ohm..1 Mohm the average is within 1.3e-5 of the closed form (20 of 32 cells were wrong, up to 100 %). `pwl` and `dsed` are unchanged. On `boost_pfc_open_loop` the averages, RMS values and chatter-gap counts of both integrators moved toward `dsed` (trbdf2 avg v(bus_p) 16.6455 -> 16.6458 V, `dsed` 16.6458 V); two esdirk43 `min:` readings moved away through one more one-sample spike at a gate edge (see known limitations).
