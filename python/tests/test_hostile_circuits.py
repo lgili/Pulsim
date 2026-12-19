@@ -447,6 +447,33 @@ def test_a_mains_rectifier_runs_at_a_coarse_dt():
     assert v.max() == pytest.approx(399.3, abs=2.0)
     assert len(res.dt_retries) >= 1
     assert max(d.halvings for d in res.dt_retries) <= 3   # capless subject: 1 measured
+    # the retried value: stateless, so each sample solves Vac(t) = v_d + 50 i(v_d) on its own
+    # (closed form, the run's own branch); 2.7e-13 V measured on every sample past the 8.8 ms
+    # retry with |Vac| >= 5 V. Control: the two samples before it (8.4 / 8.6 ms) sit on the
+    # non-passive law's second root, 10.7 / 40.8 V off this oracle.
+    t = np.asarray(res.times)
+    vs = 400.0 * np.sin(2 * np.pi * 60.0 * t)
+    m = (t >= res.dt_retries[0].t) & (np.abs(vs) >= 5.0)
+    assert m.sum() > 30
+    np.testing.assert_allclose(v[m], _capless_vout(vs[m]), rtol=0, atol=1e-6)
+
+
+def _capless_vout(vs, kappa=20.0):
+    """capless_rectifier's v(vout) at source voltage vs on the diode's own side of zero: the
+    off root (v_d < 0) for vs < 0, the conducting one for vs > 0 (IdealDiode defaults V_F0 0.7,
+    R_d 0.01, G_off 1e-9; bisection, 200 halvings)."""
+    def law(vd):
+        d = vd - 0.7
+        a = 0.5 * (1.0 + np.tanh(0.5 * kappa * d))
+        return a * d / 0.01 + (1.0 - a) * vd * 1e-9
+    lo = np.where(vs < 0, vs - 1.0, 0.0)
+    hi = np.where(vs < 0, 0.0, vs + 1.0)
+    for _ in range(200):
+        mid = 0.5 * (lo + hi)
+        below = mid + 50.0 * law(mid) - vs < 0
+        lo = np.where(below, mid, lo)
+        hi = np.where(below, hi, mid)
+    return 50.0 * law(0.5 * (lo + hi))
 
 
 def test_the_retry_does_not_move_a_single_sample():

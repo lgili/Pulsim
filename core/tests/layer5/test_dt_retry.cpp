@@ -30,6 +30,7 @@
 #include "pulsim/solver/run_transient.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <string>
 
 using namespace pulsim;
@@ -169,6 +170,37 @@ TEST_CASE("The recovered answer is the right one",
     }
     REQUIRE(peak_fine == Approx(399.3).margin(1.0));
     REQUIRE(peak_coarse == Approx(peak_fine).margin(2.0));
+
+    // The peak is at 4.2 ms, before the retry (8.8 ms). The retried value: the circuit is
+    // stateless, so each sample solves Vac(t) = v_d + 50 i(v_d) on its own (bisection on the
+    // diode's own side of zero: the off root for Vac < 0, the conducting one for Vac > 0).
+    // Python twin measured 2.7e-13 V past the retry where |Vac| >= 5 V; control: the samples at
+    // 8.4 / 8.6 ms sit on the non-passive law's second root, 10.7 / 40.8 V off this oracle.
+    models::IdealDiode::Params dp;
+    dp.kappa = 20.0;
+    auto oracle = [&](Real vs) {
+        Real lo = vs < 0 ? vs - 1.0 : 0.0, hi = vs < 0 ? 0.0 : vs + 1.0;
+        auto vout = [&](Real vd) {
+            const Real v2[2] = {vd, 0.0};
+            return 50.0 * models::IdealDiode::current<Real>(v2, dp);
+        };
+        for (int k = 0; k < 200; ++k) {
+            const Real m = 0.5 * (lo + hi);
+            (m + vout(m) - vs < 0 ? lo : hi) = m;
+        }
+        return vout(0.5 * (lo + hi));
+    };
+    const Real t_retry = coarse.dt_retries.front().t;
+    Size n_checked = 0;
+    for (Size k = 0; k < coarse.num_steps(); ++k) {
+        const Real tk = coarse.times[k];
+        const Real vs = 400.0 * std::sin(2.0 * 3.14159265358979323846 * 60.0 * tk);
+        if (tk < t_retry || std::abs(vs) < 5.0) continue;
+        INFO("t " << tk);
+        REQUIRE(coarse.states[k][vout] == Approx(oracle(vs)).margin(1e-6));
+        ++n_checked;
+    }
+    REQUIRE(n_checked > 30);
 }
 
 TEST_CASE("A run that needs no retry pays nothing and records none",
