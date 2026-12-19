@@ -6,6 +6,22 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed (wave 41, variable step)
+
+- `trbdf2` / `integrator="esdirk43"`: a switch not connected to a light-load diode no longer
+  delays the diode's turn-off. Before, every edge of any PWM switch dropped the diode's
+  turn-off band back to the wide leakage band. An edge just before the current zero then kept
+  the diode on until the next edge. Half-wave rectifier (g_off 1e-6 S into 1 MOhm) beside an
+  unconnected 100.3 kHz switch: the turn-off was up to 3.49 us late and the average was off by
+  -8.9e-5 (trbdf2) / -4.6e-5 (esdirk43). Now the turn-off is at most 5.7e-10 s late and the
+  average is off by -4.3e-5 / -1.5e-10, at 100.3, 99.7, 20.3 and 7.7 kHz (closed form). Without
+  the switch the errors are -5.3e-5 / 9e-10.
+- `integrator="esdirk43"`: no more one-sample spikes where a diode turns on within nanoseconds
+  of a gate edge. On `boost_pfc_open_loop`, `min` of v(ac_n) was -7.11 V and is now -0.1268 V;
+  `min` of v(ac_p) was -8.48 V and is now -0.0424 V (`dsed`: -0.127 / -0.042 V). Every node
+  voltage now stays within 1.2e-4 V of `dsed`'s min/max. Steps 43513 -> 43534, rejections
+  2135 -> 2093. Plain `trbdf2` is unchanged.
+
 ### Fixed (wave 41, exact engine)
 
 - `engine='dsed'`: an ideal (R_on = 0) diode across a capacitor is no longer refused when a

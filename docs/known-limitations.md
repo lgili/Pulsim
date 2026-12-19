@@ -1303,15 +1303,22 @@ On the light-load diode bridge of the counter gate, round-off decides which diod
 pair turns off first, and the other is then held until its leakage reaches the turn-off band:
 one more diode event (20 for 19) on 2 of 61 one-ulp draws of the component values (8 of 61
 before the band was capped at 1e-3 of the diode's own peak forward signal). The output matches
-`dsed` to 1e-6 V on those draws. Measured 2026-12-19.
+`dsed` to 1e-6 V on those draws. Measured 2026-12-19, before the band was kept across
+unrelated mode changes; the counts were not re-measured after that change.
 
-## esdirk43: one-sample spikes where a diode turn-on lands at a gate edge
+## trbdf2: one flyback step several times the tolerance after a gate edge
 
-On `boost_pfc_open_loop` with `integrator="esdirk43"`, a diode turn-on that lands within a few
-nanoseconds of a gate edge stores one sample far from the waveform: `min` of v(ac_p) reads
--8.48 V and of v(ac_n) -7.11 V where `dsed` gives -0.04 V and -0.13 V. Averages and RMS values
-are within 1e-5 of `dsed` (the spikes are single samples). Plain `trbdf2` does not show them.
-Use `res.avg` / RMS or plain `trbdf2` for extrema there. Open defect. Measured 2026-12-19.
+On a flyback under few-ulp draws of the component values, a gate edge can store a
+femtosecond-long row followed by one accepted step whose error is several times the
+tolerance: 0.88 mV on vout against `dsed` for one 153 ns step (the offset before it was
+1.25e-4 V). `rtol=1e-6` or tighter avoids it. The cause is in the restart after a gate edge
+and is not yet fixed. Measured 2026-12-19.
+
+## trbdf2: a run resumed just before a diode's current zero turns off late
+
+A run resumed from a snapshot taken 1 us before a light-load diode's current zero turns the
+diode off 5e-7 s late (a continuous run: 1.1e-10 s), because the snapshot does not hold the
+diode's turn-off band. Resume away from the current zero. Measured 2026-12-19.
 
 ## trbdf2: more step rejections on diodes carrying nanoamperes
 
