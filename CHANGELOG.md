@@ -26,18 +26,27 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   pair opened 26 ns into its recharge and later recharges were missed. The 40-60 ms average
   was 8.901 V against `dsed`'s 9.137 V (-2.6 %), on all 61 one-ulp draws; it is now within
   1.8e-7 V of `dsed`. A crossing seen only at the middle stage is now checked by re-solving
-  the step up to that instant, and the step is retaken at half length when the check does not
-  cross. Cost: the reference circuits take the same steps; a half-wave rectifier with 10 pF
-  beside a 20.3 kHz switch takes about 9 % more steps on `esdirk43`. On two references,
-  twelve `esdirk43` readings move by at most 3e-5 in duty and 2.6e-5 V, in both directions
-  against `dsed`.
+  the step up to that instant; when the check does not cross, the step is retaken once at the
+  same length with that crossing left out. (The first form of this fix, on the branch for one
+  push, halved the step instead: a phase-shift full bridge whose secondary floats on a 1 MOhm
+  tie then stopped with "refactorize failed (numerically singular)" just after a gate edge on
+  9 of 21 one-ulp draws. 0 of 61 now, at the default `rtol` and at 1e-6.) Cost against the
+  build before this fix: `active_clamp_forward` 8143 -> 8094 steps; that full bridge 96387 ->
+  93874 accepted steps over 61 draws, with 475 -> 3171 rejected ones; a half-wave rectifier
+  with 10 pF beside a 20.3 kHz switch 1910 -> 1769 steps, and its average at `rtol=1e-6` is
+  now 1.2e-6 V off `dsed` (2e-8 V before). On two references (`boost_pfc_open_loop`,
+  `active_clamp_forward`) ten `esdirk43` readings move, in both directions against `dsed`:
+  conducting duties by at most 1.6e-5, rms v(n_lo) by 7e-4 V (13.3945 -> 13.3952 V, `dsed`
+  13.3906 V), the others by at most 3e-4 V.
 - `engine="trbdf2"` (both integrators): with two or more floating islands, the step after a
   gate edge no longer moves an island's output by millivolts. Two interleaved flybacks: the
   second island's 94 uF output capacitor took 11.8 A for 2.12 A from the edge's probe, and the
   largest step error against `dsed` was 2.7e-3 V (14 of 61 one-ulp draws above 1e-5 V); now
-  3.0e-6 V on `trbdf2` and 9.5e-7 V on `esdirk43`. The wave 43 correction covered one of the
-  two paths an edge can take; it now covers both. Single-island flybacks move at round-off
-  level (step error against `dsed` within 1e-8 V of before, averages within 1e-6).
+  at most 3.1e-6 V (6.1e-6 V at `rtol=1e-6`). The wave 43 correction covered one of the two
+  paths an edge can take; it now covers both, and on the second path the corrected current is
+  extrapolated back from a probe of twice the length to the step actually taken. A flyback
+  with one floating island stays within 1.2e-7 V of `dsed` on its 2 ms average at
+  `rtol=1e-6` over 61 one-ulp draws (the first form of this fix drifted 2.0e-6 V low).
 
 ### Fixed (wave 44, variable step)
 
