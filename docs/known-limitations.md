@@ -1385,9 +1385,13 @@ What stays open on `dsed`:
   before; 19.2 MV at the cut instant in the exact solution).
   From 40 ps on the stored rows are closer to the exact waveform than before (0.047 A
   against 0.070 A).
-- With a sampling grid of 1e-9 s the diode reads 1.645 W (1.591 W before 3.2): the 195 ps tail is one trapezoid
-  on that grid. Read losses from `device_loss_summary` on a run without `dt`, or with
-  `output_rtol=0` and a `dt` that resolves the tail.
+- Losses on a run with a step cap `dt`: a mode that decays within one step is sampled
+  after each event, so the flyback reference at `dt=1e-9` reads 1.444102 W in the diode
+  (1.443956 W without `dt`; it read 1.645 W). Not covered: a circuit with no diode at all
+  (a switch charging 30 nF through 1 Ohm, 30 ns, at `dt=1e-7` reads its resistor loss
+  +11.8 %; with one diode in the circuit +1.2 %), and `dt_out` grids, which still draw
+  such a tail as one chord. Read losses from a run without `dt`, or with a `dt` well below
+  the fastest time constant that carries loss.
 - A negative share (a correction of the sampled conduction) is a negative heat deposit at
   the event instant in that device's thermal node (the two-secondary flyback's second
   rectifier: shares down to -9.25e-6 J over 1 ms); the energy over a run is right. `dsed` refuses a thermal junction on the circuits where this happens, and

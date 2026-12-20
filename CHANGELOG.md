@@ -43,6 +43,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   solution (resonant capacitor 7.5e-3 -> 2.0e-3 V, secondary current 9.6e-4 -> 2.5e-4 A).
 - Cost: the flyback reference takes 4.1 % more instructions (4.8 % wall time); circuits
   without a cut cost the same.
+- `engine="dsed"` with a step cap `dt` and no output rule: a mode that decays within one
+  step is sampled after each event instead of being drawn as one straight line to the next
+  step end. The flyback reference at `dt=1e-9` reads 1.444102 W in its rectifier and
+  25.022998 W in its switch (1.443956 / 25.022850 W without `dt`; it read 1.645 / 25.224 W).
+  Runs without `dt`, with `dt_out` or with an output rule keep their rows; a run with
+  `output_rtol=0` and no `dt` gets the extra rows too. What is not covered is in
+  "Flyback rectifier diode loss" in `docs/known-limitations.md`.
 
 ### Fixed (wave 45, variable step)
 
