@@ -13,7 +13,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   booking it whole to the switch that cut it. Where diodes open inside the collapse, `dsed`
   cuts it at each opening in turn and splits each span in its own mode. The flyback
   reference's rectifier reads 1.44396 W against 1.4439 W in closed form (it read 1.4091 W,
-  -2.4 %) and its switch 25.0229 W against 25.023 W. With `g_off` = 1e-9 S the rectifier
+  -2.4 %) and its switch 25.0228 W against 25.023 W. With `g_off` = 1e-9 S the rectifier
   reads 1.24609 W against an exact 1.24609 W (it read 0.0617 W); on a 10 x 10 grid of
   `g_off` from 1e-12 to 1e-3 S on switch and rectifier every device reads within 1.4e-4 of
   an exact piecewise-linear integration. A flyback with two secondaries reads 0.610376 /

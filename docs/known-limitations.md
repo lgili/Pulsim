@@ -1357,7 +1357,7 @@ dissipates 1.3962 W in that reverse spike plus 0.0478 W in conduction, 1.4439 W,
 switch 25.023 W.
 
 - `trbdf2` reports 1.4443 W in the diode (3e-4 relative).
-- `dsed` reports 1.44396 W in the diode and 25.0229 W in the switch: it cuts the collapse
+- `dsed` reports 1.44396 W in the diode and 25.0228 W in the switch: it cuts the collapse
   where the rectifier opens (19.3 ps in) and splits each span between the devices that
   carry it. Before 3.2 it booked the whole collapse to the switch and read 1.4091 W in the
   diode (-2.4 %).
@@ -1375,20 +1375,22 @@ What stays open on `dsed`:
   split is 5.2e-3 W off the exact value, with no warning (it was 10 W off before the split).
 - A flyback with two secondaries at `g_off` 1e-6 / 4e-6 S: the second rectifier (about 1.5 W)
   reads +5.3e-4 / +7.7e-4 W off over the first 0.1 / 0.2 ms (+4.4e-4 / +3.3e-4 W before the
-  split); from 0.4 ms on it is 40 times closer than before (6.5e-4 against 2.7e-2 W at 1 ms).
+  split); it is 7 times closer than before at 0.4 ms and 41 times at 1 ms (6.56e-4 against
+  2.7e-2 W).
 - Peaks right after a collapsed transient: the row stored at the event instant is the state
   `dsed` keeps once the fast transient is removed, not a value the circuit passed through.
   On the flyback reference the rectifier current really reverses 19.3 ps after the
-  switch-off and peaks at 0.5284 A; `max i(T1.s)` reads 0.5972 A (0.5674 A before 3.2) and
-  the drain peak 597 kV (567 kV before; 19.2 MV at the cut instant in the exact solution).
+  switch-off and peaks at 0.5284 A; `max i(T1.s)` reads 0.59 to 0.60 A depending on the
+  run (0.56 to 0.57 A before 3.2) and the drain peak 0.59 to 0.60 MV (0.56 to 0.57 MV
+  before; 19.2 MV at the cut instant in the exact solution).
   From 40 ps on the stored rows are closer to the exact waveform than before (0.047 A
   against 0.070 A).
 - With a sampling grid of 1e-9 s the diode reads 1.645 W (1.591 W before 3.2): the 195 ps tail is one trapezoid
   on that grid. Read losses from `device_loss_summary` on a run without `dt`, or with
   `output_rtol=0` and a `dt` that resolves the tail.
 - A negative share (a correction of the sampled conduction) is a negative heat deposit at
-  the event instant in that device's thermal node (down to -1.25e-8 J); the energy over a
-  run is right. `dsed` refuses a thermal junction on the circuits where this happens, and
+  the event instant in that device's thermal node (the two-secondary flyback's second
+  rectifier: shares down to -9.25e-6 J over 1 ms); the energy over a run is right. `dsed` refuses a thermal junction on the circuits where this happens, and
   the forward converter still refuses `set_device_losses` on `dsed`.
 
 Measured 2026-12-20.
