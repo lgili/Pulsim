@@ -3328,7 +3328,8 @@ inline SimulationResult run_transient_trbdf2(
     std::vector<std::pair<Size, Real>> isl_fix;
     std::vector<pwl::HistoryEntry> isl_hv;
     Vector x_isl;
-    auto edge_island_slots = [&](const SwitchStateMask& m, Real dtp) PULSIM_STEP_DRIVER {
+    Vector x_isl2;
+    auto edge_island_slots = [&](const SwitchStateMask& m, Real dtp, bool at_dtp) PULSIM_STEP_DRIVER {
         constexpr Real kEps = std::numeric_limits<Real>::epsilon();
         auto noisy = [&](const pwl::HistoryEntry& e, const Vector& xv, Real dt) {
             const Real mag = std::max(std::abs(stamping::read_node_voltage(xv, e.from)),
@@ -3370,6 +3371,22 @@ inline SimulationResult run_transient_trbdf2(
                                    && noisy(e, x_isl, d));
             }
         }
+        // at_dtp: the slot of a probe committed as a step of dtp. The clean probe's slot is the
+        // current at t + d, off that of t + dtp by O(d) (the old mode's slots it starts from,
+        // the current's slope): -4e-6 A at each turn-on of a single-island flyback, a 2e-6 V
+        // drift of vout over 2 ms at rtol 1e-6. A probe of 2 d extrapolates it back to dtp.
+        Real d2 = Real{0};
+        if (clean && at_dtp) {
+            x_isl2 = x_isl;
+            bool ok = false;
+            try {
+                ok = probe_solve(m, t, Real{2} * d, x_isl2) && x_isl2.allFinite();
+                d2 = last_probe_dt;
+            } catch (const std::runtime_error&) {
+                ok = false;
+            }
+            if (!ok || !(d2 > d)) d2 = Real{0};
+        }
         last_probe_dt = dtp_keep;
         h_probe_learned = learned_keep;
         last_probe_ok = ok_keep;
@@ -3384,9 +3401,33 @@ inline SimulationResult run_transient_trbdf2(
         for (Size k = 0; k < entries.size(); ++k) {
             const auto& e = entries[k];
             if (e.kind != pwl::DevicePool::StoredKind::Capacitor || !noisy(e, x_trial, dtp)) continue;
-            const Real v_p = stamping::read_node_voltage(x_isl, e.from)
-                             - stamping::read_node_voltage(x_isl, e.to);
-            isl_fix.emplace_back(k, Real{2} * e.C_or_L / d * (v_p - e.v_prev) - e.i_prev);
+            auto slot_of = [&](const Vector& xv, Real dd) {
+                const Real v_p = stamping::read_node_voltage(xv, e.from)
+                                 - stamping::read_node_voltage(xv, e.to);
+                return Real{2} * e.C_or_L / dd * (v_p - e.v_prev) - e.i_prev;
+            };
+            // the committed probe: only a slow current's slot. A capacitor the clean probe moved
+            // by more than 1e-3 of its voltage is in a mode as fast as d (an LLC's 200 pF switch
+            // node through the 1 mOhm switch, tau 0.2 ps: 11 % over d = 6e-14 s, its slot read
+            // 174 kA): it keeps the committed probe's own slot. An island's slow current moves
+            // it by i d / C (two flybacks, ulp draws 0..60: at most 1.1e-5 of its voltage).
+            if (at_dtp) {
+                // and only a capacitor with both ends in one floating island (an LLC's resonant
+                // capacitor, one end on the switch node, fired it: +25 % steps on three draws)
+                const auto isl_of = [&](Index v) {
+                    return v >= 0 && v < static_cast<Index>(cm.sn.size()) ? cm.sn[static_cast<Size>(v)]
+                                                                         : Index{-1};
+                };
+                if (isl_of(e.from) < 0 || isl_of(e.from) != isl_of(e.to)) continue;
+                const Real v_d = stamping::read_node_voltage(x_isl, e.from)
+                                 - stamping::read_node_voltage(x_isl, e.to);
+                if (!(std::abs(v_d - e.v_prev)
+                      <= Real{1e-3} * std::max(std::abs(v_d), std::abs(e.v_prev)))) continue;
+            }
+            const Real i1 = slot_of(x_isl, d);
+            isl_fix.emplace_back(k, d2 > Real{0}
+                                        ? i1 + (dtp - d) * (slot_of(x_isl2, d2) - i1) / (d2 - d)
+                                        : i1);
         }
     };
     auto restart_after_gate_event = [&](bool settled, Real t_gates,
@@ -3669,14 +3710,19 @@ inline SimulationResult run_transient_trbdf2(
             const bool be = (dtp > hp * Real{1.0001} || !(m_probe == x_mask)) && !hs.any()
                             && be_probe_step(m_probe, t, dtp, x_be);
             if (be) x_trial = x_be;
-            // No island-slot rule here (edge_island_slots): re-reading an island capacitor's slot
-            // from a longer probe fixed two interleaved flybacks' step after the edge (2.7e-3 V ->
-            // 3e-6 V against dsed) but fired on an LLC's resonant capacitor (+25 % steps), and its
-            // round-off-sized slot changes tipped a chaotic diode chatter (a flyback with 10 pF across
-            // its secondary, on the old path too) into max_steps; restricted to island capacitors,
-            // the flyback cases still moved.
+            // the committed probe's island capacitor slots, as on the slots-from-probe path
+            // below (two interleaved flybacks: the second island at 1.2e7 V common mode on a
+            // 1.2e-14 s probe, its 94 uF output's slot 11.8 A for 2.12 A, vout2 1.3 mV off dsed
+            // after the next step)
+            isl_fix.clear();
+            if (cm_on && !sens.on()) [[unlikely]] edge_island_slots(m_probe, dtp, true);
             step::commit(history, hs, x_trial, dtp,
                          be ? pwl::TrBdf2Stage::BackwardEuler : pwl::TrBdf2Stage::Trapezoidal);
+            if (!isl_fix.empty()) [[unlikely]] {
+                history.snapshot_into(isl_hv);
+                for (const auto& [k, i_new] : isl_fix) isl_hv[k].i_prev = i_new;
+                history.restore(isl_hv);
+            }
             if (learn_gates) {
                 gate.learn_toggles(diodes.num_gated() > 0 ? switch_fn(t_gates)
                                                           : m_probe, t);
@@ -3750,7 +3796,7 @@ inline SimulationResult run_transient_trbdf2(
         // its other slots and its sample keep the short probe. (A probe with the island
         // correction at every solve, cm_u, has its own rule in probe_solve.)
         isl_fix.clear();
-        if (lin && cm_on && !sens.on()) [[unlikely]] edge_island_slots(m_probe, dtp);
+        if (lin && cm_on && !sens.on()) [[unlikely]] edge_island_slots(m_probe, dtp, false);
         history.refresh_derivatives(x_trial, dtp);
         if (!isl_fix.empty()) [[unlikely]] {
             history.snapshot_into(isl_hv);
