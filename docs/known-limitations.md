@@ -1373,6 +1373,15 @@ switch 24.957 W.
 For a per-device loss on a circuit like this use `trbdf2`, or add the snubber or clamp the
 real circuit has. Measured 2026-12-19.
 
+## trbdf2: a half-bridge LLC with a small switch-node capacitor aborts at tight tolerance
+
+A half-bridge LLC with 200 pF at the switch node and 1 mOhm switches runs on `trbdf2` at the
+default `rtol` (21 of 21 one-ulp draws since [Unreleased]). At `rtol=1e-6` it still stops with
+"max_steps exhausted" about 4 us in, and on `integrator='esdirk43'` at both tolerances; 3.1.0
+does the same. A diode re-initialisation step that a gate-edge landing stretches can loop the
+same way (not seen in a run). Workaround: the default `rtol`, or `engine='pwl'` with an
+explicit `dt`. Measured 2026-12-20.
+
 ## trbdf2: more step rejections on diodes carrying nanoamperes
 
 A clamp diode carrying 10 nA to 1 uA costs 244 step rejections where 3.1.0 took 69, with a
