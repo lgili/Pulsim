@@ -76,6 +76,28 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   chatter-gap counts on `boost_pfc_open_loop` (D1/D4 108 -> 112, D2/D3 13 -> 10): over 61
   one-ulp draws their means are unchanged (D1 110.1 -> 110.3, D2 10.9 -> 10.5).
 
+### Fixed (waves 52 to 54, variable step)
+
+- `engine="trbdf2"` (default integrator): a diode that turns on across a small capacitor no
+  longer chatters on and off after its turn-on. The 1 mOhm on-resistance dumps the capacitor
+  in about 10 fs; the trapezoidal stage flipped that decay's sign, which read as a reverse
+  current, so the diode turned off 20 fs after it turned on, again and again. A diode whose
+  turn-on closes a loop of capacitors, voltage sources and ON switches is now held on while
+  a backward-Euler step over the same interval keeps it on; two diodes turning on together
+  are both held. What the held runs still read wrong is in "trbdf2: a diode turning on
+  across a small capacitor" in `docs/known-limitations.md`. A flyback with 10 pF across its secondary to 0.3 ms:
+  4.46M steps -> 81k, and it finishes at `rtol=1e-6` (it stopped with "max_steps
+  exhausted"). Two interleaved flybacks with 1 nF across the second rectifier: 1.42M steps
+  -> 16k, second output 4.0e-2 -> 1.1e-4 V off `dsed`. A light-load diode bridge with 10 pF
+  to 10 nF across each diode (24-point sweep): 1.10M steps -> 26k, worst output average
+  0.358 V -> 2.2e-3 V off `dsed`, every turn-off within 6.6 ns of `dsed`'s (up to 196 us
+  off before). Where no capacitor is dumped the engine runs as before: a half-wave
+  rectifier, a snubbed flyback rectifier and a MOSFET half-bridge leg with body diodes are
+  bit-identical over 24-point sweeps, as are the MOSFET and IGBT per-edge switching
+  energies and every reference reading. A half-bridge LLC with 1 nF across its rectifier
+  diodes takes up to 25 % more steps on 2 of 21 one-ulp draws (mean error against `dsed`
+  unchanged, 5.15e-4 V).
+
 ### Fixed (wave 47, variable step)
 
 - `engine="trbdf2"`: a step already at the step floor that is stretched to land on a gate
