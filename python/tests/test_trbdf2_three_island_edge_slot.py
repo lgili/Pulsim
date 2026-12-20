@@ -13,25 +13,35 @@ worst step over ulp draws 0..20 7.7e-7 V (the build before: 6.5e-6 V; with only 
 rule: 6.0e-5 V). Oracle: engine='dsed'.
 """
 
+import hashlib
 import warnings
 
 import numpy as np
 import pulsim as p
+import pytest
 
 T = 1e-5
 CAPS = (47e-6, 94e-6, 22e-6)
 
 
-def _fly3():
+def _ulp(seed, kind, name, v):
+    # the one-ulp-scale value draws of the review battery (tools/fuzzplug.py); 0: nominal
+    if not seed:
+        return v
+    h = hashlib.sha256(f"{seed}|{kind}|{name}|{v!r}".encode()).digest()
+    return v * (1.0 + (h[0] % 17 - 8) * 2.2e-16)
+
+
+def _fly3(seed):
     b = p.CircuitBuilder()
     b.add_voltage_source("Vin", "vin", "gnd", 24.0)
     for j, c in enumerate(CAPS, 1):
         b.add_transformer(f"T{j}", "vin", f"sw{j}", f"sg{j}", f"sp{j}", L_p=200e-6, L_s=200e-6, k=0.95)
         b.add_mosfet(f"Q{j}", f"sw{j}", "gnd")
         b.add_diode(f"D{j}", f"sp{j}", f"vo{j}", 1e3, 1e-9, V_th=0.7)
-        b.add_capacitor(f"C{j}", f"vo{j}", f"sg{j}", c)
-        b.add_resistor(f"RL{j}", f"vo{j}", f"sg{j}", 10.0)
-        b.add_resistor(f"Rt{j}", f"sg{j}", "gnd", 1e6)
+        b.add_capacitor(f"C{j}", f"vo{j}", f"sg{j}", _ulp(seed, "add_capacitor", f"C{j}", c))
+        b.add_resistor(f"RL{j}", f"vo{j}", f"sg{j}", _ulp(seed, "add_resistor", f"RL{j}", 10.0))
+        b.add_resistor(f"Rt{j}", f"sg{j}", "gnd", _ulp(seed, "add_resistor", f"Rt{j}", 1e6))
     n = b.graph.num_switches
     specs = [(b.switch_index_of(f"Q{j}"), (j - 1) / 3, (j - 1) / 3 + 0.4 / 3) for j in (1, 2, 3)]
     bps = sorted({x for _, a, e in specs for x in (a, e)} | {0.0})
@@ -57,8 +67,10 @@ def _fly3():
     return b, Fn()
 
 
-def test_three_island_outputs_follow_dsed_step_by_step():
-    b, fn = _fly3()
+# draws 3 and 4 hit the two defects on macOS (which draw does is decided at round-off elsewhere)
+@pytest.mark.parametrize("seed", [0, 3, 4, 11])
+def test_three_island_outputs_follow_dsed_step_by_step(seed):
+    b, fn = _fly3(seed)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         ex = p.simulate(b, t_end=2e-3, engine="dsed", dt=5e-9, switch_fn=fn)
