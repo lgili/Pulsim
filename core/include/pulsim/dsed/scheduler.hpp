@@ -2977,10 +2977,14 @@ private:
             const std::vector<std::pair<const SchedulerDiode*, bool>>& flips)
         requires HasNodePairVoltage<System> {
         if constexpr (HasExactStep<System>
-                      && requires(Vector& v) { system_.record_event_projection(t, v, v, proj_from_, Real{0}, Real{0}); }) {
-            if (!(proj_tau_ > Real{0}) || x_held.size() != x.size()) return;
+                      && requires(Vector& v) { system_.record_event_projection(t, v, v, proj_from_, Real{0}, Real{0});
+                                               system_.fast_cluster_tau(Real{0}); }) {
+            if (!(proj_thr_ > Real{0}) || x_held.size() != x.size()) return;
             system_.set_mask(mask);
             if (!system_.has_exact_step()) return;
+            // the pre-flip mode's own cluster (proj_tau_ is the instant's largest, maybe another mode's)
+            const Real tau = system_.fast_cluster_tau(proj_thr_);
+            if (!(tau > Real{0})) return;
             Vector y(x.size());
             const auto reversed = [&](Real d) {
                 advance_(t, x_held, d, y);
@@ -2990,7 +2994,7 @@ private:
             };
             if (reversed(Real{0})) return;   // broken before the collapse: not this case
             Real lo = Real{0}, hi = Real{-1};
-            for (Real d = proj_tau_ / Real{1024}; d <= Real{64} * proj_tau_; d *= Real{2}) {
+            for (Real d = tau / Real{1024}; d <= Real{64} * tau; d *= Real{2}) {
                 if (reversed(d)) { hi = d; break; }
                 lo = d;
             }
@@ -3005,6 +3009,7 @@ private:
             for (const auto& [p, on] : flips)
                 if (!(law_signal_(*p, on, t, y) > Real{0})) diode_bits_.set(p->switch_idx, on);
             x = y;
+            proj_xout_ = y;   // the next round chains the cut (diagnostics['event_projections'])
         } else {
             (void)t; (void)x; (void)mask; (void)x_held; (void)flips;
         }
