@@ -1356,9 +1356,15 @@ switch 24.957 W.
 
 - `trbdf2` reports 1.4443 W in the diode (3e-4 relative).
 - `dsed` books the whole collapse to the switch as an impulse (23.631 W impulse + 1.427 W
-  `P_avg`) and reports 1.4091 W in the diode (-2.4 %). With a sampling grid of 1e-9 s it
-  reports 1.591 W, 0.36 W above its own energy balance: the state it holds after the collapse
-  does not follow the winding law. Open defect.
+  `P_avg`) and reports 1.4091 W in the diode (-2.4 %). It collapses the 9.75 ps leakage
+  transient with the rectifier still on and only then turns the rectifier off; in the closed
+  form the rectifier opens 19.3 ps into the collapse, and its share of the rest (32.19 uJ on
+  one steady edge, against 31.11 uJ from `dsed`) is lost to the switch. With the collapse
+  resolved step by step (`output_rtol=0`, `dt=2e-10`, 0.1 ms) `dsed` agrees with `trbdf2`
+  to 2.5e-4. With a sampling grid of 1e-9 s it reports 1.591 W, 0.36 W above its own energy
+  balance: the 195 ps tail is one trapezoid on that grid. Open defect; the run's
+  `impulse_energy` warning names the devices that switched inside the collapse and points
+  to `engine="trbdf2"`.
 - `pwl` reports 0.048 W in the diode, its conduction alone, and books the collapse (26.35 W)
   as impulse energy that is not split per device.
 

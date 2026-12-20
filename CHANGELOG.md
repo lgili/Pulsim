@@ -6,6 +6,17 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed (wave 46, exact engine)
+
+- `engine="dsed"`: the `impulse_energy` warning says when per-device losses are not exact.
+  When a second device switches inside a current cut that `dsed` collapses in one instant
+  (the flyback reference's rectifier opens 19.3 ps into a 9.75 ps leakage collapse), the
+  warning names that device and points to `engine="trbdf2"`. No number changes: the
+  rectifier still reads 1.4091 W against 1.4439 W in closed form (-2.4 %); see
+  "Flyback rectifier diode loss" in `docs/known-limitations.md`. In a run whose cuts have
+  more than one cause, the device that caused one cut can be listed as having switched
+  inside another.
+
 ### Fixed (wave 45, variable step)
 
 - `engine="trbdf2", integrator="esdirk43"`: a diode bridge at light load no longer skips
