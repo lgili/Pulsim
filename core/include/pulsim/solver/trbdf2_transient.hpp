@@ -7445,11 +7445,24 @@ inline SimulationResult run_transient_trbdf2(
                     // as it was without it (once per t). Retaken at half length instead, a gate
                     // edge's femtosecond mode (a PSFB secondary on a 1 MOhm tie) read the same at
                     // every half and walked h to a singular factorization.
+                    // An end that crossed too keeps its crossing: the bracket runs from the
+                    // re-step to the end (a half-wave's load edge: the stage read the decay
+                    // below zero, the bracket collapsed onto it and the diode turned off 2.3 us
+                    // early, then 1.2 us late at its real zero after the re-turn-on).
                     if constexpr (kE) {
-                        if (!sdirk && tb < t + h && t != ed_nox_t
-                            && (loc_signal(x_1) > Real{0}) == (sa > Real{0})) {
+                        const bool end_kept = (loc_signal(x_1) > Real{0}) == (sa > Real{0});
+                        if (!sdirk && tb < t + h && (t != ed_nox_t || !end_kept)) {
                             Real sm = 0;
-                            if (loc_trial(tb, sm) && (sm > Real{0}) == (sa > Real{0})) {
+                            const bool ruled_out = loc_trial(tb, sm) && (sm > Real{0}) == (sa > Real{0});
+                            if (ruled_out && !end_kept) {
+                                br.ta = tb;
+                                br.sa = br.sa_raw = sm;
+                                loc_moved(events::BracketEnd::A);
+                                br.tb = t + h;
+                                br.sb = br.sb_raw = loc_signal(x_1);
+                                x_tb = x_1;
+                                ed_slots(step::Esdirk43::n_stages - 1, h, ed_ib);
+                            } else if (ruled_out) {
                                 ++st.n_reject;
                                 ed_nox_t = t;
                                 ed_nox_h = h;
@@ -7466,6 +7479,11 @@ inline SimulationResult run_transient_trbdf2(
                                         ed_nox[d] = 1;
                                     }
                                 }
+                                // a transient faster than the step, as the restart chain of
+                                // note_on_peak expects: without this the turn-off band kept the
+                                // edge's 6.6 A peak (a 1.5e-6 A leakage band for a 5e-7 A load)
+                                // and a real turn-off 10 us later came 158 us late
+                                peak_probe = true;
                                 return step::Verdict::Reject;
                             }
                         }
