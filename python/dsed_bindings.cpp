@@ -608,7 +608,7 @@ void reinit_records_into(AdapterT& adapter, const ResultT& res, py::dict& d) {
                 rd["area_nodes"] = r.area_nodes;
                 rd["areas"] = r.areas;
             }
-            if (!r.energies.empty()) {
+            if (!r.energy_devices.empty()) {   // energies empty: a split that is not exact
                 rd["energy_devices"] = r.energy_devices;
                 rd["energies"] = r.energies;
             }

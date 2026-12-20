@@ -3664,7 +3664,9 @@ void init_module(py::module_& m) {
                       "engine='dsed': each of energy_devices' share of dW [J], from its "
                       "law over the collapsed transient (closed form); dW minus their "
                       "sum is booked to the cause. Empty: dW is the cause's alone "
-                      "(pulsim.losses.impulse_losses).");
+                      "(pulsim.losses.impulse_losses); empty with energy_devices set: a "
+                      "diode's law breaks inside the collapse, the split is not exact "
+                      "and dW is booked whole to the cause.");
 
     py::class_<CommutationEvent>(m, "CommutationEvent",
         "Sub-step commutation timing event (V2.2 + V3).")

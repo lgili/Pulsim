@@ -2186,12 +2186,11 @@ def device_loss_summary(
       ``n_impulses`` / ``P_impulse_avg`` (0 when nothing was booked to it).
       A branch-form element with ``R_on > 0`` is reported as a conductance
       switch (``g_on = 1/R_on``) and gets the impulsive keys only when
-      energy was booked to it. When a device with a kernel loss port causes
-      a record, the kernel deposited that record's whole ``dW`` in the port's
-      junction (``impulse_in_junction=True``; the port's
-      ``device_energy(...)["E_impulse"]``): on ``engine='dsed'`` the other
-      devices' shares of a split collapse are not deposited in their
-      junctions (no flag there).
+      energy was booked to it. When a device with a kernel loss port has
+      impulsive energy booked to it, the kernel deposited that energy in
+      the port's junction too (``impulse_in_junction=True``; the port's
+      ``device_energy(...)["E_impulse"]``), a ``dsed`` split collapse's
+      share included (a negative share lowers the port's conduction).
     * **shockley_diode** (``add_shockley_diode``) — the current is the
       kernel's exponential law at each stored state
       (``static_device_readings``). Reports ``i_avg``,
@@ -3260,13 +3259,8 @@ def device_loss_summary(
         # (E_impulse of device_energy; add-in-kernel-event-losses item 3).
         names = getattr(builder, "_device_loss_names", None)
         ported = set(names()) if callable(names) else set()
-        # the port deposits a record's whole dW in its cause's junction (dsed's
-        # per-device shares are not deposited in the other devices' junctions)
-        causes = {_impulse_cause(builder, result, r)
-                  for r in getattr(result, "reinit_records", None) or ()
-                  if getattr(r, "kind", "") != "start_projection"} if ported else set()
         for entry in summary:
-            if entry.get("name") in ported & causes and entry.get("E_impulse_total"):
+            if entry.get("name") in ported and entry.get("E_impulse_total"):
                 entry["impulse_in_junction"] = True
         # a source charging a capacitor at the start (dsed / trbdf2 list the
         # source): no device carries that energy, so there is no entry to miss

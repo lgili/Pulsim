@@ -2279,8 +2279,14 @@ private:
                     // a collapsed transient that carried a real state (an interrupted
                     // inductor current) is an impulse record with its energy (F-5-10)
                     if constexpr (requires { system_.record_event_projection(t, x, x, proj_from_, thr); })
-                        if (!start_decision_)
+                        if (!start_decision_) {
                             system_.record_event_projection(t, proj_xpre_, x, proj_from_, split_off_ ? Real{0} : thr);
+                            if constexpr (requires { system_.has_open_split(); system_.mark_event_split_inexact(); })
+                                if (std::exchange(split_broken_, false)
+                                    || (!split_off_ && system_.has_open_split()
+                                        && split_breaks_law_(t, proj_xpre_, thr, std::numeric_limits<Real>::infinity())))
+                                    system_.mark_event_split_inexact();
+                        }
                     proj_thr_ = thr;   // cut_collapse_at_reversal_'s split
                     if (output_rtol_ > Real{0}) {
                         proj_y0_.resize(system_.recover_from_state().rows());
@@ -2983,20 +2989,25 @@ private:
     /// their bit (the next pass decides them from the new state). A flip that only the
     /// slow part brings (none within 64 τ) keeps the projected state. shortcut: the first
     /// pass only; a second reversal inside the remaining collapse is projected.
-    PULSIM_HOOKS_NOINLINE void cut_collapse_at_reversal_(
+    PULSIM_HOOKS_NOINLINE bool cut_collapse_at_reversal_(
             Real t, Vector& x, const MaskT& mask, const Vector& x_held,
-            const std::vector<std::pair<const SchedulerDiode*, bool>>& flips)
+            const std::vector<std::pair<const SchedulerDiode*, bool>>& flips, bool check_laws = false)
         requires HasNodePairVoltage<System> {
         if constexpr (HasExactStep<System>
                       && requires(Vector& v) { system_.record_event_projection(t, v, v, proj_from_, Real{0}, Real{0});
                                                system_.fast_cluster_tau(Real{0});
                                                system_.project_slow(t, v, Real{0}); }) {
-            if (!(proj_thr_ > Real{0}) || x_held.size() != x.size()) return;
+            if (!(proj_thr_ > Real{0}) || x_held.size() != x.size()) return false;
+            // a branch-form diode (an ideal one, R_on = 0) gets no share of the split: its
+            // collapse is projected whole, as before the split (its pre-flip mode may not be
+            // posable: an ideal diode ON closing a loop with the source)
+            for (const auto& f : flips)
+                if (f.first->reads_current()) return false;
             system_.set_mask(mask);
-            if (!system_.has_exact_step()) return;
+            if (!system_.has_exact_step()) return false;
             // the pre-flip mode's own cluster (proj_tau_ is the instant's largest, maybe another mode's)
             const Real tau = system_.fast_cluster_tau(proj_thr_);
-            if (!(tau > Real{0})) return;
+            if (!(tau > Real{0})) return false;
             Vector y(x.size());
             // the flips' largest law signal along the mode (> 0: one reversed)
             const auto signal = [&](Real d) {
@@ -3006,7 +3017,7 @@ private:
                 return s;
             };
             Real s_lo = signal(Real{0}), s_hi = 0;
-            if (!(s_lo <= Real{0})) return;   // broken before the collapse: not this case
+            if (!(s_lo <= Real{0})) return false;   // broken before the collapse: not this case
             Real lo = Real{0}, hi = Real{-1};
             for (Real d = tau / Real{1024}; d <= Real{64} * tau; d *= Real{2}) {
                 const Real s = signal(d);
@@ -3014,7 +3025,7 @@ private:
                 lo = d;
                 s_lo = s;
             }
-            if (!(hi > Real{0})) return;
+            if (!(hi > Real{0})) return false;
             // Illinois on the bracket (the signal is a smooth sum of exponentials; bisection
             // to 1e-12 took ~40 exact advances per event: the flyback ran +7 %)
             int side = 0;
@@ -3036,8 +3047,9 @@ private:
             advance_(t, x_held, hi, y);
             // decided on the trajectory itself (the drift taken out below can move a current
             // that just crossed zero back over it)
+            MaskT bits = diode_bits_;
             for (const auto& [p, on] : flips)
-                if (!(law_signal_(*p, on, t, y) > Real{0})) diode_bits_.set(p->switch_idx, on);
+                if (!(law_signal_(*p, on, t, y) > Real{0})) bits.set(p->switch_idx, on);
             // the clock stays at t: the span's slow drift (the slow manifold's move) is taken
             // out, so only the collapse has advanced (L_o of the forward converter moved by
             // 1.2e-6 of its current, its di/dt over the 30 ps span, before)
@@ -3046,13 +3058,50 @@ private:
             system_.project_slow(t, p0, proj_thr_);
             system_.project_slow(t, p1, proj_thr_);
             y -= p1 - p0;
+            // check_laws: the cut is the trajectory only if every diode keeps its law along
+            // the span and along the rest of the collapse in the mode after it; otherwise
+            // nothing is cut (a two-secondary flyback's second rectifier at g_off = 1e-9 S:
+            // the event is booked as before, true returned)
+            if (check_laws) {
+                if (split_breaks_law_(t, x_held, proj_thr_, hi)) return true;
+                system_.set_mask(mask.overlay(bits, diode_owned_));
+                const bool rest_breaks = split_breaks_law_(t, y, proj_thr_, std::numeric_limits<Real>::infinity());
+                system_.set_mask(mask);
+                if (rest_breaks) return true;
+            }
+            diode_bits_ = bits;
             // replaces the round x_held -> projected (a restart of the record from x_held)
             system_.record_event_projection(t, x_held, y, proj_from_, proj_thr_, hi);
             x = y;
             proj_xout_ = y;   // the next round chains the cut (diagnostics['event_projections'])
         } else {
-            (void)t; (void)x; (void)mask; (void)x_held; (void)flips;
+            (void)t; (void)x; (void)mask; (void)x_held; (void)flips; (void)check_laws;
         }
+        return false;
+    }
+
+    /// Whether a diode's law breaks along the collapsed transient a split was computed on
+    /// (from x0 in the current mode, sampled from tau/1024 up to 8 tau of its cluster or
+    /// `horizon`, exclusive): then the projected mode is not the trajectory and the
+    /// per-device split is not exact (the run books the collapse whole to its cause, as
+    /// before the split, and the impulse_energy warning names its devices). A two-secondary
+    /// flyback at g_off = 1e-9 S read its rectifiers 14x the exact value there.
+    [[nodiscard]] bool split_breaks_law_(Real t, const Vector& x0, Real thr, Real horizon)
+        requires HasNodePairVoltage<System> {
+        if constexpr (requires { system_.fast_cluster_tau(Real{0}); system_.current_mask(); }) {
+            const Real tau = system_.fast_cluster_tau(thr);
+            if (!(tau > Real{0})) return false;
+            const auto& m = system_.current_mask();
+            Vector y(x0.size());
+            // up to 8 tau, where the collapse has given up all but e^-16 of its energy: a later
+            // reversal is an event of its own (a two-secondary flyback's D1, 34 ns on)
+            for (Real d = tau / Real{1024}; d <= Real{8} * tau && d < horizon; d *= Real{2}) {
+                advance_(t, x0, d, y);
+                for (const auto& dd : diodes_)
+                    if (breaks_law_(dd, m.get(dd.switch_idx), t, y)) return true;
+            }
+        }
+        return false;
     }
 
     /// The LCP's companion over h_e turns OFF a diode that was ON and whose current still
@@ -3065,6 +3114,7 @@ private:
     /// reversal slower than the cluster's 64 tau keeps the LCP's projection.
     void cut_opened_(Real t, Vector& x, MaskT& mask, const MaskT& prev_bits)
         requires HasNodePairVoltage<System> {
+        split_broken_ = false;
         if (start_decision_) return;
         std::vector<std::pair<const SchedulerDiode*, bool>> flips;
         MaskT on_bits = diode_bits_;
@@ -3082,9 +3132,10 @@ private:
         if (flips.empty() || !enable_event_projection_) return;
         proj_thr_ = projection_threshold_(t);
         const Vector x_held = x;
-        cut_collapse_at_reversal_(t, x, mask.overlay(on_bits, diode_owned_), x_held, flips);
+        const bool broken = cut_collapse_at_reversal_(t, x, mask.overlay(on_bits, diode_owned_), x_held, flips, true);
         if (!(x == x_held)) mask = mask.overlay(diode_bits_, diode_owned_);
         else split_off_ = true;   // not cut: the collapse is booked whole to its cause
+        split_broken_ = broken;
         system_.set_mask(mask);
     }
 
@@ -4830,6 +4881,7 @@ private:
     Real proj_t_ = std::numeric_limits<Real>::quiet_NaN(), proj_tau_ = 0;
     Real proj_thr_ = 0;   // project_'s last fast threshold
     bool split_off_ = false;   // cut_opened_: an opened diode's collapse was not cut, no split
+    bool split_broken_ = false;   // cut_opened_: not cut because a diode law breaks inside (record inexact)
 
     Real proj_a_ = 0;   // rule off: the pending record's moved amplitude, max |Δx| over the state
 

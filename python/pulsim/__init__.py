@@ -2190,6 +2190,9 @@ def _warn_impulse_energy(res, builder, on_impulse, pwl=False) -> None:
         len(r.devices) > 1 or (len(r.areas) > 1 and sum(
             abs(a) > 1e-3 * max(abs(x) for x in r.areas) for a in r.areas) > 1)
         for r in hot)
+    # dsed's split collapse a diode law breaks inside: energy_devices without energies
+    inexact = sorted({d for r in hot if not getattr(r, "energies", None)
+                      for d in getattr(r, "energy_devices", None) or ()})
     _planning.emit("impulse_energy",
         f"simulate(): {len(hot)} instantaneous current cut(s) of "
         f"{', '.join(repr(s) for s in states)} destroyed {total:.4g} J "
@@ -2201,7 +2204,10 @@ def _warn_impulse_energy(res, builder, on_impulse, pwl=False) -> None:
            f"impulse reaches other devices, which can conduct during the collapse, but "
            f"its energy is booked whole to '{dev}', and part of it is missed when dt "
            f"nears the cut's L*g_off time constant; read losses from engine='trbdf2'."
-           if shared else ""),
+           if shared else "")
+        + (f" dsed booked these cuts whole to '{dev}': a diode's law breaks inside the "
+           f"collapsed transient, so the shares of {', '.join(repr(d) for d in inexact)} "
+           f"are not exact; read their losses from engine='trbdf2'." if inexact else ""),
         UserWarning, stacklevel=4)
 
 

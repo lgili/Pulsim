@@ -1454,6 +1454,7 @@ public:
         };
         const auto merge_split = [&](ReinitRecord& last) {
             if (!(fast_threshold > Real{0}) || !(rec.states.size() || chain)) return;
+            if (!last.energy_devices.empty() && last.energies.empty()) return;   // inexact: booked whole
             ReinitRecord s;
             split_collapse_(s, e, t, x0, x, fast_threshold, horizon);
             for (Size q = 0; q < s.energy_devices.size(); ++q) {
@@ -1520,6 +1521,20 @@ public:
         proj_rec_open_ = true;
         proj_rec_idx_ = proj_log_.size() - 1;
         proj_rec_xout_ = x;
+    }
+
+    /// The open record of this event carries a per-device split.
+    [[nodiscard]] bool has_open_split() const noexcept {
+        return proj_rec_open_ && proj_rec_idx_ + 1 == proj_log_.size() && !proj_log_.back().energies.empty();
+    }
+    /// The scheduler found a diode law broken along the split's collapse: the split is
+    /// dropped (dW is booked whole to the cause) and `energy_devices` (with `energies`
+    /// empty) names the devices whose share is not exact.
+    void mark_event_split_inexact() {
+        if (!proj_rec_open_ || proj_rec_idx_ + 1 != proj_log_.size()) return;
+        auto& r = proj_log_.back();
+        r.energies.clear();
+        if (r.energy_devices.empty()) r.energy_devices = r.devices;
     }
 
     /// Each conductance switch / diode's share of a collapsed transient x0 -> x in the

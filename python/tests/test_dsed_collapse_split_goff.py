@@ -86,8 +86,7 @@ def test_no_negative_impulse_share_and_no_empty_count():
 
 
 def test_impulse_in_junction_only_where_the_port_deposited_it():
-    """The loss port deposits a record's whole dW in its cause's junction; the summary
-    flags exactly the ported devices whose port booked impulsive energy."""
+    """The summary flags exactly the ported devices whose port booked impulsive energy."""
     b, sfn = _flyback(1e-6, 1e-6)
     for d in ("SW", "D1"):
         b.set_device_losses(d, Tj=25.0)
@@ -129,3 +128,83 @@ def test_split_on_the_lcp_mode_selection():
     for name, ref in zip(("SW", "D1"), _REF[(1e-9, 1e-9)]):
         tot = s[name]["P_avg"] + s[name].get("P_impulse_avg", 0.0)
         assert abs(tot / ref - 1) < 1e-3, (name, tot, ref)
+
+
+def _buck():
+    b = p.CircuitBuilder()
+    b.add_voltage_source("Vin", "vin", "0", 24.0)
+    b.add_switch("S", "vin", "sw", 200.0, 1e-6)
+    b.add_diode("D", "0", "sw", 200.0, 1e-6)
+    b.add_inductor("L", "sw", "out", 100e-6)
+    b.add_capacitor("C", "out", "0", 47e-6, 0.0)
+    b.add_resistor("R", "out", "0", 5.0)
+    return b, p.make_pwm_switch_fn(50e3, 0.4, 0, b.graph.num_switches, 0.0)
+
+
+@pytest.mark.parametrize("which", ["flyback", "buck"])
+def test_loss_port_books_each_share_as_the_summary(which):
+    """The in-kernel loss port books a split collapse per device, as device_loss_summary
+    does: each device's port energy (conduction + impulse) equals its summary within 1e-4
+    (measured 3e-10). Booked whole to the switch, the flyback's rectifier port read 1.6 %
+    above its summary (the port code of acfe1a97). The buck has no split (as before)."""
+    b, sfn = _flyback(1e-6, 1e-6) if which == "flyback" else _buck()
+    devs = ("SW", "D1") if which == "flyback" else ("S", "D")
+    for d in devs:
+        b.set_device_losses(d, Tj=25.0)
+    r, s = _summary(b, sfn, 9e-5 if which == "flyback" else 2e-4)
+    assert any(rec.energies for rec in r.reinit_records) == (which == "flyback")
+    for d in devs:
+        e = r.device_energy(d)
+        port = e["E_cond_electrical"] + e["E_impulse"]
+        summ = s[d]["E_total"] + s[d].get("E_impulse_total", 0.0)
+        assert abs(port / summ - 1) < 1e-4, (d, port, summ)
+
+
+def _flyback2(gsw, gd1, gd2):
+    """A flyback with two secondaries (24 V, all three windings 100 uH coupled k = 0.95)."""
+    b = p.CircuitBuilder()
+    b.add_voltage_source("Vin", "vin", "0", 24.0)
+    b.add_switch("SW", "d", "0", 200.0, gsw)
+    b.add_inductor("Lp", "vin", "d", 100e-6)
+    b.add_inductor("Ls1", "s1", "0", 100e-6)
+    b.add_inductor("Ls2", "s2", "0", 100e-6)
+    for a, c in (("Lp", "Ls1"), ("Lp", "Ls2"), ("Ls1", "Ls2")):
+        b.add_inductor_coupling(a, c, 0.95)
+    b.add_diode("D1", "s1", "out", 200.0, gd1)
+    b.add_diode("D2", "s2", "out2", 200.0, gd2)
+    b.add_capacitor("Cout", "out", "0", 47e-6, 0.0)
+    b.add_resistor("Rload", "out", "0", 10.0)
+    b.add_capacitor("C2", "out2", "0", 47e-6, 0.0)
+    b.add_resistor("R2", "out2", "0", 20.0)
+    return b, p.make_pwm_switch_fn(50e3, 0.4, 0, b.graph.num_switches, 0.0)
+
+
+def test_two_secondary_flyback_small_goff_is_booked_as_before_and_warned():
+    """At g_off = 1e-9 S a diode's law breaks inside the collapse the split is computed on:
+    the split is not exact there (it read D1 8.34 W / D2 5.88 W against an exact
+    0.610 / 0.826 W), so dsed books each cut whole to the switch as it did before the split
+    (46.884207 / 0.042514 / 0.028246 W) and the impulse_energy warning names the devices.
+    Bound 1e-4: the run is the build before the split's, bit for bit on macOS."""
+    b, sfn = _flyback2(1e-9, 1e-9, 1e-9)
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        r = p.simulate(b, 1e-3, switch_fn=sfn, engine="dsed")
+    assert not any(rec.energies for rec in r.reinit_records)
+    msg = " ".join(str(x.message) for x in w if "instantaneous current cut" in str(x.message))
+    assert "not exact" in msg and "'D1'" in msg and "'D2'" in msg, msg
+    s = {e["name"]: e for e in p.device_loss_summary(b, r, switch_fn=sfn)}
+    for name, before in (("SW", 46.884207), ("D1", 0.042514), ("D2", 0.028246)):
+        tot = s[name]["P_avg"] + s[name].get("P_impulse_avg", 0.0)
+        assert abs(tot / before - 1) < 1e-4, (name, tot, before)
+
+
+def test_two_secondary_flyback_split_matches_the_exact_reference():
+    """Where every diode keeps its law along the collapse the split stays: g_off 1e-6 /
+    1e-6 / 4e-6 against an exact PWL integration of the five states (oracle_fly2.py
+    extended to two secondaries): SW 45.093171, D1 0.325219, D2 1.538804 W. Bound 2e-3;
+    before the split D2 read +1.8 %."""
+    b, sfn = _flyback2(1e-6, 1e-6, 4e-6)
+    _, s = _summary(b, sfn)
+    for name, ref in (("SW", 45.093171), ("D1", 0.325219), ("D2", 1.538804)):
+        tot = s[name]["P_avg"] + s[name].get("P_impulse_avg", 0.0)
+        assert abs(tot / ref - 1) < 2e-3, (name, tot, ref)
