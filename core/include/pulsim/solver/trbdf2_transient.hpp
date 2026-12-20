@@ -3406,6 +3406,17 @@ inline SimulationResult run_transient_trbdf2(
                                  - stamping::read_node_voltage(xv, e.to);
                 return Real{2} * e.C_or_L / dd * (v_p - e.v_prev) - e.i_prev;
             };
+            // the committed probe: only a slow current's slot. A capacitor the clean probe moved
+            // by more than 1e-3 of its voltage is in a mode as fast as d (an LLC's 200 pF switch
+            // node through the 1 mOhm switch, tau 0.2 ps: 11 % over d = 6e-14 s, its slot read
+            // 174 kA): it keeps the committed probe's own slot. An island's slow current moves
+            // it by i d / C (two flybacks, ulp draws 0..60: at most 1.1e-5 of its voltage).
+            if (at_dtp) {
+                const Real v_d = stamping::read_node_voltage(x_isl, e.from)
+                                 - stamping::read_node_voltage(x_isl, e.to);
+                if (!(std::abs(v_d - e.v_prev)
+                      <= Real{1e-3} * std::max(std::abs(v_d), std::abs(e.v_prev)))) continue;
+            }
             const Real i1 = slot_of(x_isl, d);
             isl_fix.emplace_back(k, d2 > Real{0}
                                         ? i1 + (dtp - d) * (slot_of(x_isl2, d2) - i1) / (d2 - d)
@@ -6301,7 +6312,13 @@ inline SimulationResult run_transient_trbdf2(
                     h_lo = std::max(h_min, h_cond);
                 }
             }
-            if (err > Real{1} && h <= h_lo * Real{1.0001}) {
+            // A floor step the landing stretched to an edge within h_min/2 past it (the LLC's
+            // gate edge 1.29e-15 s past a 5e-15 s floor step: 6.29e-15 s, err 142) is the
+            // floor: a reject's retake is stretched to the same step, and the run ground to
+            // max_steps on 7 of 21 ulp draws.
+            const bool land_floor =
+                h > h_ctrl && h_ctrl <= h_lo * Real{1.0001} && !std::isnan(t_land);
+            if (err > Real{1} && (h <= h_lo * Real{1.0001} || land_floor)) {
                 // Cannot shrink further: accept, but CONFESS —
                 // silence here would be an unbounded-error hole.
                 step_forced_accept = true;
@@ -6467,7 +6484,7 @@ inline SimulationResult run_transient_trbdf2(
                 ++st.n_interp_rejects;
                 return step::Verdict::Reject;
             }
-            if (err > Real{1} && h > h_lo * Real{1.0001}) {
+            if (err > Real{1} && h > h_lo * Real{1.0001} && !land_floor) {
                 // reject: elementary controller, order-3 exponent
                 const Real fac = kE && !sdirk
                     ? step::LteController::reject_factor(err, step::Esdirk43::err_exponent)
