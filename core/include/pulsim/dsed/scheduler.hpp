@@ -2217,7 +2217,8 @@ private:
             fast_k_ = 0;
             fast_t_.clear();
             if (system_.has_exact_step()) {
-                system_.exact_fast_samples(t_e, dt_max_, fast_t_);
+                if (output_rtol_ > Real{0}) system_.exact_fast_samples(t_e, dt_max_, fast_t_);
+                else system_.exact_fast_samples(t_e, dt_max_, fast_t_, Real{1});
             }
         }
     }
