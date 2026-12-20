@@ -1377,8 +1377,8 @@ real circuit has. Measured 2026-12-19.
 
 A half-bridge LLC with 200 pF at the switch node and 1 mOhm switches runs on `trbdf2` at the
 default `rtol` (21 of 21 one-ulp draws since [Unreleased]). At `rtol=1e-6` it still stops with
-"max_steps exhausted" about 4 us in, and on `integrator='esdirk43'` at both tolerances; 3.1.0
-does the same. A diode re-initialisation step that a gate-edge landing stretches can loop the
+"max_steps exhausted" about 4 us in, and on `integrator='esdirk43'` at both tolerances; the build
+before this change does the same. A diode re-initialisation step that a gate-edge landing stretches can loop the
 same way (not seen in a run). Workaround: the default `rtol`, or `engine='pwl'` with an
 explicit `dt`. Measured 2026-12-20.
 
