@@ -7449,9 +7449,12 @@ inline SimulationResult run_transient_trbdf2(
                     // re-step to the end (a half-wave's load edge: the stage read the decay
                     // below zero, the bracket collapsed onto it and the diode turned off 2.3 us
                     // early, then 1.2 us late at its real zero after the re-turn-on).
+                    // A turn-off only: the overshoot is a conducting diode's decay. On OFF diodes
+                    // (boost_pfc_open_loop's floating bridge, 44 per run) it moved the bridge's
+                    // duties by 1.6e-5 in mixed directions against dsed (4e-8 per ulp).
                     if constexpr (kE) {
                         const bool end_kept = (loc_signal(x_1) > Real{0}) == (sa > Real{0});
-                        if (!sdirk && tb < t + h && (t != ed_nox_t || !end_kept)) {
+                        if (!sdirk && ce.is_on && tb < t + h && (t != ed_nox_t || !end_kept)) {
                             Real sm = 0;
                             std::vector<Real> ed_end;   // x_1's slots, before the re-step overwrites the stages
                             if (!end_kept) ed_slots(step::Esdirk43::n_stages - 1, h, ed_end);
