@@ -2279,7 +2279,8 @@ private:
                     // a collapsed transient that carried a real state (an interrupted
                     // inductor current) is an impulse record with its energy (F-5-10)
                     if constexpr (requires { system_.record_event_projection(t, x, x, proj_from_, thr); })
-                        if (!start_decision_) system_.record_event_projection(t, proj_xpre_, x, proj_from_, thr);
+                        if (!start_decision_)
+                            system_.record_event_projection(t, proj_xpre_, x, proj_from_, split_off_ ? Real{0} : thr);
                     proj_thr_ = thr;   // cut_collapse_at_reversal_'s split
                     if (output_rtol_ > Real{0}) {
                         proj_y0_.resize(system_.recover_from_state().rows());
@@ -2428,6 +2429,7 @@ private:
                         keep_located_crossing_(t, x, gates_prev, prev_bits, mask, rep);
                     const std::size_t mk = reinit_log_size_();
                     held_x_ = x;
+                    split_off_ = false;
                     cut_opened_(t, x, mask, prev_bits);
                     project_(t, x);
                     resettle_projected_(t, x, mask, held_x_, mk);
@@ -2447,6 +2449,7 @@ private:
                 diode_bits_ = prev_bits;
                 mask = lcp_apply_(t, x, gates_prev, prev_bits, rec, result.mode_guard.lcp);
                 const std::size_t mk = reinit_log_size_();
+                split_off_ = false;
                 cut_opened_(t, x, mask, prev_bits);
                 project_(t, x);
                 resettle_projected_(t, x, mask, shadow_x_, mk);
@@ -3065,16 +3068,23 @@ private:
         if (start_decision_) return;
         std::vector<std::pair<const SchedulerDiode*, bool>> flips;
         MaskT on_bits = diode_bits_;
-        for (const auto& d : diodes_)
-            if (prev_bits.get(d.switch_idx) && !diode_bits_.get(d.switch_idx)) {
+        for (const auto& d : diodes_) {
+            const bool was = prev_bits.get(d.switch_idx), now = diode_bits_.get(d.switch_idx);
+            // shortcut: a decision that also turns a diode ON (a push-pull's other rectifier)
+            // keeps the whole projection: cut there, the push-pull lost 0.44 W of its
+            // collapse records; upgrade by chaining the cut through the turn-on
+            if (!was && now) { split_off_ = true; return; }
+            if (was && !now) {
                 on_bits.set(d.switch_idx, true);
                 flips.emplace_back(&d, true);
             }
-        if (flips.empty()) return;
+        }
+        if (flips.empty() || !enable_event_projection_) return;
         proj_thr_ = projection_threshold_(t);
         const Vector x_held = x;
         cut_collapse_at_reversal_(t, x, mask.overlay(on_bits, diode_owned_), x_held, flips);
         if (!(x == x_held)) mask = mask.overlay(diode_bits_, diode_owned_);
+        else split_off_ = true;   // not cut: the collapse is booked whole to its cause
         system_.set_mask(mask);
     }
 
@@ -3353,6 +3363,7 @@ private:
                 const std::size_t mark = reinit_log_size_();
                 const bool track = reinit_tracked_();
                 settle_x0_ = x;
+                split_off_ = false;
                 mask = settle_diode_cascade_(t, x);
                 const MaskT bits0 = diode_bits_;   // the trial mode the trajectory starts in
                 project_(t, x);
@@ -4818,6 +4829,7 @@ private:
     bool proj_pending_ = false;
     Real proj_t_ = std::numeric_limits<Real>::quiet_NaN(), proj_tau_ = 0;
     Real proj_thr_ = 0;   // project_'s last fast threshold
+    bool split_off_ = false;   // cut_opened_: an opened diode's collapse was not cut, no split
 
     Real proj_a_ = 0;   // rule off: the pending record's moved amplitude, max |Δx| over the state
 
