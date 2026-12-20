@@ -454,7 +454,15 @@ private:
         }
         if (cause.empty()) cause = !changed.empty() ? changed
                                    : r.devices.empty() ? std::string{} : r.devices.front();
-        out.push_back({cause, r.dW});
+        Real rest = r.dW;   // a projected collapse's per-device split (impulse_losses' rule)
+        if constexpr (requires { r.energies; r.energy_devices; }) {
+            for (Size q = 0; q < r.energies.size() && q < r.energy_devices.size(); ++q) {
+                if (r.energy_devices[q] == cause) continue;
+                out.push_back({r.energy_devices[q], r.energies[q]});
+                rest -= r.energies[q];
+            }
+        }
+        out.push_back({cause, rest});
     }
 
     struct Pending {

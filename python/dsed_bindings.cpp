@@ -608,6 +608,10 @@ void reinit_records_into(AdapterT& adapter, const ResultT& res, py::dict& d) {
                 rd["area_nodes"] = r.area_nodes;
                 rd["areas"] = r.areas;
             }
+            if (!r.energies.empty()) {
+                rd["energy_devices"] = r.energy_devices;
+                rd["energies"] = r.energies;
+            }
             rd["sample"] = sample;
             out.append(std::move(rd));
         }

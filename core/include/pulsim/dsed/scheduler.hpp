@@ -2272,8 +2272,9 @@ private:
                     system_.project_slow(t, x, thr);
                     // a collapsed transient that carried a real state (an interrupted
                     // inductor current) is an impulse record with its energy (F-5-10)
-                    if constexpr (requires { system_.record_event_projection(t, x, x, proj_from_); })
-                        if (!start_decision_) system_.record_event_projection(t, proj_xpre_, x, proj_from_);
+                    if constexpr (requires { system_.record_event_projection(t, x, x, proj_from_, thr); })
+                        if (!start_decision_) system_.record_event_projection(t, proj_xpre_, x, proj_from_, thr);
+                    proj_thr_ = thr;   // cut_collapse_at_reversal_'s split
                     if (output_rtol_ > Real{0}) {
                         proj_y0_.resize(system_.recover_from_state().rows());
                         system_.recover_full_into(t, proj_xpre_, proj_y0_);
@@ -2960,6 +2961,55 @@ private:
     /// forward-biased by the freewheel drop (0.0137 V) for the whole interval.
     /// Records: those of the final mode alone, re-initialised once from
     /// `x_held` (as settle_and_project_ does for a trial mode).
+    /// A diode the re-settle flips because the event's projection reversed it, when its
+    /// law breaks INSIDE the collapsed fast transient (from the held state `x_held` along
+    /// the pre-flip mode `mask`, within 64 time constants of the cluster): it switches at
+    /// that instant, not after the collapse. `x` becomes the state there, the event's
+    /// record ends there (the exact span, split per device in the pre-flip mode), and the
+    /// caller projects the rest in the flipped mode. A flyback rectifier opens 19.3 ps into
+    /// its 9.75 ps leakage collapse: projecting the whole collapse in the rectifier-ON mode
+    /// read its loss 2.4 % low. Flipped diodes whose law still holds at that instant keep
+    /// their bit (the next pass decides them from the new state). A flip that only the
+    /// slow part brings (none within 64 τ) keeps the projected state. shortcut: the first
+    /// pass only; a second reversal inside the remaining collapse is projected.
+    PULSIM_HOOKS_NOINLINE void cut_collapse_at_reversal_(
+            Real t, Vector& x, const MaskT& mask, const Vector& x_held,
+            const std::vector<std::pair<const SchedulerDiode*, bool>>& flips)
+        requires HasNodePairVoltage<System> {
+        if constexpr (HasExactStep<System>
+                      && requires(Vector& v) { system_.record_event_projection(t, v, v, proj_from_, Real{0}, Real{0}); }) {
+            if (!(proj_tau_ > Real{0}) || x_held.size() != x.size()) return;
+            system_.set_mask(mask);
+            if (!system_.has_exact_step()) return;
+            Vector y(x.size());
+            const auto reversed = [&](Real d) {
+                advance_(t, x_held, d, y);
+                for (const auto& [p, on] : flips)
+                    if (law_signal_(*p, on, t, y) > Real{0}) return true;
+                return false;
+            };
+            if (reversed(Real{0})) return;   // broken before the collapse: not this case
+            Real lo = Real{0}, hi = Real{-1};
+            for (Real d = proj_tau_ / Real{1024}; d <= Real{64} * proj_tau_; d *= Real{2}) {
+                if (reversed(d)) { hi = d; break; }
+                lo = d;
+            }
+            if (!(hi > Real{0})) return;
+            for (int k = 0; k < 60 && hi - lo > Real{1e-12} * hi; ++k) {
+                const Real mid = Real{0.5} * (lo + hi);
+                (reversed(mid) ? hi : lo) = mid;
+            }
+            advance_(t, x_held, hi, y);
+            // replaces the round x_held -> projected (a restart of the record from x_held)
+            system_.record_event_projection(t, x_held, y, proj_from_, proj_thr_, hi);
+            for (const auto& [p, on] : flips)
+                if (!(law_signal_(*p, on, t, y) > Real{0})) diode_bits_.set(p->switch_idx, on);
+            x = y;
+        } else {
+            (void)t; (void)x; (void)mask; (void)x_held; (void)flips;
+        }
+    }
+
     void resettle_projected_(Real t, Vector& x, MaskT& mask, const Vector& x_held,
                              std::size_t mark)
         requires HasNodePairVoltage<System> {
@@ -2985,6 +3035,7 @@ private:
         for (int pass = 0; pass <= 4; ++pass) {
             const Real band = tie_band_(t, x);
             std::string flipped;
+            std::vector<std::pair<const SchedulerDiode*, bool>> flips;   // pass 0: (diode, bit before)
             for (const auto& d : diodes_) {
                 const bool on = diode_bits_.get(d.switch_idx);
                 // An OFF diode past its threshold sits on its predicate's event side:
@@ -3019,7 +3070,10 @@ private:
                 if (pass == 4) { flipped = d.label; break; }
                 diode_bits_.set(d.switch_idx, !on);
                 flipped = d.label;
+                if (pass == 0) flips.emplace_back(&d, on);
             }
+            if (!flips.empty() && !start_decision_ && reinit_log_size_() == mark)
+                cut_collapse_at_reversal_(t, x, mask, x_held, flips);
             if (flipped.empty()) break;
             if (pass == 4)
                 throw UnsupportedError(
@@ -4693,6 +4747,7 @@ private:
     std::vector<ProjectionRecord> projections_;
     bool proj_pending_ = false;
     Real proj_t_ = std::numeric_limits<Real>::quiet_NaN(), proj_tau_ = 0;
+    Real proj_thr_ = 0;   // project_'s last fast threshold
 
     Real proj_a_ = 0;   // rule off: the pending record's moved amplitude, max |Δx| over the state
 

@@ -91,6 +91,11 @@ struct ReinitRecord {
     /// it; nodes left out hold none). res.avg / res.integral add it to v(node).
     std::vector<std::string> area_nodes;
     std::vector<Real> areas;
+    /// The exact engine's per-device share of dW [J] for each of `energy_devices`
+    /// (a projected collapse split by each switch / diode's law over the collapsed
+    /// transient); dW minus their sum is booked to the cause. Empty: dW is the cause's.
+    std::vector<std::string> energy_devices;
+    std::vector<Real> energies;
 };
 
 /// add-complementarity-mode-selection on pwl: one decision site where the

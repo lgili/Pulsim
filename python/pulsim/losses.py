@@ -2098,7 +2098,10 @@ def impulse_losses(builder, result, *, t_from: Optional[float] = None,
     a record counts when its step starts inside ``[t_from, t_to)`` (the rule
     of the switching events). Engines without records give ``{}``. The exact
     engine's ``start_projection`` record (a given initial state the start mode
-    cannot keep) is caused by no device and is not booked here.
+    cannot keep) is caused by no device and is not booked here. A record
+    that carries per-device shares (``rec.energies``, ``engine='dsed'``: a
+    projected collapse split by each switch / diode's law) books each share
+    to its device and the rest of ``dW`` to the cause.
     """
     out: Dict[str, Dict[str, Any]] = {}
     lo = -np.inf if t_from is None else float(t_from)
@@ -2106,11 +2109,16 @@ def impulse_losses(builder, result, *, t_from: Optional[float] = None,
     for rec in getattr(result, "reinit_records", None) or []:
         if not (lo <= float(rec.t) < hi) or getattr(rec, "kind", "") == "start_projection":
             continue
-        name = _impulse_cause(builder, result, rec)
-        e = out.setdefault(name, {"E_impulse_total": 0.0, "n_impulses": 0, "records": []})
-        e["E_impulse_total"] += float(rec.dW)
-        e["n_impulses"] += 1
-        e["records"].append(rec)
+        # dsed's per-device split of a projected collapse; the rest of dW is the cause's
+        shares = dict(zip(getattr(rec, "energy_devices", None) or (),
+                          getattr(rec, "energies", None) or ()))
+        cause = _impulse_cause(builder, result, rec)
+        shares[cause] = float(rec.dW) - sum(v for k, v in shares.items() if k != cause)
+        for name, E in shares.items():
+            e = out.setdefault(name, {"E_impulse_total": 0.0, "n_impulses": 0, "records": []})
+            e["E_impulse_total"] += float(E)
+            e["n_impulses"] += 1
+            e["records"].append(rec)
     return out
 
 

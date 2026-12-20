@@ -2190,11 +2190,6 @@ def _warn_impulse_energy(res, builder, on_impulse, pwl=False) -> None:
         len(r.devices) > 1 or (len(r.areas) > 1 and sum(
             abs(a) > 1e-3 * max(abs(x) for x in r.areas) for a in r.areas) > 1)
         for r in hot)
-    # dsed projects the whole collapse in the event's first mode and books it to one device;
-    # a second device that switches inside it (the flyback rectifier opens 19 ps into a
-    # 9.75 ps leakage collapse) gets the wrong share: 1.409 W vs 1.4439 W in closed form
-    others = sorted({d for r in hot if len(r.devices) > 1 for d in r.devices} - {dev}) \
-        if getattr(res, "engine_used", "") == "dsed" else []
     _planning.emit("impulse_energy",
         f"simulate(): {len(hot)} instantaneous current cut(s) of "
         f"{', '.join(repr(s) for s in states)} destroyed {total:.4g} J "
@@ -2206,12 +2201,7 @@ def _warn_impulse_energy(res, builder, on_impulse, pwl=False) -> None:
            f"impulse reaches other devices, which can conduct during the collapse, but "
            f"its energy is booked whole to '{dev}', and part of it is missed when dt "
            f"nears the cut's L*g_off time constant; read losses from engine='trbdf2'."
-           if shared else "")
-        + (f" Device losses of such a run are not exact on dsed: "
-           f"{', '.join(repr(d) for d in others)} switched inside the collapsed transient, "
-           f"whose energy is booked whole to '{dev}', so their loss share is off (the "
-           f"flyback reference's rectifier: -2.4 %); read per-device losses from "
-           f"engine='trbdf2'." if others else ""),
+           if shared else ""),
         UserWarning, stacklevel=4)
 
 

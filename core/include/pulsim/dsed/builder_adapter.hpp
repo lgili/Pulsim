@@ -165,6 +165,8 @@ public:
         std::vector<Real> charges;          // per device, C through it (from -> to); NaN: undecided
         std::vector<std::string> area_nodes;   // pwl::impulse_node_areas, V·s per node
         std::vector<Real> areas;
+        std::vector<std::string> energy_devices;   // split_collapse_: each switch / diode's share of dW [J]
+        std::vector<Real> energies;
     };
 
     /// @param graph        Circuit's topology graph (non-owning ref).
@@ -1353,7 +1355,12 @@ public:
     /// no interruption and writes none. Rounds of one event that project the previous
     /// round's result add to its record; a round restarted from another state at that
     /// instant replaces it (its earlier rounds are not physics).
-    void record_event_projection(Real t, const Vector& x0, const Vector& x, const MaskT& from) {
+    /// `fast_threshold` (the projection's cut, 0: no per-device split) and `horizon` (the
+    /// span x0 -> x took: infinite for a projection, the cut's length for an exact advance
+    /// along the current mode up to a diode's reversal): split_collapse_.
+    void record_event_projection(Real t, const Vector& x0, const Vector& x, const MaskT& from,
+                                 Real fast_threshold = Real{0},
+                                 Real horizon = std::numeric_limits<Real>::infinity()) {
         if (x0.size() != x.size()) return;
         if (x0 == x) {   // the common identity projection: nothing moved (still closes a restarted round)
             if (proj_rec_open_) {
@@ -1445,12 +1452,28 @@ public:
             r.charges.clear();
             if (r.kind == "capacitor_loop") loop_charges_(r, e, x - proj_rec_x0_);
         };
+        const auto merge_split = [&](ReinitRecord& last) {
+            if (!(fast_threshold > Real{0}) || !(rec.states.size() || chain)) return;
+            ReinitRecord s;
+            split_collapse_(s, e, t, x0, x, fast_threshold, horizon);
+            for (Size q = 0; q < s.energy_devices.size(); ++q) {
+                const auto it = std::find(last.energy_devices.begin(), last.energy_devices.end(),
+                                          s.energy_devices[q]);
+                if (it == last.energy_devices.end()) {
+                    last.energy_devices.push_back(s.energy_devices[q]);
+                    last.energies.push_back(s.energies[q]);
+                } else {
+                    last.energies[static_cast<Size>(it - last.energy_devices.begin())] += s.energies[q];
+                }
+            }
+        };
         if (rec.states.empty()) {
             // a chained round below the significance floor still moved energy: the record is the
             // event's W(first x0) − W(last x) (the forward converter's 0.36 A secondary residue,
             // 1.3e-5 J, fell under the floor and was left out: 3.3 % of the event)
             if (chain && !restart) {
                 proj_log_.back().dW += W(x0) - W(x);
+                merge_split(proj_log_.back());
                 merge_areas(proj_log_.back());
                 set_charges(proj_log_.back());
             }
@@ -1474,6 +1497,7 @@ public:
             ReinitRecord& last = proj_log_.back();
             if (!restart) {   // the next round of the same event: one record
                 merge_areas(last);
+                merge_split(last);
                 last.dW += rec.dW;
                 last.lambda += rec.lambda;
                 last.projection_gap = std::max(last.projection_gap, rec.projection_gap);
@@ -1485,15 +1509,108 @@ public:
                         last.devices.push_back(std::move(s));
                 if (last.kind != rec.kind) last.kind = "mixed";
             } else {
+                merge_split(rec);
                 last = std::move(rec);
             }
         } else {
+            merge_split(rec);
             proj_log_.push_back(std::move(rec));
         }
         set_charges(proj_log_.back());
         proj_rec_open_ = true;
         proj_rec_idx_ = proj_log_.size() - 1;
         proj_rec_xout_ = x;
+    }
+
+    /// Each conductance switch / diode's share of a collapsed transient x0 -> x in the
+    /// current mode `e`: the energy its law g·v·(v − v_off) took above the collapsed
+    /// state's, E_d = g ∫ v_f² + (2 v_s − v_off) v_f dt over [0, horizon], where
+    /// v_f(t) = Σ_j a_j e^{λ_j t} is the device voltage of the fast modes (Re λ_j <
+    /// −fast_threshold) and v_s its value at the collapsed state. Closed form in the
+    /// eigenbasis, cross terms between modes included: Σ_jk a_j a_k I(λ_j + λ_k) +
+    /// (2 v_s − v_off) Σ_j a_j I(λ_j), I(μ) = (e^{μT} − 1)/μ. The fast amplitudes come
+    /// from x0 − x = Σ_j v_j δ_j (1 − e^{λ_j T}) (T = ∞: the projection's jump). A
+    /// flyback's leakage collapse splits 39.15 uJ / 32.19 uJ between its switch and
+    /// rectifier, the diode's 10 % from the cross term; booking it whole to the switch
+    /// read the rectifier 2.4 % low. Slow modes are frozen over the span. shortcut:
+    /// resistors and branch-form elements get no share (the record's cause keeps the
+    /// rest of dW); upgrade if a snubber resistor takes a real part of a collapse.
+    void split_collapse_(ReinitRecord& out, const LTIEntry& e, Real t, const Vector& x0,
+                         const Vector& x, Real fast_threshold, Real horizon) const {
+        using C = std::complex<Real>;
+        const auto n = x.size();
+        if (n == 0 || e.A.rows() != n || e.recover_from_state.cols() != n) return;
+        const Eigen::EigenSolver<DenseMatrix> es(e.A);
+        if (es.info() != Eigen::Success) return;
+        const Eigen::VectorXcd& lam = es.eigenvalues();
+        const Eigen::MatrixXcd V = es.eigenvectors();
+        const Eigen::FullPivLU<Eigen::MatrixXcd> lu(V);
+        if (!lu.isInvertible()) return;
+        const bool inf = !std::isfinite(horizon);
+        const Eigen::VectorXcd dz = lu.solve(Eigen::VectorXcd((x0 - x).cast<C>()));
+        Eigen::VectorXcd delta = Eigen::VectorXcd::Zero(n);
+        for (Index j = 0; j < n; ++j)
+            if (lam[j].real() < -fast_threshold)
+                delta[j] = inf ? dz[j] : dz[j] / (C{1} - std::exp(lam[j] * horizon));
+        if (delta.isZero(0)) return;
+        const auto I = [&](C mu) { return inf ? -C{1} / mu : (std::exp(mu * horizon) - C{1}) / mu; };
+        const Vector xp = x0 - (V * delta).real();   // the collapsed state
+        // a projection's remaining modes move during the collapse: x_s(t) − x_p =
+        // Σ_k v_k u_k (e^{λ_k t} − 1)/λ_k with u = V⁻¹ ẋ_s(0) (non-fast k). Frozen, the
+        // flyback's 195 ps magnetizing tail under its 5 ps collapse put 0.27 % of the
+        // rectifier's loss in the switch. (A finite span is a few fast τ: kept frozen.)
+        Eigen::VectorXcd u = Eigen::VectorXcd::Zero(n);
+        if (inf) {
+            Vector xdot = e.A * xp + e.b_constant;
+            if (has_dynamic_sources_) xdot.noalias() += e.b_projection * build_time_varying_b_extra_(t);
+            u = lu.solve(Eigen::VectorXcd(xdot.cast<C>()));
+            for (Index k = 0; k < n; ++k)
+                if (lam[k].real() < -fast_threshold || lam[k] == C{0}) u[k] = C{0};
+        }
+        Vector yp(e.recover_from_state.rows());
+        recover_full_into(t, xp, yp);
+        const auto vn = [&](Index i) { return i >= 0 && i < yp.size() ? yp[i] : Real{0}; };
+        Size k = 0;
+        for (Index b = 0; b < graph_.num_branches(); ++b) {
+            if (graph_.branch(b).kind != topology::BranchKind::Switch) continue;
+            const Size bit = k++;
+            if (!pool_.is_registered(b) || pool_.is_branch_form(b) || bit >= current_mask().size()) continue;
+            const bool on = current_mask().get(bit);
+            Real g = 0, voff = 0;
+            const auto kind = pool_.kind_of(b);
+            if (kind == pwl::DevicePool::StoredKind::Diode) {
+                const auto& p = pool_.diode_params(b);
+                g = on ? p.g_on : p.g_off;
+                voff = on ? p.V_f : Real{0};
+            } else if (kind == pwl::DevicePool::StoredKind::Switch) {
+                g = on ? pool_.switch_g_on(b) : pool_.switch_g_off(b);
+            } else {
+                continue;
+            }
+            if (!(g > Real{0}) || !std::isfinite(g)) continue;
+            const auto& br = graph_.branch(b);
+            const Real vs = vn(br.from) - vn(br.to);
+            Eigen::RowVectorXd c = Eigen::RowVectorXd::Zero(n);
+            if (br.from >= 0 && br.from < e.recover_from_state.rows()) c += e.recover_from_state.row(br.from);
+            if (br.to >= 0 && br.to < e.recover_from_state.rows()) c -= e.recover_from_state.row(br.to);
+            const Eigen::VectorXcd cv = (c.cast<C>() * V).transpose();
+            const Eigen::VectorXcd a = cv.cwiseProduct(delta);
+            const Eigen::VectorXcd sl = cv.cwiseProduct(u);
+            C quad{0}, lin{0}, drift{0};
+            for (Index j = 0; j < n; ++j) {
+                if (a[j] == C{0}) continue;
+                lin += a[j] * I(lam[j]);
+                for (Index m = 0; m < n; ++m) {
+                    if (a[m] != C{0}) quad += a[j] * a[m] * I(lam[j] + lam[m]);
+                    // ∫ e^{λ_j t} (e^{λ_m t} − 1)/λ_m dt over [0, ∞)
+                    if (sl[m] != C{0}) drift += a[j] * sl[m] / (lam[j] * (lam[j] + lam[m]));
+                }
+            }
+            const Real E = g * (quad + (Real{2} * vs - voff) * lin + Real{2} * drift).real();
+            if (E == Real{0} || !std::isfinite(E)) continue;
+            out.energy_devices.emplace_back(graph_.branch_name(b));
+            out.energies.push_back(E);
+        }
     }
 
     /// A new event's decision: its projection rounds start a record of their own.
