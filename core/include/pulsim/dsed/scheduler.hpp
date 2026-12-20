@@ -2281,12 +2281,16 @@ private:
                     if constexpr (requires { system_.record_event_projection(t, x, x, proj_from_, thr); })
                         if (!start_decision_) {
                             system_.record_event_projection(t, proj_xpre_, x, proj_from_, split_off_ ? Real{0} : thr);
-                            if constexpr (requires { system_.has_open_split(); system_.mark_event_split_inexact(); })
-                                // (a checked cut read the laws on the trajectory, before its drift was taken out)
+                            if constexpr (requires { system_.has_open_split(); system_.mark_event_split_inexact(); }) {
+                                // this event's checked cut read the laws on the trajectory; its
+                                // re-settle's projections start from the cut's drift-free state,
+                                // where the opened diode can read forward at the first sample
+                                const bool checked = cut_checked_t_ == t;
                                 if (std::exchange(split_broken_, false)
-                                    || (!split_off_ && cut_checked_t_ != t && system_.has_open_split()
+                                    || (!split_off_ && !checked && system_.has_open_split()
                                         && split_breaks_law_(t, proj_xpre_, thr, std::numeric_limits<Real>::infinity())))
                                     system_.mark_event_split_inexact();
+                            }
                         }
                     proj_thr_ = thr;   // cut_collapse_at_reversal_'s split
                     if (output_rtol_ > Real{0}) {
@@ -3101,7 +3105,7 @@ private:
                 if (rest_breaks) return true;
             }
             diode_bits_ = bits;
-            if (check_laws) cut_checked_t_ = t;   // project_ does not re-read the laws (from r1)
+            if (check_laws) cut_checked_t_ = t;
             // replaces the round x_held -> projected (a restart of the record from x_held);
             // each later stage chains, split in its own mode
             for (const auto& c : cuts) {
@@ -3152,6 +3156,7 @@ private:
     void cut_opened_(Real t, Vector& x, MaskT& mask, const MaskT& prev_bits)
         requires HasNodePairVoltage<System> {
         split_broken_ = false;
+        cut_checked_t_ = std::numeric_limits<Real>::quiet_NaN();   // a new event's decision
         if (start_decision_) return;
         std::vector<std::pair<const SchedulerDiode*, bool>> flips;
         MaskT on_bits = diode_bits_;
@@ -4924,7 +4929,7 @@ private:
     bool split_off_ = false;   // cut_opened_: an opened diode's collapse was not cut, no split
     bool split_broken_ = false;   // cut_opened_: not cut because a diode law breaks inside (record inexact)
     Real cut_refused_t_ = std::numeric_limits<Real>::quiet_NaN();   // the same, for the instant's re-settles
-    Real cut_checked_t_ = std::numeric_limits<Real>::quiet_NaN();   // cut_opened_ cut with its laws read
+    Real cut_checked_t_ = std::numeric_limits<Real>::quiet_NaN();   // this event's checked cut (cut_opened_)
 
     Real proj_a_ = 0;   // rule off: the pending record's moved amplitude, max |Δx| over the state
 
