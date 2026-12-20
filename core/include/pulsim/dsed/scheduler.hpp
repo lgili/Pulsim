@@ -3474,7 +3474,6 @@ private:
         MaskT final_mask = new_mask;
         settle_decisions_ = ptype == PredicateType::DiodeOn
                             || ptype == PredicateType::DiodeOff;
-        const bool settle_event = settle_decisions_;
         decide_modes_(t_event, x, final_mask,
                       effective_gates_(new_mask, prev_bits), prev_bits,
                       old_mask, result);
@@ -3535,19 +3534,14 @@ private:
         rk_state.invalidate();      // f discontinues at event
         controller_.reset();        // avoid PI wind-up across mode change
 
-        // a diode predicate whose decision kept the mode is not an event: the
-        // round-off re-fire one ulp after a located turn-off (v_D = +1.8e-15 V,
-        // decided OFF again) logged a second event at the same crossing
-        if (!(settle_event && final_mask == old_mask)) {
-            result.event_log.push_back(EventRecord<MaskT>{
-                .t = t_event,
-                .name = name,
-                .type = ptype,
-                .old_mask = old_mask,
-                .new_mask = final_mask,
-            });
-            ++result.n_events;
-        }
+        result.event_log.push_back(EventRecord<MaskT>{
+            .t = t_event,
+            .name = name,
+            .type = ptype,
+            .old_mask = old_mask,
+            .new_mask = final_mask,
+        });
+        ++result.n_events;
         if constexpr (std::is_same_v<MaskT, topology::SwitchStateMask>) {
             // the two limits once the event is final (settled, projected, its
             // trial records truncated): left under old_mask, right under final_mask
