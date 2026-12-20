@@ -527,3 +527,42 @@ def test_simultaneous_turn_offs_in_two_inductive_branches_stay_in_the_source_spa
 # the turn-off landed on the step end is moved to its crossing (the committed states)
 def test_a_turn_off_on_the_step_end_with_a_second_inside_the_snap_stays_in_the_span():
     assert _twin_half_wave_rl_peak(1.01) <= 10.0 * (1 + 1e-6)
+
+
+def _rectifier_crossings(draw):
+    # the rectifier at dt = 1 us with every resistor / capacitor moved by up to 8 eps relative
+    # (a function of the draw, as fuzzplug's)
+    rng = np.random.default_rng(draw)
+    t_end = _rectifier()[2]
+    nb = p.CircuitBuilder()
+    nb.add_sine_voltage_source("Vac", "s", "gnd", 0.0, 100.0, 50.0)
+    for nm, a, c in (("D1", "s", "dp"), ("D2", "gnd", "dp"),
+                     ("D3", "dn", "s"), ("D4", "dn", "gnd")):
+        nb.add_diode(nm, a, c, 1e3, 1e-9)
+    k = rng.integers(-8, 9, size=3) * EPS
+    nb.add_capacitor("Cf", "dp", "dn", 100e-6 * (1 + k[0]))
+    nb.add_resistor("RL", "dp", "dn", 100.0 * (1 + k[1]))
+    nb.add_resistor("Rtie", "dn", "gnd", 1e6 * (1 + k[2]))
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        res = p.simulate(nb, t_end, engine="pwl", dt=1e-6)
+    return len(res.commutation_events)
+
+
+@pytest.mark.xfail(strict=False, reason="open: the return diode's turn-on is decided at round-off")
+def test_rectifier_crossings_do_not_depend_on_the_last_bit():
+    # 14 crossings in truth: two per diode and cycle less the start (D1/D4 off near 5.98 ms,
+    # D3 on, D2 on, ...). Measured on f0306e32: 14 on 4 of 25 draws, 15-23 on the rest. After
+    # D1 turns off, the DC side {dp, dn} is held to ground only by the 1 MOhm tie beside
+    # 2C/h = 200 S at 95 V, so the solve resolves its common mode to ulp(1.9e4 A) / 1 uS =
+    # 3.6e-6 V steps; v(dn) reads 0 / -3.6e-6 / -7.2e-6 V (truth ~ -1e-6 V and falling). D4
+    # (dn -> gnd) reads a positive step at a settle solve (the stored samples show only the
+    # retaken ones) as a turn-on, undone by the next solve (its current
+    # under the ON mode is the island's leakage). The event record also books sign changes of
+    # an OFF diode's noisy voltage, and misses a flip whose end reads exactly 0 V. Two fixes
+    # tried (wave 54b, patch kept in the line's scratch): a resolution band
+    # eps·J^-1(|J||x|+|b|) on turn-ons fixes this circuit (61/61) but holds the reference
+    # bridge's real turn-ons (AC side floating on 4 nS: band 0.07 V) late; trying the turn-on
+    # and holding it only when the solve undoes it leaves 32 of 61 draws wrong.
+    counts = [_rectifier_crossings(d) for d in range(25)]
+    assert counts == [14] * 25, counts
