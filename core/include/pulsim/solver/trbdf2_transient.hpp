@@ -3671,8 +3671,10 @@ inline SimulationResult run_transient_trbdf2(
             if (be) x_trial = x_be;
             // No island-slot rule here (edge_island_slots): re-reading an island capacitor's slot
             // from a longer probe fixed two interleaved flybacks' step after the edge (2.7e-3 V ->
-            // 3e-6 V against dsed) but fired on an LLC's resonant capacitor (+25 % steps) and sent a
-            // flyback with 10 pF across its secondary to max_steps (restricted to island capacitors: still).
+            // 3e-6 V against dsed) but fired on an LLC's resonant capacitor (+25 % steps), and its
+            // round-off-sized slot changes tipped a chaotic diode chatter (a flyback with 10 pF across
+            // its secondary, on the old path too) into max_steps; restricted to island capacitors,
+            // the flyback cases still moved.
             step::commit(history, hs, x_trial, dtp,
                          be ? pwl::TrBdf2Stage::BackwardEuler : pwl::TrBdf2Stage::Trapezoidal);
             if (learn_gates) {
