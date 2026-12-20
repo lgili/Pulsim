@@ -161,6 +161,28 @@ public:
         x = y_.real();
     }
 
+    /// A's eigenbasis and V's LU, built once per mode (split_collapse_ used to redo both
+    /// per event: the flyback ran +2 %). false: unusable (no decomposition / singular V).
+    [[nodiscard]] bool basis(const DenseMatrix& A) {
+        if (state_ == 0) {
+            Eigen::EigenSolver<DenseMatrix> es(A);
+            state_ = es.info() == Eigen::Success ? 2 : 1;
+            if (state_ == 2) {
+                lambda_ = es.eigenvalues();
+                V_ = es.eigenvectors();
+            }
+        }
+        if (state_ != 2) return false;
+        if (lu_state_ == 0) {
+            lu_.compute(V_);
+            lu_state_ = lu_.isInvertible() ? 2 : 1;
+        }
+        return lu_state_ == 2;
+    }
+    [[nodiscard]] const Eigen::VectorXcd& lambda() const noexcept { return lambda_; }
+    [[nodiscard]] const Eigen::MatrixXcd& vectors() const noexcept { return V_; }
+    [[nodiscard]] const Eigen::FullPivLU<Eigen::MatrixXcd>& lu() const noexcept { return lu_; }
+
 private:
     int state_ = 0, lu_state_ = 0;   // 0 not built, 1 unusable, 2 ready
     Eigen::VectorXcd lambda_;

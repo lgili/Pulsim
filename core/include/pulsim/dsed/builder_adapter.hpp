@@ -1555,12 +1555,10 @@ public:
         using C = std::complex<Real>;
         const auto n = x.size();
         if (n == 0 || e.A.rows() != n || e.recover_from_state.cols() != n) return;
-        const Eigen::EigenSolver<DenseMatrix> es(e.A);
-        if (es.info() != Eigen::Success) return;
-        const Eigen::VectorXcd& lam = es.eigenvalues();
-        const Eigen::MatrixXcd V = es.eigenvectors();
-        const Eigen::FullPivLU<Eigen::MatrixXcd> lu(V);
-        if (!lu.isInvertible()) return;
+        if (!e.slow_proj.basis(e.A)) return;   // A is fixed per mode: decomposed once
+        const Eigen::VectorXcd& lam = e.slow_proj.lambda();
+        const Eigen::MatrixXcd& V = e.slow_proj.vectors();
+        const auto& lu = e.slow_proj.lu();
         const bool inf = !std::isfinite(horizon);
         const Eigen::VectorXcd dz = lu.solve(Eigen::VectorXcd((x0 - x).cast<C>()));
         Eigen::VectorXcd delta = Eigen::VectorXcd::Zero(n);
