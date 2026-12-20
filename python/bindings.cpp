@@ -3657,7 +3657,16 @@ void init_module(py::module_& m) {
         .def_readonly("areas", &ReinitRecord::areas,
                       "The impulse's volt-seconds [V*s] at each of area_nodes "
                       "(NaN where the instant's network does not decide it). "
-                      "res.avg / res.integral add it to v(node).");
+                      "res.avg / res.integral add it to v(node).")
+        .def_readonly("energy_devices", &ReinitRecord::energy_devices,
+                      "The switches / diodes that took a share of dW (see energies).")
+        .def_readonly("energies", &ReinitRecord::energies,
+                      "engine='dsed': each of energy_devices' share of dW [J], from its "
+                      "law over the collapsed transient (closed form); dW minus their "
+                      "sum is booked to the cause. Empty: dW is the cause's alone "
+                      "(pulsim.losses.impulse_losses); empty with energy_devices set: a "
+                      "diode's law breaks inside the collapse, the split is not exact "
+                      "and dW is booked whole to the cause.");
 
     py::class_<CommutationEvent>(m, "CommutationEvent",
         "Sub-step commutation timing event (V2.2 + V3).")
@@ -4483,6 +4492,10 @@ void init_module(py::module_& m) {
                     if (d.contains("areas")) {
                         rr.area_nodes = d["area_nodes"].cast<std::vector<std::string>>();
                         rr.areas = d["areas"].cast<std::vector<Real>>();
+                    }
+                    if (d.contains("energies")) {
+                        rr.energy_devices = d["energy_devices"].cast<std::vector<std::string>>();
+                        rr.energies = d["energies"].cast<std::vector<Real>>();
                     }
                     r.reinit_records.push_back(std::move(rr));
                 }

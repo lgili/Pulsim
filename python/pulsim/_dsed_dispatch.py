@@ -621,6 +621,10 @@ def _result_from_native(native_res, t_start: float):
     for key in ("mode_shadow", "mode_selection", "mode_guard", "gauge_nodes"):
         if key in native_res:
             res.diagnostics[key] = native_res[key]
+    # a diode predicate that kept the mode: a sample break, not an event (res.event_times);
+    # res.n_events counts both: len(event_times) + len(event_breaks)
+    if "event_breaks" in native_res:
+        res.diagnostics["event_breaks"] = np.asarray(native_res["event_breaks"]) + float(t_start)
     ncol = res.states.shape[1] if getattr(res, "has_full_states", False) else 0
     if "projection_records" in native_res:
         res.diagnostics["event_projections"] = _EventProjections(native_res, t_start, ncol)

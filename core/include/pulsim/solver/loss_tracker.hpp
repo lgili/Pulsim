@@ -803,6 +803,22 @@ public:
     void impulses(const Records& recs) {
         for (; n_reinit_ < recs.size(); ++n_reinit_) {
             const auto& r = recs[n_reinit_];
+            if constexpr (requires { r.share; }) {
+                if (r.share) {   // dsed's split collapse: no edge; a negative share corrects conduction
+                    for (auto& d : devs_) {
+                        if (d.spec.device != r.cause) continue;
+                        Real heat = r.dW;
+                        if (r.dW > 0) d.e_imp.add(r.dW);
+                        else {
+                            d.e_el.add(r.dW);
+                            if (d.spec.conduction != thermal::ConductionHeat::Electrical) heat = 0;
+                        }
+                        if (d.node >= 0 && heat != Real{0}) add_(queue_, d.node, heat);
+                        break;
+                    }
+                    continue;
+                }
+            }
             if (!(r.dW > 0)) continue;
             if constexpr (requires { r.devices; }) {
                 // the structure's other switches that flipped with it: their

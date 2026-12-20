@@ -2974,6 +2974,16 @@ class ReinitRecord:
     def devices(self) -> list[str]:
         ...
     @property
+    def energies(self) -> list[float]:
+        """
+        engine='dsed': each of energy_devices' share of dW [J], from its law over the collapsed transient (closed form); dW minus their sum is booked to the cause. Empty: dW is the cause's alone (pulsim.losses.impulse_losses); empty with energy_devices set: a diode's law breaks inside the collapse, the split is not exact and dW is booked whole to the cause.
+        """
+    @property
+    def energy_devices(self) -> list[str]:
+        """
+        The switches / diodes that took a share of dW (see energies).
+        """
+    @property
     def kind(self) -> str:
         ...
     @property

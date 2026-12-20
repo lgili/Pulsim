@@ -430,6 +430,7 @@ private:
         std::string cause;
         Real dW = 0;
         Real t = 0;
+        bool share = false;   // a split collapse's share: signed, no edge (LossTracker::impulses)
     };
 
     /// The records the event appended, each booked to its commutating
@@ -454,7 +455,21 @@ private:
         }
         if (cause.empty()) cause = !changed.empty() ? changed
                                    : r.devices.empty() ? std::string{} : r.devices.front();
-        out.push_back({cause, r.dW});
+        // a split record (energies): each other device's share is booked to it signed and
+        // edge-free, the rest of dW to the cause (pulsim.losses.impulse_losses' rule, its
+        // 1e-6 |dW| floor included)
+        Real rest = r.dW;
+        bool split = false;
+        if constexpr (requires { r.energies; r.energy_devices; }) {
+            for (Size q = 0; q < r.energies.size() && q < r.energy_devices.size(); ++q) {
+                const Real E = r.energies[q];
+                if (r.energy_devices[q] == cause || !(std::abs(E) > Real{1e-6} * std::abs(r.dW))) continue;
+                rest -= E;
+                split = true;
+                out.push_back({r.energy_devices[q], E, Real{0}, true});
+            }
+        }
+        out.push_back({cause, rest, Real{0}, split && rest < Real{0}});
     }
 
     struct Pending {

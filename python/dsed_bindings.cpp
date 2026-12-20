@@ -608,6 +608,10 @@ void reinit_records_into(AdapterT& adapter, const ResultT& res, py::dict& d) {
                 rd["area_nodes"] = r.area_nodes;
                 rd["areas"] = r.areas;
             }
+            if (!r.energy_devices.empty()) {   // energies empty: a split that is not exact
+                rd["energy_devices"] = r.energy_devices;
+                rd["energies"] = r.energies;
+            }
             rd["sample"] = sample;
             out.append(std::move(rd));
         }
@@ -955,14 +959,36 @@ py::array_t<bool> sample_masks_to_array(const ResultT& res) {
     }
 }
 
-/// Event times and predicate types as arrays (cheap, always present).
+/// Event times and predicate types as arrays (cheap, always present). A diode
+/// predicate whose decision kept the mode (old_mask == new_mask) is no event and is not
+/// reported: the round-off re-fire one ulp after a located turn-off (v_D = +1.8e-15 V,
+/// decided OFF again) read as a second event at the same crossing (53 of 141 draws of
+/// C); a three-phase inverter's lone one sits 265 ns from the nearest event. n_events
+/// counts both: len(event_times) + len(diagnostics['event_breaks']). It
+/// stays in the kernel's log, a sample break like any event (the output rule's
+/// referee reads the line after it as the first after an event).
 template <class ResultT>
 void event_arrays(const ResultT& res, py::dict& d) {
-    const auto m = static_cast<py::ssize_t>(res.event_log.size());
+    const auto noop = [](const auto& e) {
+        if constexpr (requires { e.old_mask == e.new_mask; })
+            return (e.type == pulsim::dsed::PredicateType::DiodeOn
+                    || e.type == pulsim::dsed::PredicateType::DiodeOff)
+                   && e.old_mask == e.new_mask;
+        return false;
+    };
+    std::vector<std::size_t> keep;
+    std::vector<double> breaks;   // res.diagnostics['event_breaks']: the no-op instants
+    keep.reserve(res.event_log.size());
+    for (std::size_t i = 0; i < res.event_log.size(); ++i) {
+        if (!noop(res.event_log[i])) keep.push_back(i);
+        else breaks.push_back(res.event_log[i].t);
+    }
+    if (!breaks.empty()) d["event_breaks"] = py::array_t<double>(static_cast<py::ssize_t>(breaks.size()), breaks.data());
+    const auto m = static_cast<py::ssize_t>(keep.size());
     py::array_t<double> et(m);
     py::array_t<int> ty(m);
     for (py::ssize_t i = 0; i < m; ++i) {
-        const auto& e = res.event_log[static_cast<std::size_t>(i)];
+        const auto& e = res.event_log[keep[static_cast<std::size_t>(i)]];
         et.mutable_data()[i] = e.t;
         ty.mutable_data()[i] = static_cast<int>(e.type);
     }

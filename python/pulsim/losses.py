@@ -2098,7 +2098,15 @@ def impulse_losses(builder, result, *, t_from: Optional[float] = None,
     a record counts when its step starts inside ``[t_from, t_to)`` (the rule
     of the switching events). Engines without records give ``{}``. The exact
     engine's ``start_projection`` record (a given initial state the start mode
-    cannot keep) is caused by no device and is not booked here.
+    cannot keep) is caused by no device and is not booked here. A record
+    that carries per-device shares (``rec.energies``, ``engine='dsed'``: a
+    projected collapse split by each switch / diode's law) books each share
+    to its device and the rest of ``dW`` to the cause. A share at or below
+    ``1e-6·|dW|`` in size is left to the cause. A negative share (the
+    cause's rest included) is not an impulse: the device dissipated less during the collapse than its
+    collapsed (sampled) state does, so it corrects that device's sampled
+    conduction (``"E_cond_correction"``, which ``device_loss_summary`` adds
+    to ``E_total`` / ``P_avg``) and is not counted in ``n_impulses``.
     """
     out: Dict[str, Dict[str, Any]] = {}
     lo = -np.inf if t_from is None else float(t_from)
@@ -2106,11 +2114,21 @@ def impulse_losses(builder, result, *, t_from: Optional[float] = None,
     for rec in getattr(result, "reinit_records", None) or []:
         if not (lo <= float(rec.t) < hi) or getattr(rec, "kind", "") == "start_projection":
             continue
-        name = _impulse_cause(builder, result, rec)
-        e = out.setdefault(name, {"E_impulse_total": 0.0, "n_impulses": 0, "records": []})
-        e["E_impulse_total"] += float(rec.dW)
-        e["n_impulses"] += 1
-        e["records"].append(rec)
+        # dsed's per-device split of a projected collapse; the rest of dW is the cause's
+        shares = dict(zip(getattr(rec, "energy_devices", None) or (),
+                          getattr(rec, "energies", None) or ()))
+        cause = _impulse_cause(builder, result, rec)
+        floor = 1e-6 * abs(float(rec.dW))
+        shares = {k: float(v) for k, v in shares.items() if k != cause and abs(v) > floor}
+        shares[cause] = float(rec.dW) - sum(shares.values())
+        for name, E in shares.items():
+            e = out.setdefault(name, {"E_impulse_total": 0.0, "n_impulses": 0, "records": []})
+            if E < 0:
+                e["E_cond_correction"] = e.get("E_cond_correction", 0.0) + E
+                continue
+            e["E_impulse_total"] += E
+            e["n_impulses"] += 1
+            e["records"].append(rec)
     return out
 
 
@@ -2171,7 +2189,8 @@ def device_loss_summary(
       energy was booked to it. When a device with a kernel loss port has
       impulsive energy booked to it, the kernel deposited that energy in
       the port's junction too (``impulse_in_junction=True``; the port's
-      ``device_energy(...)["E_impulse"]``).
+      ``device_energy(...)["E_impulse"]``), a ``dsed`` split collapse's
+      share included (a negative share lowers the port's conduction).
     * **shockley_diode** (``add_shockley_diode``) — the current is the
       kernel's exponential law at each stored state
       (``static_device_readings``). Reports ``i_avg``,
@@ -3231,6 +3250,10 @@ def device_loss_summary(
                 entry["E_impulse_total"] = E_imp
                 entry["n_impulses"] = int(imp.get("n_impulses", 0))
                 entry["P_impulse_avg"] = E_imp / T if T > 0 else 0.0
+                corr = float(imp.get("E_cond_correction", 0.0))
+                if corr and "E_total" in entry:   # dsed: the collapse below the sampled state
+                    entry["E_total"] = float(entry["E_total"]) + corr
+                    entry["P_avg"] = float(entry["E_total"]) / T if T > 0 else 0.0
         # A loss port (set_device_losses) books the impulsive energy of the
         # records caused by its device into its junction in the kernel
         # (E_impulse of device_energy; add-in-kernel-event-losses item 3).

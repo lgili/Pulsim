@@ -1354,24 +1354,46 @@ On the flyback reference (off conductances 1e-6 S, no snubber), each switch turn
 the leakage energy into the off conductances in about 0.1 ns. Solved in closed form (the two
 coupled windings loaded by the off conductances and the diode's PWL law), the rectifier diode
 dissipates 1.3962 W in that reverse spike plus 0.0478 W in conduction, 1.4439 W, and the
-switch 24.957 W.
+switch 25.023 W.
 
 - `trbdf2` reports 1.4443 W in the diode (3e-4 relative).
-- `dsed` books the whole collapse to the switch as an impulse (23.631 W impulse + 1.427 W
-  `P_avg`) and reports 1.4091 W in the diode (-2.4 %). It collapses the 9.75 ps leakage
-  transient with the rectifier still on and only then turns the rectifier off; in the closed
-  form the rectifier opens 19.3 ps into the collapse, and its share of the rest (32.19 uJ on
-  one steady edge, against 31.11 uJ from `dsed`) is lost to the switch. With the collapse
-  resolved step by step (`output_rtol=0`, `dt=2e-10`, 0.1 ms) `dsed` agrees with `trbdf2`
-  to 2.5e-4. With a sampling grid of 1e-9 s it reports 1.591 W, 0.36 W above its own energy
-  balance: the 195 ps tail is one trapezoid on that grid. Open defect; the run's
-  `impulse_energy` warning names the devices that switched inside the collapse and points
-  to `engine="trbdf2"`.
+- `dsed` reports 1.44396 W in the diode and 25.0228 W in the switch: it cuts the collapse
+  where the rectifier opens (19.3 ps in) and splits each span between the devices that
+  carry it. Before 3.2 it booked the whole collapse to the switch and read 1.4091 W in the
+  diode (-2.4 %).
 - `pwl` reports 0.048 W in the diode, its conduction alone, and books the collapse (26.35 W)
   as impulse energy that is not split per device.
 
-For a per-device loss on a circuit like this use `trbdf2`, or add the snubber or clamp the
-real circuit has. Measured 2026-12-19.
+What stays open on `dsed`:
+
+- The split is exact only where every diode keeps its law along each cut span and along the
+  rest of the collapse (diodes that open in turn are cut in turn, up to 8). Elsewhere the
+  cut is booked whole to the switch and the `impulse_energy` warning names the devices.
+  Branch-form (`R_on = 0`) diodes never take a share: an ideal-diode flyback books the
+  whole cut to one device, as before.
+- A flyback with three windings (a bias winding with its own diode): the switch / bias-diode
+  split is 5.2e-3 W off the exact value, with no warning (it was 10 W off before the split).
+- A flyback with two secondaries at `g_off` 1e-6 / 4e-6 S: the second rectifier (about 1.5 W)
+  reads +5.3e-4 / +7.7e-4 W off over the first 0.1 / 0.2 ms (+4.4e-4 / +3.3e-4 W before the
+  split); it is 7 times closer than before at 0.4 ms and 41 times at 1 ms (6.56e-4 against
+  2.7e-2 W).
+- Peaks right after a collapsed transient: the row stored at the event instant is the state
+  `dsed` keeps once the fast transient is removed, not a value the circuit passed through.
+  On the flyback reference the rectifier current really reverses 19.3 ps after the
+  switch-off and peaks at 0.5284 A; `max i(T1.s)` reads 0.59 to 0.60 A depending on the
+  run (0.56 to 0.57 A before 3.2) and the drain peak 0.59 to 0.60 MV (0.56 to 0.57 MV
+  before; 19.2 MV at the cut instant in the exact solution).
+  From 40 ps on the stored rows are closer to the exact waveform than before (0.047 A
+  against 0.070 A).
+- With a sampling grid of 1e-9 s the diode reads 1.645 W (1.591 W before 3.2): the 195 ps tail is one trapezoid
+  on that grid. Read losses from `device_loss_summary` on a run without `dt`, or with
+  `output_rtol=0` and a `dt` that resolves the tail.
+- A negative share (a correction of the sampled conduction) is a negative heat deposit at
+  the event instant in that device's thermal node (the two-secondary flyback's second
+  rectifier: shares down to -9.25e-6 J over 1 ms); the energy over a run is right. `dsed` refuses a thermal junction on the circuits where this happens, and
+  the forward converter still refuses `set_device_losses` on `dsed`.
+
+Measured 2026-12-20.
 
 ## trbdf2: with two or more floating islands, the step after a gate edge can be millivolts off
 
