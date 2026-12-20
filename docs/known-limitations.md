@@ -1375,16 +1375,19 @@ real circuit has. Measured 2026-12-19.
 
 ## trbdf2: with two or more floating islands, the step after a gate edge can be millivolts off
 
-On `trbdf2` with the default integrator, in a circuit with two or more floating islands (two
-interleaved flybacks, each secondary tied to ground through 1 MOhm), the step right after a
-gate edge can move an island's output by up to 2.7e-3 V against `dsed`: 14 of 61 one-ulp
-draws are above 1e-5 V, and the 1 to 2 ms average of the second output then reads up to
-7.9e-4 V off. A rule that corrected it (on the branch during [Unreleased], never released)
-was taken out again: it stalled a half-bridge LLC and a flyback with 10 pF across its
-secondary. Use `integrator="esdirk43"` (worst step 1.4e-6 V on that circuit) or
-`engine="dsed"` when per-step island waveforms matter. Not covered by that advice: an island
-whose output capacitor is tiny (100 pF in place of 94 uF) steps 1.95e-2 V on `trbdf2` and
-2.94 V on `esdirk43` against `dsed`. Measured 2026-12-20.
+On `trbdf2`, in a circuit with two or more floating islands (two interleaved flybacks, each
+secondary tied to ground through 1 MOhm), the step right after a gate edge can move an
+island's output by up to 2.7e-3 V against `dsed`: 13 of 61 one-ulp draws are above 1e-5 V,
+and the 1 to 2 ms average of the second output then reads up to 7.9e-4 V off (median draw
+3.1e-5 V). A tighter `rtol` does not help (3.4e-3 V at `rtol=1e-6`). `integrator="esdirk43"`
+reads 1.4e-6 V on that circuit but is not a general cure: three interleaved flybacks with
+snubbers step 3.0e-3 V at `rtol=1e-6` (4 of 21 draws above 1e-5 V, average up to 5.3e-4 V),
+and an island whose output capacitor is tiny (100 pF in place of 94 uF) steps 1.95e-2 V on
+the default integrator and 2.94 V on `esdirk43`. Use `engine="dsed"` when per-step island
+waveforms matter. A rule that corrected this (on the branch during [Unreleased], never
+released; worst step 2.2e-6 V, worst average 4.3e-5 V on the two-flyback circuit) was taken
+out again: it stalled a half-bridge LLC and a flyback with 10 pF across its secondary.
+Measured 2026-12-20.
 
 ## trbdf2: a half-bridge LLC with a small switch-node capacitor aborts at tight tolerance
 

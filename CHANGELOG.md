@@ -48,7 +48,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   edge is taken as a floor step (a forced accept, counted and reported as such) instead of
   being rejected and retaken at the same length until "max_steps exhausted". A half-bridge
   LLC with 200 pF at the switch node and 1 mOhm switches stopped that way on 7 of 21 one-ulp
-  draws; all 21 now finish (average 0.7559 to 0.7571 V).
+  draws; all 21 now finish (average 0.7561 to 0.7573 V).
 
 ### Fixed (wave 44, variable step)
 
