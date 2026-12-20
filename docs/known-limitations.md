@@ -1338,7 +1338,7 @@ after:
 - 10 pF, 10 ns before the zero, `esdirk43`, `rtol=1e-6`: no turn-off event is recorded,
   although the average is right (2.6e-6).
 - A half-wave rectifier with 10 pF across its diode beside a 20.3 kHz switch, `esdirk43`,
-  `rtol=1e-6`: the average is 1.2e-6 V off `dsed` (2e-8 V in 3.1.0), with 6.5 % fewer steps.
+  `rtol=1e-6`: the average is 1.2e-6 V off `dsed` (2e-8 V before the wave 45 change), with 6.5 % fewer steps.
 - A run resumed from a snapshot taken 1 to 10 ns after such an edge (1 pF + 1 pF, 1 us before
   the zero, `rtol=1e-6`) still turns off 247 us late (average -0.476 V against -0.318 V).
   The resumed run re-decides the reversed diode as off at its start and then reads it from
