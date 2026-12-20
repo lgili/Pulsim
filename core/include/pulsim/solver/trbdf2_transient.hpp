@@ -3328,7 +3328,8 @@ inline SimulationResult run_transient_trbdf2(
     std::vector<std::pair<Size, Real>> isl_fix;
     std::vector<pwl::HistoryEntry> isl_hv;
     Vector x_isl;
-    auto edge_island_slots = [&](const SwitchStateMask& m, Real dtp) PULSIM_STEP_DRIVER {
+    Vector x_isl2;
+    auto edge_island_slots = [&](const SwitchStateMask& m, Real dtp, bool at_dtp) PULSIM_STEP_DRIVER {
         constexpr Real kEps = std::numeric_limits<Real>::epsilon();
         auto noisy = [&](const pwl::HistoryEntry& e, const Vector& xv, Real dt) {
             const Real mag = std::max(std::abs(stamping::read_node_voltage(xv, e.from)),
@@ -3370,6 +3371,22 @@ inline SimulationResult run_transient_trbdf2(
                                    && noisy(e, x_isl, d));
             }
         }
+        // at_dtp: the slot of a probe committed as a step of dtp. The clean probe's slot is the
+        // current at t + d, off that of t + dtp by O(d) (the old mode's slots it starts from,
+        // the current's slope): -4e-6 A at each turn-on of a single-island flyback, a 2e-6 V
+        // drift of vout over 2 ms at rtol 1e-6. A probe of 2 d extrapolates it back to dtp.
+        Real d2 = Real{0};
+        if (clean && at_dtp) {
+            x_isl2 = x_isl;
+            bool ok = false;
+            try {
+                ok = probe_solve(m, t, Real{2} * d, x_isl2) && x_isl2.allFinite();
+                d2 = last_probe_dt;
+            } catch (const std::runtime_error&) {
+                ok = false;
+            }
+            if (!ok || !(d2 > d)) d2 = Real{0};
+        }
         last_probe_dt = dtp_keep;
         h_probe_learned = learned_keep;
         last_probe_ok = ok_keep;
@@ -3384,9 +3401,15 @@ inline SimulationResult run_transient_trbdf2(
         for (Size k = 0; k < entries.size(); ++k) {
             const auto& e = entries[k];
             if (e.kind != pwl::DevicePool::StoredKind::Capacitor || !noisy(e, x_trial, dtp)) continue;
-            const Real v_p = stamping::read_node_voltage(x_isl, e.from)
-                             - stamping::read_node_voltage(x_isl, e.to);
-            isl_fix.emplace_back(k, Real{2} * e.C_or_L / d * (v_p - e.v_prev) - e.i_prev);
+            auto slot_of = [&](const Vector& xv, Real dd) {
+                const Real v_p = stamping::read_node_voltage(xv, e.from)
+                                 - stamping::read_node_voltage(xv, e.to);
+                return Real{2} * e.C_or_L / dd * (v_p - e.v_prev) - e.i_prev;
+            };
+            const Real i1 = slot_of(x_isl, d);
+            isl_fix.emplace_back(k, d2 > Real{0}
+                                        ? i1 + (dtp - d) * (slot_of(x_isl2, d2) - i1) / (d2 - d)
+                                        : i1);
         }
     };
     auto restart_after_gate_event = [&](bool settled, Real t_gates,
@@ -3674,7 +3697,7 @@ inline SimulationResult run_transient_trbdf2(
             // 1.2e-14 s probe, its 94 uF output's slot 11.8 A for 2.12 A, vout2 1.3 mV off dsed
             // after the next step)
             isl_fix.clear();
-            if (cm_on && !sens.on()) [[unlikely]] edge_island_slots(m_probe, dtp);
+            if (cm_on && !sens.on()) [[unlikely]] edge_island_slots(m_probe, dtp, true);
             step::commit(history, hs, x_trial, dtp,
                          be ? pwl::TrBdf2Stage::BackwardEuler : pwl::TrBdf2Stage::Trapezoidal);
             if (!isl_fix.empty()) [[unlikely]] {
@@ -3755,7 +3778,7 @@ inline SimulationResult run_transient_trbdf2(
         // its other slots and its sample keep the short probe. (A probe with the island
         // correction at every solve, cm_u, has its own rule in probe_solve.)
         isl_fix.clear();
-        if (lin && cm_on && !sens.on()) [[unlikely]] edge_island_slots(m_probe, dtp);
+        if (lin && cm_on && !sens.on()) [[unlikely]] edge_island_slots(m_probe, dtp, false);
         history.refresh_derivatives(x_trial, dtp);
         if (!isl_fix.empty()) [[unlikely]] {
             history.snapshot_into(isl_hv);
