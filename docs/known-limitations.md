@@ -1399,6 +1399,26 @@ What stays open on `dsed`:
 
 Measured 2026-12-20.
 
+## trbdf2: a diode turning on across a small capacitor
+
+A diode that turns on across a small capacitor (10 pF across a flyback secondary) dumps it
+through its on-resistance in about 10 fs. Without a hold such runs chatter and stop with
+"max_steps exhausted"; `trbdf2` holds the diode on through the dump and the runs finish
+with output averages within 1.3e-4 V of `dsed`. What they still read wrong:
+
+- The dump itself is not resolved: the stored diode current peaks at hundreds of amperes
+  (683 A against 0.7 A on `dsed`) for one sample, the run warns "missed commutation", and
+  `res.avg("p(D1)")` over-reads the diode's loss by about 1e-11 J per turn-on: +1.7 % at
+  45 % duty, +38 % at 2.4 %, 2.5 times at 0.9 % on a snubbed flyback. A plain trapezoid
+  over the stored samples matches `dsed` there (2.557e-5 W both). Read that diode's loss
+  from `engine="dsed"`.
+- An RCD clamp on a transformer with coupling 0.999: about 21 of the clamp diode's 608
+  turn-offs are not recorded (about 10 without the hold); the turn-off instants are
+  2.05e-7 s off (1.97e-7 s without it) and every average is unchanged.
+- `integrator="esdirk43"` does not have the hold.
+
+Measured 2026-12-21.
+
 ## trbdf2: with two or more floating islands, the step after a gate edge can be millivolts off
 
 On `trbdf2`, in a circuit with two or more floating islands (two interleaved flybacks, each
