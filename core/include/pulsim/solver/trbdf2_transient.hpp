@@ -6865,7 +6865,22 @@ inline SimulationResult run_transient_trbdf2(
                     if (ts.size() < 2) return false;
                     const Real t_recent = ts[ts.size() > 16 ? ts.size() - 16 : 0];
                     bool recent = false;
-                    for (std::size_t k = ev.size(); k-- > 0 && ev[k].t_estimated >= t_recent;) {
+                    // From the stamped-mask record when there is one: an event records only the
+                    // diode that triggered it, so of two bridge diodes turned on together one had
+                    // no event, was not held, and its dump-ringing turn-off took the other with it
+                    // (a capped bridge lost its whole half-cycle conduction on 22 of 61 ulp draws).
+                    const Size nb = result.switch_state_stride;
+                    const bool rec = result.has_switch_states && nb > 0
+                                     && result.switch_state_bits.size() == ts.size() * nb;
+                    for (Size k = ts.size() > 16 ? ts.size() - 16 : 0; rec && k < ts.size(); ++k) {
+                        if (!((result.switch_state_bits[k * nb + e.switch_idx / 8]
+                               >> (e.switch_idx % 8)) & 1u)) {
+                            recent = true;
+                            break;
+                        }
+                    }
+                    for (std::size_t k = ev.size();
+                         !rec && k-- > 0 && ev[k].t_estimated >= t_recent;) {
                         if (ev[k].branch_id == e.branch_id) {
                             recent = ev[k].new_state;
                             break;
