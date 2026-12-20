@@ -36,10 +36,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   (0 of 61 now, at the default `rtol` and at 1e-6); a half-wave rectifier whose 100 pF
   capacitor is switched in 100 us before the current zero turned off 158 us late (now within
   1.3e-10 s of `dsed`); a 20.3 kHz half-wave with a 10 pF output turned off 1.2 us late at
-  `rtol=1e-6` (now within 3e-12 s). Wall time against the build before this fix: -0.9 % to
-  -3.6 % on that full bridge, `active_clamp_forward` and a resonant tank. Every reference
-  reads as before within round-off, except four chatter-gap counts on `boost_pfc_open_loop`
-  (D1/D4 108 -> 112, D2/D3 13 -> 10), inside their one-ulp spread (106 to 117 for D1).
+  `rtol=1e-6` (now within 3e-12 s). Against the build before this fix the step counts on
+  that full bridge, `active_clamp_forward` and a resonant tank are equal and the wall time is
+  the same within noise. Every reference reads as before within round-off, except four
+  chatter-gap counts on `boost_pfc_open_loop` (D1/D4 108 -> 112, D2/D3 13 -> 10): over 61
+  one-ulp draws their means are unchanged (D1 110.1 -> 110.3, D2 10.9 -> 10.5).
 - `engine="trbdf2"` (both integrators): with two or more floating islands, the step after a
   gate edge no longer moves an island's output by millivolts. Two interleaved flybacks: the
   second island's 94 uF output capacitor took 11.8 A for 2.12 A from the edge's probe, and the

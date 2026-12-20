@@ -1234,11 +1234,13 @@ carries them. Measured 2026-12-18 and 2026-12-19.
 
 ## esdirk43 light-load bridge: a missed early recharge (1 mV droop)
 
-At R 1e6 (1 mF, droop ~1 mV per half-cycle) 16 of 61 round-off draws of the bridge in
-`test_trbdf2_bridge_light_load` miss one or two early recharges on esdirk43; v_C then catches
-up and a window from 20 ms reads the diodes' charge about 12 % above `dsed` (the reading is
-right for that v_C: KCL closes to 1e-3). Nominal values take every recharge. Measured
-2026-12-18.
+At R 1e6 (1 mF, droop ~1 mV per half-cycle) the bridge in `test_trbdf2_bridge_light_load`
+misses one or two early recharges on esdirk43: on 49 of 61 round-off draws at the default
+`rtol` and on all 61 at `rtol=1e-6`; the nominal values miss two. v_C then catches up and a
+window from 20 ms reads the diodes' charge about 12 % above `dsed` (the reading is right for
+that v_C: KCL closes to 1e-3). The wave 45 change in [Unreleased] does not cure it.
+Re-measured 2026-12-20 (the 2026-12-18 figure, 16 of 61 with nominal values clean, was too
+low).
 
 ## Forward converter without a reset path: pwl device losses
 
