@@ -1402,8 +1402,8 @@ Measured 2026-12-20.
 ## trbdf2: a diode turning on across a small capacitor
 
 A diode that turns on across a small capacitor (10 pF across a flyback secondary) dumps it
-through its on-resistance in about 10 fs. Before 3.2 such runs chattered and stopped with
-"max_steps exhausted"; `trbdf2` now holds the diode on through the dump and the runs finish
+through its on-resistance in about 10 fs. Without a hold such runs chatter and stop with
+"max_steps exhausted"; `trbdf2` holds the diode on through the dump and the runs finish
 with output averages within 1.3e-4 V of `dsed`. What they still read wrong:
 
 - The dump itself is not resolved: the stored diode current peaks at hundreds of amperes
@@ -1413,8 +1413,8 @@ with output averages within 1.3e-4 V of `dsed`. What they still read wrong:
   over the stored samples matches `dsed` there (2.557e-5 W both). Read that diode's loss
   from `engine="dsed"`.
 - An RCD clamp on a transformer with coupling 0.999: about 21 of the clamp diode's 608
-  turn-offs are not recorded (about 10 before 3.2); the turn-off instants are 2.05e-7 s off
-  (1.97e-7 s before) and every average is unchanged.
+  turn-offs are not recorded (about 10 without the hold); the turn-off instants are
+  2.05e-7 s off (1.97e-7 s without it) and every average is unchanged.
 - `integrator="esdirk43"` does not have the hold.
 
 Measured 2026-12-21.
