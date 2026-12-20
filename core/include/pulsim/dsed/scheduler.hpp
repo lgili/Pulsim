@@ -3013,10 +3013,14 @@ private:
             Vector y(x.size()), dr(x.size());
             // one stage: the first reversal of `fl` along mode `m` from `xs` within 64 tau of
             // its cluster; `hi` its instant, `y` the state there, `dr` the span's slow drift,
-            // `bits` the decision there. false: none.
+            // `bits` the decision there. false: none. `brk`: the first scan sample (<= 8 tau)
+            // where any diode breaks its law in `m` (split_breaks_law_'s samples, read here
+            // from the same advances: the check redid them, 0.15 % of the flyback's run)
+            Real brk = std::numeric_limits<Real>::infinity();
             const auto stage = [&](const MaskT& m, const Vector& xs,
                                    const std::vector<std::pair<const SchedulerDiode*, bool>>& fl,
                                    Real& hi, MaskT& bits) {
+                brk = std::numeric_limits<Real>::infinity();
                 system_.set_mask(m);
                 // the mode's own cluster (proj_tau_ is the instant's largest, maybe another mode's)
                 const Real tau = system_.fast_cluster_tau(proj_thr_);
@@ -3034,6 +3038,9 @@ private:
                 hi = Real{-1};
                 for (Real d = tau / Real{1024}; d <= Real{64} * tau; d *= Real{2}) {
                     const Real s = signal(d);
+                    if (d <= Real{8} * tau && !std::isfinite(brk))
+                        for (const auto& dd : diodes_)
+                            if (breaks_law_(dd, m.get(dd.switch_idx), t, y)) { brk = d; break; }
                     if (!(s <= Real{0})) { hi = d; s_hi = s; break; }
                     lo = d;
                     s_lo = s;
@@ -3074,12 +3081,12 @@ private:
             // x0 / x1: the span on the trajectory (the laws are read there: the drift taken
             // out can move a current that just crossed zero back over it, and the next mode
             // then read a law broken at its first sample); r0 / r1 the record's, drift out
-            struct Cut { MaskT m; Vector x0, x1, r0, r1; Real hi; };
+            struct Cut { MaskT m; Vector x0, x1, r0, r1; Real hi, brk; };
             std::vector<Cut> cuts;
             MaskT bits = diode_bits_;
             Real hi = 0;
             if (!stage(mask, x_held, flips, hi, bits)) return false;
-            cuts.push_back({mask, x_held, y, x_held, y - dr, hi});
+            cuts.push_back({mask, x_held, y, x_held, y - dr, hi, brk});
             // check_laws: the cut is the trajectory only if every diode keeps its law along
             // each span and along the rest of the collapse in the final mode. An ON diode that
             // reverses in the rest is cut again at its reversal (a two-secondary flyback at
@@ -3093,12 +3100,11 @@ private:
                         if (bits.get(d.switch_idx) && !d.reads_current()) on.emplace_back(&d, true);
                     if (on.empty() || !stage(m, cuts.back().x1, on, hi, bits)) break;
                     const Vector r0 = cuts.back().r1;
-                    cuts.push_back({m, cuts.back().x1, y, r0, r0 + (y - cuts.back().x1) - dr, hi});
+                    cuts.push_back({m, cuts.back().x1, y, r0, r0 + (y - cuts.back().x1) - dr, hi, brk});
                 }
-                for (const auto& c : cuts) {
-                    system_.set_mask(c.m);
-                    if (split_breaks_law_(t, c.x0, proj_thr_, c.hi)) { system_.set_mask(mask); return true; }
-                }
+                // split_breaks_law_(t, c.x0, proj_thr_, c.hi) in c.m: its samples below c.hi
+                for (const auto& c : cuts)
+                    if (c.brk < c.hi) { system_.set_mask(mask); return true; }
                 system_.set_mask(mask.overlay(bits, diode_owned_));
                 const bool rest_breaks = split_breaks_law_(t, cuts.back().x1, proj_thr_, std::numeric_limits<Real>::infinity());
                 system_.set_mask(mask);
