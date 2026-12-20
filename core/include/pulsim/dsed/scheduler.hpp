@@ -1977,7 +1977,7 @@ private:
                         const Real g = g_at(tau) + off;
                         if (g != Real{0} && (g > Real{0}) == (g_b > Real{0})) { tl = tau; gl = g; }
                         return g;
-                    }, a, b, g_a, g_b, t_tol, output_rtol_ == Real{0});
+                    }, a, b, g_a, g_b, t_tol, output_rtol_ == Real{0} && !rule_off_exact_());
                     const bool inside = r == tl && tl != b;
                     if (dio && drift_exit_.size() > ip && (inside || off != Real{0})) {
                         drift_exit_[ip] = {r, std::abs(off) + (inside ? std::abs(gl) : Real{0})};
@@ -2173,7 +2173,7 @@ private:
                 if (sr * gm < Real{0}) {
                     if (gm_sig || v.ga_sig)
                         return locate_root_bracket(g_at, v.a, tm, v.ga, gm, t_tol,
-                                                   output_rtol_ == Real{0});
+                                                   output_rtol_ == Real{0} && !rule_off_exact_());
                     continue;
                 }
                 // refine only while the reads descend into the valley
@@ -2243,19 +2243,35 @@ private:
             system_.truncate_reinit_log(reinit_mark_);
     }
 
+    /// A run without the output rule and without dt_out (dt, output_rtol=0)
+    /// whose every step end is a row resolves every mode of an exact step, as
+    /// the rule does: only the parasitic cluster (exact_settle_length's cut) is
+    /// projected, and a root's exact zero stays on the near side (the rule's
+    /// locator). 100/dt_max there collapsed the forward converter's rectifier
+    /// turn-off transient (ns) and booked it whole to the switch: the rectifier
+    /// read 0.113 W for 0.841 W; the zero-is-root locator then left a
+    /// phase-shifted bridge's freewheel diode OFF at +0.8 V (refused).
+    /// shortcut: branch-form circuits, and a run from its first mode without a
+    /// tier-1 basis on, keep 100/dt_max and the zero-is-root locator (the
+    /// phase-shifted bridge's settle refused there: branch form also without a
+    /// grid, with C_oss on a Pade mode); dt_out keeps them (its rows draw a
+    /// resolved spike as one chord); upgrade when those settles hold
+    [[nodiscard]] bool rule_off_exact_() {
+        if (output_rtol_ > Real{0} || dt_out_ > Real{0}) return false;
+        if constexpr (requires { system_.has_tier1_step(); system_.any_branch_form(); }) {
+            if (branch_form_ < 0) branch_form_ = system_.any_branch_form() ? 1 : 0;
+            // latched: a run that met a mode without a tier-1 basis keeps the release rule
+            if (branch_form_ == 0 && !system_.has_tier1_step()) branch_form_ = 2;
+            return branch_form_ == 0;
+        }
+        return false;
+    }
+
     /// project_'s fast threshold [1/s] at t.
     [[nodiscard]] Real projection_threshold_(Real t) {
         Real thr = Real{100} / dt_max_;
-        // an exact step resolves every mode: only the parasitic cluster
-        // (exact_settle_length's cut) is not a state of the run, with dt or
-        // output_rtol=0 too. 100/dt_max there collapsed the forward converter's
-        // rectifier turn-off transient (ns) and booked it whole to the switch: the
-        // rectifier read 0.113 W for 0.841 W (dt = 1e-7 .. 1e-5, output_rtol=0).
-        // shortcut: dt_out keeps 100/dt_max: its rows draw a resolved spike as one
-        // chord (the flyback's rectifier read 128x); upgrade with closed-form
-        // per-device integrals between rows
         if constexpr (HasExactStep<System>) {
-            if ((output_rtol_ > Real{0} || dt_out_ == Real{0}) && system_.has_exact_step())
+            if ((output_rtol_ > Real{0} && system_.has_exact_step()) || rule_off_exact_())
                 thr = Real{1} / (kParasiticFraction * resolved_scale_(t));
         }
         return thr;
@@ -5009,6 +5025,7 @@ private:
     Vector output_x_;   // push_output_samples_: the sample being read
     // 17.1: the output grid (dt_out_ = 0: off); the next instant is out_t0_ + out_k_·dt_out_
     Real dt_out_ = Real{0};
+    int branch_form_ = -1;   // rule_off_exact_: 0 exact rows, 1 branch form, 2 met a non-tier-1 mode, -1 not asked
     Real out_t0_ = Real{0};
     std::uint64_t out_k_ = 0;
     [[nodiscard]] Real out_next_() const noexcept {

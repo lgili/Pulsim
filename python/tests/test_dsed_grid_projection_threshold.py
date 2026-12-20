@@ -55,3 +55,20 @@ def test_rc_charge_is_not_a_parasitic_collapse_with_output_rtol_0():
     # switch's loss -0.111 W (no grid: +5.7e-4 W)
     assert sum(abs(x.dW) for x in r.reinit_records) < 1e-12
     assert s["S"] > 0.0
+
+
+@pytest.mark.parametrize("dt", [1e-8, 1e-7])
+def test_psfb_conductance_twin_runs_with_dt(tmp_path, dt):
+    """The phase-shifted bridge at g_on = 1e6 S: with dt the root locator's exact-zero
+    rule (zero is a root) left D_HS_A OFF at +0.83 V and the law check refused the run
+    (1.00997 ms). Oracle: the run without a grid, 24.071417 V (dt runs read 24.0714237,
+    rel 3e-7; dt_out 24.0714237)."""
+    import numpy as np
+    sys.path[:0] = [str(Path(__file__).resolve().parent)]
+    from test_release_findings_c import _psfb
+    lc, fn = _psfb(tmp_path, "      form: conductance\n      g_on: 1000000.0\n      g_off: 1.0e-9\n")
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(lc.builder, 2e-3, engine="exact", switch_fn=fn, rtol=1e-9, atol=1e-12, dt=dt)
+    t = np.asarray(r.times)
+    assert p.time_average(t, np.asarray(r.v("vout")), t_from=1.8e-3) == pytest.approx(24.071417, rel=1e-5)

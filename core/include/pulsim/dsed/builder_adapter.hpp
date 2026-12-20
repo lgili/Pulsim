@@ -585,6 +585,17 @@ public:
         return current_entry_->exact.valid;
     }
 
+    /// Whether the current mask has a tier-1 (eigenbasis) exact step.
+    [[nodiscard]] bool has_tier1_step() const {
+        return has_exact_step() && current_entry_->exact.tier == 1;
+    }
+    /// Whether any switch or diode is in branch form.
+    [[nodiscard]] bool any_branch_form() const {
+        for (Index b = 0; b < graph_.num_branches(); ++b)
+            if (pool_.is_registered(b) && pool_.is_branch_form(b)) return true;
+        return false;
+    }
+
     /// add-exact-propagator-strategy 13.2: with `engine='exact'` a
     /// segment the exact kernel cannot step (tier 3) is refused unless
     /// the caller allows implicit segments.

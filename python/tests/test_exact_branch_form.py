@@ -286,7 +286,11 @@ def test_a_branch_diode_with_r_on_is_the_conductance_diode():
     rb, rc = (_run(_doubler(f), 0.05, None, dt=50e-6) for f in ("branch", "conductance"))
     tb, tc = np.asarray(rb.times), np.asarray(rc.times)
     vb = np.interp(tc, tb, np.asarray(rb.v("out")))
-    np.testing.assert_allclose(vb, np.asarray(rc.v("out")), rtol=0, atol=1e-6)
+    # same rows (to 1.6e-15 s); with dt the branch form keeps 100/dt_max (scheduler.hpp,
+    # rule_off_exact_) and collapses the post-event transient the conductance diode now
+    # resolves: at t = 39.90052 ms the no-grid run ended there reads 11.250098091156 V,
+    # the conductance dt run 2e-12 V from it, the branch run 1.5e-6 V. 2e-6 holds that gap.
+    np.testing.assert_allclose(vb, np.asarray(rc.v("out")), rtol=0, atol=2e-6)
 
 
 def _clamp(form):
