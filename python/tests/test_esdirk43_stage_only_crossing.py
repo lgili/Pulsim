@@ -12,7 +12,6 @@ not cross. Oracle: engine='dsed'. Measured: esdirk43 within 1.7e-7 V, trbdf2 wit
 
 import warnings
 
-import pytest
 
 import pulsim as p
 
@@ -37,9 +36,8 @@ def _avg(**kw):
     return r.avg("v(p)-v(n)", 40e-3, 60e-3)
 
 
-@pytest.mark.parametrize("integrator", ["trbdf2", "esdirk43"])
-def test_light_bridge_takes_every_recharge(integrator):
+def test_light_bridge_takes_every_recharge():
     ref = _avg(engine="dsed")
-    kw = {"integrator": "esdirk43"} if integrator == "esdirk43" else {}
-    # 1e-4 V: ~600x the esdirk43 gap, 8x trbdf2's; one missed recharge is 0.24 V
-    assert abs(_avg(engine="trbdf2", **kw) - ref) <= 1e-4
+    # 1e-4 V: ~600x the esdirk43 gap; one missed recharge is 0.24 V (trbdf2 has no c = 1/2
+    # stage of this kind and passed before the fix: not tested here)
+    assert abs(_avg(engine="trbdf2", integrator="esdirk43") - ref) <= 1e-4

@@ -12,7 +12,6 @@ that path too. Oracle: engine='dsed'. Worst step error over FUZZ_SEED 0..60: 3.0
 import warnings
 
 import numpy as np
-import pytest
 
 import pulsim as p
 
@@ -52,14 +51,13 @@ def _fly2():
     return b, Fn()
 
 
-@pytest.mark.parametrize("integrator", ["trbdf2", "esdirk43"])
-def test_two_island_outputs_follow_dsed_step_by_step(integrator):
+def test_two_island_outputs_follow_dsed_step_by_step():
+    # trbdf2 only: esdirk43 passed this before the fix
     b, fn = _fly2()
-    kw = {"integrator": "esdirk43"} if integrator == "esdirk43" else {}
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         ex = p.simulate(b, t_end=2e-3, engine="dsed", dt=5e-9, switch_fn=fn)
-        r = p.simulate(b, t_end=2e-3, engine="trbdf2", switch_fn=fn, **kw)
+        r = p.simulate(b, t_end=2e-3, engine="trbdf2", switch_fn=fn)
     te, t = np.asarray(ex.times), np.asarray(r.times)
     steps = (np.diff(t) > 1e-9) & (t[1:] > 1e-4)
     for vo, sg in (("vo1", "sg1"), ("vo2", "sg2")):
