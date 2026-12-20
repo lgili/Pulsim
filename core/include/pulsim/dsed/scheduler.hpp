@@ -3038,7 +3038,7 @@ private:
                 hi = Real{-1};
                 for (Real d = tau / Real{1024}; d <= Real{64} * tau; d *= Real{2}) {
                     const Real s = signal(d);
-                    if (d <= Real{8} * tau && !std::isfinite(brk))
+                    if (check_laws && d <= Real{8} * tau && !std::isfinite(brk))   // only the checked cut reads it
                         for (const auto& dd : diodes_)
                             if (breaks_law_(dd, m.get(dd.switch_idx), t, y)) { brk = d; break; }
                     if (!(s <= Real{0})) { hi = d; s_hi = s; break; }
