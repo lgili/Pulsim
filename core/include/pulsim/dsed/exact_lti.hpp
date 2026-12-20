@@ -919,15 +919,19 @@ inline bool exact_mean_into(const ExactLTI& e, const Vector& x, Real h,
 /// mode decays faster than 8/h, or when the slowest such mode is gone
 /// (30/ρ_min) before 1e-5·h. A linear interpolant through these exact
 /// samples is within a few per cent of the jump of the true exponential,
-/// where one step of h spread the whole transient as a ramp.
+/// where one step of h spread the whole transient as a ramp. `k` sets the
+/// rate floor k/h: 8 under the output rule (its chords bound the rest), 1
+/// without it, where every row is a step end and a mode decaying within one
+/// step would be one chord in a sampled integral (a flyback's 195 ps tail on
+/// 1 ns steps read its rectifier loss +14 %).
 inline void exact_fast_samples(const ExactLTI& e, Real t_e, Real h,
-                               std::vector<Real>& out) {
+                               std::vector<Real>& out, Real k = Real{8}) {
     out.clear();
     if (!e.valid || !(h > Real{0})) return;
     Real r_lo = std::numeric_limits<Real>::infinity(), r_hi = Real{0};
     for (Eigen::Index i = 0; i < e.lambda.size(); ++i) {
         const Real r = -e.lambda[i].real();
-        if (r > Real{8} / h) {
+        if (r > k / h) {
             r_lo = std::min(r_lo, r);
             r_hi = std::max(r_hi, r);
         }

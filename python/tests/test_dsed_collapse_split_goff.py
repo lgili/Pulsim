@@ -206,3 +206,32 @@ def test_two_secondary_flyback_split_matches_the_exact_reference():
     for name, ref in (("SW", 45.093171), ("D1", 0.325219), ("D2", 1.538804)):
         tot = s[name]["P_avg"] + s[name].get("P_impulse_avg", 0.0)
         assert abs(tot / ref - 1) < 2e-3, (name, tot, ref)
+
+
+@pytest.mark.xfail(strict=False, reason="open: the bias diode's share of the switch-off record")
+def test_three_winding_flyback_bias_diode_share():
+    """A bias winding (25 uH, its diode g_off 3e-6 S) opens 0.27 ps into the switch's
+    collapse from about 88 us on; per period about 5e-8 J goes from the switch to the bias
+    diode, which reads 4.337388 W against 4.332343 W (+1.2e-3) over 0.4 ms, with no warning.
+    Not the slow drift over the cut span (adding it moved nothing) nor the output rows
+    (+1.1e-8 / +6.3e-9 J, same sign). Exact PWL integration of the five states
+    (oracle_fly3e.py, FLY3W): SW 41.292122, D1 0.583518, Db 4.332343 W."""
+    b = p.CircuitBuilder()
+    b.add_voltage_source("Vin", "vin", "0", 24.0)
+    b.add_switch("SW", "d", "0", 200.0, 1e-6)
+    b.add_inductor("Lp", "vin", "d", 100e-6)
+    b.add_inductor("Ls", "s", "0", 100e-6)
+    b.add_inductor("Lb", "bb", "0", 25e-6)
+    for a, c in (("Lp", "Ls"), ("Lp", "Lb"), ("Ls", "Lb")):
+        b.add_inductor_coupling(a, c, 0.95)
+    b.add_diode("D1", "s", "out", 200.0, 1e-6)
+    b.add_diode("Db", "bb", "vb", 200.0, 3e-6)
+    b.add_capacitor("Co", "out", "0", 47e-6, 0.0)
+    b.add_resistor("Rload", "out", "0", 10.0)
+    b.add_capacitor("Cb", "vb", "0", 10e-6, 0.0)
+    b.add_resistor("Rb", "vb", "0", 200.0)
+    sfn = p.make_pwm_switch_fn(50e3, 0.4, 0, b.graph.num_switches, 0.0)
+    _, s = _summary(b, sfn, 4e-4)
+    for name, ref in (("SW", 41.292122), ("D1", 0.583518), ("Db", 4.332343)):
+        tot = s[name]["P_avg"] + s[name].get("P_impulse_avg", 0.0)
+        assert abs(tot / ref - 1) < 2e-4, (name, tot, ref)

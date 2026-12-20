@@ -1029,10 +1029,10 @@ public:
 
     /// Output instants resolving the current mode's fast transient after
     /// an event at t_e (exact_fast_samples).
-    void exact_fast_samples(Real t_e, Real h, std::vector<Real>& out) const {
+    void exact_fast_samples(Real t_e, Real h, std::vector<Real>& out, Real k = Real{8}) const {
         ensure_current_resolved_();
         ensure_exact_built_(*current_entry_);
-        pulsim::dsed::exact_fast_samples(current_entry_->exact, t_e, h, out);
+        pulsim::dsed::exact_fast_samples(current_entry_->exact, t_e, h, out, k);
     }
 
     /// The output-grid rule's step from (t, x) (exact_chord_step) on the
