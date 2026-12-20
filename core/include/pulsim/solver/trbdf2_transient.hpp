@@ -6315,9 +6315,10 @@ inline SimulationResult run_transient_trbdf2(
             // A floor step the landing stretched to an edge within h_min/2 past it (the LLC's
             // gate edge 1.29e-15 s past a 5e-15 s floor step: 6.29e-15 s, err 142) is the
             // floor: a reject's retake is stretched to the same step, and the run ground to
-            // max_steps on 7 of 21 ulp draws.
-            const bool land_floor =
-                h > h_ctrl && h_ctrl <= h_lo * Real{1.0001} && !std::isnan(t_land);
+            // max_steps on 7 of 21 ulp draws. Not on a turn-off restart's L-stable step: its
+            // reject retakes the step as TR-BDF2, which can pass.
+            const bool land_floor = h > h_ctrl && h_ctrl <= h_lo * Real{1.0001}
+                                    && !std::isnan(t_land) && !(sdirk && sdirk_event && !reinit_step);
             if (err > Real{1} && (h <= h_lo * Real{1.0001} || land_floor)) {
                 // Cannot shrink further: accept, but CONFESS —
                 // silence here would be an unbounded-error hole.
