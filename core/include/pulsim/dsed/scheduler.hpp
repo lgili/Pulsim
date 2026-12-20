@@ -2246,10 +2246,16 @@ private:
     /// project_'s fast threshold [1/s] at t.
     [[nodiscard]] Real projection_threshold_(Real t) {
         Real thr = Real{100} / dt_max_;
-        // the output rule resolves every mode: only the parasitic cluster
-        // (exact_settle_length's cut) is not a state of the run
+        // an exact step resolves every mode: only the parasitic cluster
+        // (exact_settle_length's cut) is not a state of the run, with dt or
+        // output_rtol=0 too. 100/dt_max there collapsed the forward converter's
+        // rectifier turn-off transient (ns) and booked it whole to the switch: the
+        // rectifier read 0.113 W for 0.841 W (dt = 1e-7 .. 1e-5, output_rtol=0).
+        // shortcut: dt_out keeps 100/dt_max: its rows draw a resolved spike as one
+        // chord (the flyback's rectifier read 128x); upgrade with closed-form
+        // per-device integrals between rows
         if constexpr (HasExactStep<System>) {
-            if (output_rtol_ > Real{0} && system_.has_exact_step())
+            if ((output_rtol_ > Real{0} || dt_out_ == Real{0}) && system_.has_exact_step())
                 thr = Real{1} / (kParasiticFraction * resolved_scale_(t));
         }
         return thr;
