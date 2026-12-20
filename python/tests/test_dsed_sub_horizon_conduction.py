@@ -96,9 +96,9 @@ def test_forward_gate_off_books_no_cut_for_d_fw_leakage():
     assert len(r.reinit_records) == 100
 
 
-@pytest.mark.xfail(strict=False, reason="dsed D_rect reads 1.273 W where trbdf2 converged "
-                   "(rtol 1e-7 / 1e-9) on the same finite-g_off circuit reads 1.1213 W; "
-                   "it read 1.652 W before the D_fw leakage fix; the rest is not traced")
 def test_forward_d_rect_loss_matches_the_converged_trbdf2():
+    """trbdf2 converged (rtol 1e-7 / 1e-9) reads 1.1213 W on the same finite-g_off circuit.
+    dsed read 1.652 W before the D_fw leakage fix and 1.273 W until it split D_rect's
+    collapse per device (1.121287 W now)."""
     _, P, _ = _forward_dsed()
     assert abs(P["D_rect"] - 1.1213) < 0.01
