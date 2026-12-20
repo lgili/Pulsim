@@ -41,20 +41,6 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the same within noise. Every reference reads as before within round-off, except four
   chatter-gap counts on `boost_pfc_open_loop` (D1/D4 108 -> 112, D2/D3 13 -> 10): over 61
   one-ulp draws their means are unchanged (D1 110.1 -> 110.3, D2 10.9 -> 10.5).
-- `engine="trbdf2"` (both integrators): with two or more floating islands, the step after a
-  gate edge no longer moves an island's output by millivolts. Two interleaved flybacks: the
-  second island's 94 uF output capacitor took 11.8 A for 2.12 A from the edge's probe, and the
-  largest step error against `dsed` was 2.7e-3 V (14 of 61 one-ulp draws above 1e-5 V); now
-  at most 3.1e-6 V (6.1e-6 V at `rtol=1e-6`). The wave 43 correction covered one of the two
-  paths an edge can take; it now covers both, and on the second path the corrected current is
-  extrapolated back from a probe of twice the length to the step actually taken. A capacitor
-  that the longer probe moves by more than 1e-3 of its voltage keeps the probe's own value
-  (an earlier form of this fix, on the branch for one push, read the 200 pF switch-node
-  capacitor of a half-bridge LLC in the middle of its 0.2 ps charge through a 1 mOhm switch
-  and stalled the run with "max_steps exhausted"). A flyback
-  with one floating island stays within 1.2e-7 V of `dsed` on its 2 ms average at
-  `rtol=1e-6` over 61 one-ulp draws on `esdirk43` (the first form of this fix drifted
-  2.0e-6 V low); on `trbdf2` it reads 7.2e-5 V low, as before.
 
 ### Fixed (wave 47, variable step)
 

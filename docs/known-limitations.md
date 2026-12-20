@@ -1373,6 +1373,19 @@ switch 24.957 W.
 For a per-device loss on a circuit like this use `trbdf2`, or add the snubber or clamp the
 real circuit has. Measured 2026-12-19.
 
+## trbdf2: with two or more floating islands, the step after a gate edge can be millivolts off
+
+On `trbdf2` with the default integrator, in a circuit with two or more floating islands (two
+interleaved flybacks, each secondary tied to ground through 1 MOhm), the step right after a
+gate edge can move an island's output by up to 2.7e-3 V against `dsed`: 14 of 61 one-ulp
+draws are above 1e-5 V, and the 1 to 2 ms average of the second output then reads up to
+7.9e-4 V off. A rule that corrected it (on the branch during [Unreleased], never released)
+was taken out again: it stalled a half-bridge LLC and a flyback with 10 pF across its
+secondary. Use `integrator="esdirk43"` (worst step 1.4e-6 V on that circuit) or
+`engine="dsed"` when per-step island waveforms matter. Not covered by that advice: an island
+whose output capacitor is tiny (100 pF in place of 94 uF) steps 1.95e-2 V on `trbdf2` and
+2.94 V on `esdirk43` against `dsed`. Measured 2026-12-20.
+
 ## trbdf2: a half-bridge LLC with a small switch-node capacitor aborts at tight tolerance
 
 A half-bridge LLC with 200 pF at the switch node and 1 mOhm switches runs on `trbdf2` at the
