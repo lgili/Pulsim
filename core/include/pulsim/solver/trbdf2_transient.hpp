@@ -4786,6 +4786,10 @@ inline SimulationResult run_transient_trbdf2(
         // the LTE only (see tb_begin), and a retry clamped back to it is the
         // same failed solve until max_steps.
         bool newton_below_floor = false;
+        // ESDIRK43: the step (t, h) and the diodes whose stage-only crossings a re-step to the
+        // stage's instant ruled out; its retake does not count those crossings (tb_after)
+        Real ed_nox_t = std::numeric_limits<Real>::quiet_NaN(), ed_nox_h = Real{0};
+        std::vector<char> ed_nox;
         // the interpolation test's first reject in a chain: its step's start,
         // size and ratio; and the time it stands down until (tb_error)
         Real ip_rej_t = -std::numeric_limits<Real>::infinity(), ip_rej_h = Real{0};
@@ -6880,7 +6884,10 @@ inline SimulationResult run_transient_trbdf2(
                              && detail_trbdf2::forbidden(diodes, d, s0)
                              && !detail_trbdf2::forbidden(diodes, d, sg)
                              && !detail_trbdf2::forbidden(diodes, d, s1)
-                             && std::abs(s0) <= noise_at(d));
+                             && std::abs(s0) <= noise_at(d))
+                        // ESDIRK43: the stage-only crossing its re-step ruled out (below)
+                        && !(kE && t == ed_nox_t && h == ed_nox_h && d < ed_nox.size()
+                             && ed_nox[d] != 0 && (s0 > Real{0}) == (s1 > Real{0}));
                     // A diode on its forbidden side at the step's START, clear of noise on
                     // the committed state, is held at t whatever its end reads: a sign
                     // change back to the allowed side is not a crossing to locate (located,
@@ -7411,14 +7418,31 @@ inline SimulationResult run_transient_trbdf2(
                     // current below zero while both step ends carried +0.9 mA; located there, the
                     // pair turned off at once and v_C missed the recharge, the average 2.6 % low
                     // against dsed). A crossing seen at that stage only is re-stepped to the stage's
-                    // instant; a re-step on the start's side retakes the step at half length.
+                    // instant; a re-step on the start's side is no crossing: the step is retaken
+                    // as it was without it (once per t). Retaken at half length instead, a gate
+                    // edge's femtosecond mode (a PSFB secondary on a 1 MOhm tie) read the same at
+                    // every half and walked h to a singular factorization.
                     if constexpr (kE) {
-                        if (!sdirk && tb < t + h && h_pt > h_lo
+                        if (!sdirk && tb < t + h && t != ed_nox_t
                             && (loc_signal(x_1) > Real{0}) == (sa > Real{0})) {
                             Real sm = 0;
                             if (loc_trial(tb, sm) && (sm > Real{0}) == (sa > Real{0})) {
                                 ++st.n_reject;
-                                h = h_pt;
+                                ed_nox_t = t;
+                                ed_nox_h = h;
+                                // and every other diode the re-step rules out the same way (a
+                                // bridge pair's partner: located on it, the recharge was lost)
+                                ed_nox.assign(diodes.entries().size(), 0);
+                                ed_nox[cross_idx] = 1;
+                                for (Size d = 0; d < ed_nox.size(); ++d) {
+                                    auto pos = [&](const Vector& xs) {
+                                        return detail_trbdf2::crossing_signal(diodes, d, xs) > Real{0};
+                                    };
+                                    const bool p0 = pos(x_sig);
+                                    if (p0 == pos(x_1) && p0 != pos(x_g) && p0 == pos(x_trial)) {
+                                        ed_nox[d] = 1;
+                                    }
+                                }
                                 return step::Verdict::Reject;
                             }
                         }
