@@ -2241,6 +2241,18 @@ private:
             system_.truncate_reinit_log(reinit_mark_);
     }
 
+    /// project_'s fast threshold [1/s] at t.
+    [[nodiscard]] Real projection_threshold_(Real t) {
+        Real thr = Real{100} / dt_max_;
+        // the output rule resolves every mode: only the parasitic cluster
+        // (exact_settle_length's cut) is not a state of the run
+        if constexpr (HasExactStep<System>) {
+            if (output_rtol_ > Real{0} && system_.has_exact_step())
+                thr = Real{1} / (kParasiticFraction * resolved_scale_(t));
+        }
+        return thr;
+    }
+
     void project_(Real t, Vector& x) {
         proj_xin_ = x;   // note_projection_: a chain or a restart
         // dependent states first, whatever the event projection says: an
@@ -2253,13 +2265,7 @@ private:
             if (!enable_event_projection_) {
                 return;
             }
-            Real thr = Real{100} / dt_max_;
-            // the output rule resolves every mode: only the parasitic cluster
-            // (exact_settle_length's cut) is not a state of the run
-            if constexpr (HasExactStep<System>) {
-                if (output_rtol_ > Real{0} && system_.has_exact_step())
-                    thr = Real{1} / (kParasiticFraction * resolved_scale_(t));
-            }
+            const Real thr = projection_threshold_(t);
             if constexpr (requires { system_.project_slow(t, x, thr); }) {
                 if constexpr (requires(Vector& y) { system_.recover_full_into(t, x, y);
                                                      system_.recover_from_state();
@@ -2422,6 +2428,7 @@ private:
                         keep_located_crossing_(t, x, gates_prev, prev_bits, mask, rep);
                     const std::size_t mk = reinit_log_size_();
                     held_x_ = x;
+                    cut_opened_(t, x, mask, prev_bits);
                     project_(t, x);
                     resettle_projected_(t, x, mask, held_x_, mk);
                     return;
@@ -2440,6 +2447,7 @@ private:
                 diode_bits_ = prev_bits;
                 mask = lcp_apply_(t, x, gates_prev, prev_bits, rec, result.mode_guard.lcp);
                 const std::size_t mk = reinit_log_size_();
+                cut_opened_(t, x, mask, prev_bits);
                 project_(t, x);
                 resettle_projected_(t, x, mask, shadow_x_, mk);
             };
@@ -2987,22 +2995,40 @@ private:
             const Real tau = system_.fast_cluster_tau(proj_thr_);
             if (!(tau > Real{0})) return;
             Vector y(x.size());
-            const auto reversed = [&](Real d) {
+            // the flips' largest law signal along the mode (> 0: one reversed)
+            const auto signal = [&](Real d) {
                 advance_(t, x_held, d, y);
-                for (const auto& [p, on] : flips)
-                    if (law_signal_(*p, on, t, y) > Real{0}) return true;
-                return false;
+                Real s = -std::numeric_limits<Real>::infinity();
+                for (const auto& [p, on] : flips) s = std::max(s, law_signal_(*p, on, t, y));
+                return s;
             };
-            if (reversed(Real{0})) return;   // broken before the collapse: not this case
+            Real s_lo = signal(Real{0}), s_hi = 0;
+            if (!(s_lo <= Real{0})) return;   // broken before the collapse: not this case
             Real lo = Real{0}, hi = Real{-1};
             for (Real d = tau / Real{1024}; d <= Real{64} * tau; d *= Real{2}) {
-                if (reversed(d)) { hi = d; break; }
+                const Real s = signal(d);
+                if (!(s <= Real{0})) { hi = d; s_hi = s; break; }
                 lo = d;
+                s_lo = s;
             }
             if (!(hi > Real{0})) return;
+            // Illinois on the bracket (the signal is a smooth sum of exponentials; bisection
+            // to 1e-12 took ~40 exact advances per event: the flyback ran +7 %)
+            int side = 0;
             for (int k = 0; k < 60 && hi - lo > Real{1e-12} * hi; ++k) {
-                const Real mid = Real{0.5} * (lo + hi);
-                (reversed(mid) ? hi : lo) = mid;
+                Real mid = std::isfinite(s_hi) && s_hi > s_lo ? (lo * s_hi - hi * s_lo) / (s_hi - s_lo)
+                                                               : Real{0.5} * (lo + hi);
+                if (!(mid > lo && mid < hi)) mid = Real{0.5} * (lo + hi);
+                const Real s = signal(mid);
+                if (!(s <= Real{0})) {
+                    hi = mid; s_hi = s;
+                    if (side == 1) s_lo *= Real{0.5};
+                    side = 1;
+                } else {
+                    lo = mid; s_lo = s;
+                    if (side == -1) s_hi *= Real{0.5};
+                    side = -1;
+                }
             }
             advance_(t, x_held, hi, y);
             // decided on the trajectory itself (the drift taken out below can move a current
@@ -3024,6 +3050,32 @@ private:
         } else {
             (void)t; (void)x; (void)mask; (void)x_held; (void)flips;
         }
+    }
+
+    /// The LCP's companion over h_e turns OFF a diode that was ON and whose current still
+    /// flows at the event: it reverses inside the collapsed transient, under h_e (the
+    /// flyback rectifier at g_off <= 3e-8 S reverses 0.58 ps in; h_e = 2 ps). Until that
+    /// reversal the trajectory runs with the diode ON: the collapse is cut there
+    /// (cut_collapse_at_reversal_) and the caller projects the rest in the LCP's mode.
+    /// Projected whole in the OFF mode, the switch's leakage collapse was split between
+    /// the switch and the rectifier by their g_off: the rectifier read 10x its loss. A
+    /// reversal slower than the cluster's 64 tau keeps the LCP's projection.
+    void cut_opened_(Real t, Vector& x, MaskT& mask, const MaskT& prev_bits)
+        requires HasNodePairVoltage<System> {
+        if (start_decision_) return;
+        std::vector<std::pair<const SchedulerDiode*, bool>> flips;
+        MaskT on_bits = diode_bits_;
+        for (const auto& d : diodes_)
+            if (prev_bits.get(d.switch_idx) && !diode_bits_.get(d.switch_idx)) {
+                on_bits.set(d.switch_idx, true);
+                flips.emplace_back(&d, true);
+            }
+        if (flips.empty()) return;
+        proj_thr_ = projection_threshold_(t);
+        const Vector x_held = x;
+        cut_collapse_at_reversal_(t, x, mask.overlay(on_bits, diode_owned_), x_held, flips);
+        if (!(x == x_held)) mask = mask.overlay(diode_bits_, diode_owned_);
+        system_.set_mask(mask);
     }
 
     void resettle_projected_(Real t, Vector& x, MaskT& mask, const Vector& x_held,
@@ -3302,6 +3354,7 @@ private:
                 const bool track = reinit_tracked_();
                 settle_x0_ = x;
                 mask = settle_diode_cascade_(t, x);
+                const MaskT bits0 = diode_bits_;   // the trial mode the trajectory starts in
                 project_(t, x);
                 bool changed = false;
                 const FloorReset_ reset_floor{scale_floor_x_};
@@ -3331,6 +3384,7 @@ private:
                     // the mpmath truth confirms (5.6208 A)
                     if (track) truncate_reinit_log_(mark);
                     x = settle_x0_;
+                    cut_opened_(t, x, mask, bits0);
                     project_(t, x);
                 }
                 return;

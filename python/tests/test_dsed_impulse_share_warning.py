@@ -47,11 +47,12 @@ def test_dsed_books_the_rectifier_its_share_of_each_collapse():
     assert abs(tot["Drect"] / 1.4439 - 1) < 1e-3, tot
     assert abs(tot["SW"] / 25.0193 - 1) < 1e-3, tot
     # the split moves energy between devices, never in or out: the cause keeps dW minus the
-    # other devices' shares, so the impulse total is still the records' dW
+    # other devices' shares, so the impulse total plus the negative shares (moved into the
+    # sampled conduction they correct) is still the records' dW
     recs = [q for q in r.reinit_records if q.kind != "start_projection"]
     assert any(q.energies for q in recs)
-    T = case.t_end - case.t_start
-    e_imp = sum(s[k].get("P_impulse_avg", 0.0) for k in s) * T
+    imp = p.losses.impulse_losses(b, r)
+    e_imp = sum(v["E_impulse_total"] + v.get("E_cond_correction", 0.0) for v in imp.values())
     assert np.isclose(e_imp, sum(q.dW for q in recs), rtol=1e-9)
 
 

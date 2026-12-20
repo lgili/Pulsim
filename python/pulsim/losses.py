@@ -2101,7 +2101,12 @@ def impulse_losses(builder, result, *, t_from: Optional[float] = None,
     cannot keep) is caused by no device and is not booked here. A record
     that carries per-device shares (``rec.energies``, ``engine='dsed'``: a
     projected collapse split by each switch / diode's law) books each share
-    to its device and the rest of ``dW`` to the cause.
+    to its device and the rest of ``dW`` to the cause. A share at or below
+    ``1e-6·|dW|`` in size is left to the cause. A negative share (the
+    cause's rest included) is not an impulse: the device dissipated less during the collapse than its
+    collapsed (sampled) state does, so it corrects that device's sampled
+    conduction (``"E_cond_correction"``, which ``device_loss_summary`` adds
+    to ``E_total`` / ``P_avg``) and is not counted in ``n_impulses``.
     """
     out: Dict[str, Dict[str, Any]] = {}
     lo = -np.inf if t_from is None else float(t_from)
@@ -2113,10 +2118,15 @@ def impulse_losses(builder, result, *, t_from: Optional[float] = None,
         shares = dict(zip(getattr(rec, "energy_devices", None) or (),
                           getattr(rec, "energies", None) or ()))
         cause = _impulse_cause(builder, result, rec)
-        shares[cause] = float(rec.dW) - sum(v for k, v in shares.items() if k != cause)
+        floor = 1e-6 * abs(float(rec.dW))
+        shares = {k: float(v) for k, v in shares.items() if k != cause and abs(v) > floor}
+        shares[cause] = float(rec.dW) - sum(shares.values())
         for name, E in shares.items():
             e = out.setdefault(name, {"E_impulse_total": 0.0, "n_impulses": 0, "records": []})
-            e["E_impulse_total"] += float(E)
+            if E < 0:
+                e["E_cond_correction"] = e.get("E_cond_correction", 0.0) + E
+                continue
+            e["E_impulse_total"] += E
             e["n_impulses"] += 1
             e["records"].append(rec)
     return out
@@ -2176,10 +2186,12 @@ def device_loss_summary(
       ``n_impulses`` / ``P_impulse_avg`` (0 when nothing was booked to it).
       A branch-form element with ``R_on > 0`` is reported as a conductance
       switch (``g_on = 1/R_on``) and gets the impulsive keys only when
-      energy was booked to it. When a device with a kernel loss port has
-      impulsive energy booked to it, the kernel deposited that energy in
-      the port's junction too (``impulse_in_junction=True``; the port's
-      ``device_energy(...)["E_impulse"]``).
+      energy was booked to it. When a device with a kernel loss port causes
+      a record, the kernel deposited that record's whole ``dW`` in the port's
+      junction (``impulse_in_junction=True``; the port's
+      ``device_energy(...)["E_impulse"]``): on ``engine='dsed'`` the other
+      devices' shares of a split collapse are not deposited in their
+      junctions (no flag there).
     * **shockley_diode** (``add_shockley_diode``) — the current is the
       kernel's exponential law at each stored state
       (``static_device_readings``). Reports ``i_avg``,
@@ -3239,13 +3251,22 @@ def device_loss_summary(
                 entry["E_impulse_total"] = E_imp
                 entry["n_impulses"] = int(imp.get("n_impulses", 0))
                 entry["P_impulse_avg"] = E_imp / T if T > 0 else 0.0
+                corr = float(imp.get("E_cond_correction", 0.0))
+                if corr and "E_total" in entry:   # dsed: the collapse below the sampled state
+                    entry["E_total"] = float(entry["E_total"]) + corr
+                    entry["P_avg"] = float(entry["E_total"]) / T if T > 0 else 0.0
         # A loss port (set_device_losses) books the impulsive energy of the
         # records caused by its device into its junction in the kernel
         # (E_impulse of device_energy; add-in-kernel-event-losses item 3).
         names = getattr(builder, "_device_loss_names", None)
         ported = set(names()) if callable(names) else set()
+        # the port deposits a record's whole dW in its cause's junction (dsed's
+        # per-device shares are not deposited in the other devices' junctions)
+        causes = {_impulse_cause(builder, result, r)
+                  for r in getattr(result, "reinit_records", None) or ()
+                  if getattr(r, "kind", "") != "start_projection"} if ported else set()
         for entry in summary:
-            if entry.get("name") in ported and entry.get("E_impulse_total"):
+            if entry.get("name") in ported & causes and entry.get("E_impulse_total"):
                 entry["impulse_in_junction"] = True
         # a source charging a capacitor at the start (dsed / trbdf2 list the
         # source): no device carries that energy, so there is no entry to miss

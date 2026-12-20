@@ -960,9 +960,11 @@ py::array_t<bool> sample_masks_to_array(const ResultT& res) {
 }
 
 /// Event times and predicate types as arrays (cheap, always present). A diode
-/// predicate whose decision kept the mode is no event and is not reported: the
-/// round-off re-fire one ulp after a located turn-off (v_D = +1.8e-15 V, decided OFF
-/// again) read as a second event at the same crossing (53 of 141 draws of C). It
+/// predicate whose decision kept the mode (old_mask == new_mask) is no event and is not
+/// reported: the round-off re-fire one ulp after a located turn-off (v_D = +1.8e-15 V,
+/// decided OFF again) read as a second event at the same crossing (53 of 141 draws of
+/// C); a three-phase inverter's lone one sits 265 ns from the nearest event. n_events
+/// counts both: len(event_times) + len(diagnostics['event_breaks']). It
 /// stays in the kernel's log, a sample break like any event (the output rule's
 /// referee reads the line after it as the first after an event).
 template <class ResultT>
