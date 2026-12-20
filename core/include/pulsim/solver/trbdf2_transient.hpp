@@ -6838,6 +6838,46 @@ inline SimulationResult run_transient_trbdf2(
                     return (sx > Real{0}) == (s0 > Real{0})
                            && std::abs(sx) > noise_at(d);
                 };
+                // A diode that turns ON across a capacitor that stays in a loop with it (10 pF
+                // across a flyback's secondary, 1 mOhm ON: tau 10 fs) dumps that capacitor: the
+                // dump decays monotonically (exactly and by backward Euler), but the trapezoidal
+                // stage (R -> -1) and the step's end (R down to -0.21) flip its sign, and against
+                // a 0.87 A winding current that read as a turn-off, located 20 fs after the turn-on;
+                // OFF, the winding recharged the 10 pF to V_th in 8 ps and the diode chattered
+                // every ~10 ps until max_steps (dsed holds it ON). Such a diode (turned on within
+                // the last 16 samples) is held ON while the backward-Euler step over h from the
+                // same start keeps it ON clear of its tolerance (linear circuits; one extra solve,
+                // taken only then). Not on ESDIRK43: there the forward converter's reset-winding
+                // chatter is a different path (chatter breaks) and the hold made it grind sooner.
+                Vector x_tw;
+                int tw = 0;   // 0 not solved, 1 solved, -1 failed
+                auto dump_holds = [&](Size d, Real s0, Real sg, Real s1) {
+                    if constexpr (kE) return false;   // TR-BDF2's stages only (measured there)
+                    const auto& e = diodes.entries()[d];
+                    if (nl_effective || hs.any() || !e.is_on
+                        || !(detail_trbdf2::forbidden(diodes, d, s0)
+                             || detail_trbdf2::forbidden(diodes, d, sg)
+                             || detail_trbdf2::forbidden(diodes, d, s1))) {
+                        return false;
+                    }
+                    const auto& ev = result.commutation_events;
+                    const auto& ts = result.times;
+                    if (ts.size() < 2) return false;
+                    const Real t_recent = ts[ts.size() > 16 ? ts.size() - 16 : 0];
+                    bool recent = false;
+                    for (std::size_t k = ev.size(); k-- > 0 && ev[k].t_estimated >= t_recent;) {
+                        if (ev[k].branch_id == e.branch_id) {
+                            recent = ev[k].new_state;
+                            break;
+                        }
+                    }
+                    if (!recent) return false;
+                    if (tw == 0) tw = be_probe_step(mask_step, t, h, x_tw) ? 1 : -1;
+                    if (tw < 0) return false;
+                    const Real sw = detail_trbdf2::crossing_signal(diodes, d, x_tw);
+                    return !detail_trbdf2::forbidden(diodes, d, sw)
+                        && std::abs(sw) > detail_trbdf2::held_tolerance(diodes, d, x_tw);
+                };
                 for (Size d = 0; d < diodes.entries().size(); ++d) {
                     // s0 from the state the bits were DECIDED on (see
                     // x_sig above), not from the committed x.
@@ -6847,6 +6887,7 @@ inline SimulationResult run_transient_trbdf2(
                         diodes, d, x_g);
                     const Real s1 = detail_trbdf2::crossing_signal(
                         diodes, d, x_1);
+                    if (dump_holds(d, s0, sg, s1)) continue;
                     // A crossing exists if the signal changes sign
                     // anywhere among (t, t+γh, t+h) and leaves the
                     // noise floor: an ON bridge diode
