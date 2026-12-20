@@ -7453,6 +7453,8 @@ inline SimulationResult run_transient_trbdf2(
                         const bool end_kept = (loc_signal(x_1) > Real{0}) == (sa > Real{0});
                         if (!sdirk && tb < t + h && (t != ed_nox_t || !end_kept)) {
                             Real sm = 0;
+                            std::vector<Real> ed_end;   // x_1's slots, before the re-step overwrites the stages
+                            if (!end_kept) ed_slots(step::Esdirk43::n_stages - 1, h, ed_end);
                             const bool ruled_out = loc_trial(tb, sm) && (sm > Real{0}) == (sa > Real{0});
                             if (ruled_out && !end_kept) {
                                 br.ta = tb;
@@ -7461,7 +7463,7 @@ inline SimulationResult run_transient_trbdf2(
                                 br.tb = t + h;
                                 br.sb = br.sb_raw = loc_signal(x_1);
                                 x_tb = x_1;
-                                ed_slots(step::Esdirk43::n_stages - 1, h, ed_ib);
+                                ed_ib = std::move(ed_end);
                             } else if (ruled_out) {
                                 ++st.n_reject;
                                 ed_nox_t = t;

@@ -88,8 +88,10 @@ def test_turn_off_after_a_ruled_out_stage_crossing_is_on_time():
 
 
 def test_fast_half_wave_turn_off_lands_on_dsed():
-    # 20.3 kHz PWM on a 10 kOhm load, 10 pF output: at rtol 1e-6 the turn-off near 2.49 ms
-    # landed 1.2 us late (dsed 2.4900132 ms) by the same kept band
+    # 20.3 kHz PWM on a 10 kOhm load, 10 pF output. At the load edge before the turn-off both the
+    # c = 1/2 stage (the edge's decay read below zero) and the step end crossed; the bracket ran to
+    # the stage value and collapsed onto it: the diode turned off at the stage instant, then (at
+    # rtol 1e-6) 1.2 us late at its real zero (dsed 2.4900132 ms). The step end is now the bracket.
     def mk():
         b = p.CircuitBuilder()
         b.add_sine_voltage_source("V", "a", "gnd", 0.0, 1.0, 1e3)
@@ -113,5 +115,6 @@ def test_fast_half_wave_turn_off_lands_on_dsed():
             r = p.simulate(b, t_end=3e-3, engine="trbdf2", integrator="esdirk43", switch_fn=fn, **kw)
         offs = [e.t_estimated for e in r.commutation_events
                 if not e.new_state and 2.4885e-3 < e.t_estimated < 2.495e-3]
-        # 2e-8 s: OLD measured within 1e-11 s; the miss was 1.2e-6 s
+        # 2e-8 s: ~60x two location resolutions (1e-4 h, h ~ 1.6 us); measured within 3e-12 s
+        # here and 1e-11 s before wave 45; the miss was 4e-7 s (default) and 1.2e-6 s (rtol 1e-6)
         assert any(abs(t - t_ref) <= 2e-8 for t in offs), (kw, offs, t_ref)
