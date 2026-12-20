@@ -2978,7 +2978,8 @@ private:
         requires HasNodePairVoltage<System> {
         if constexpr (HasExactStep<System>
                       && requires(Vector& v) { system_.record_event_projection(t, v, v, proj_from_, Real{0}, Real{0});
-                                               system_.fast_cluster_tau(Real{0}); }) {
+                                               system_.fast_cluster_tau(Real{0});
+                                               system_.project_slow(t, v, Real{0}); }) {
             if (!(proj_thr_ > Real{0}) || x_held.size() != x.size()) return;
             system_.set_mask(mask);
             if (!system_.has_exact_step()) return;
@@ -3004,10 +3005,20 @@ private:
                 (reversed(mid) ? hi : lo) = mid;
             }
             advance_(t, x_held, hi, y);
-            // replaces the round x_held -> projected (a restart of the record from x_held)
-            system_.record_event_projection(t, x_held, y, proj_from_, proj_thr_, hi);
+            // decided on the trajectory itself (the drift taken out below can move a current
+            // that just crossed zero back over it)
             for (const auto& [p, on] : flips)
                 if (!(law_signal_(*p, on, t, y) > Real{0})) diode_bits_.set(p->switch_idx, on);
+            // the clock stays at t: the span's slow drift (the slow manifold's move) is taken
+            // out, so only the collapse has advanced (L_o of the forward converter moved by
+            // 1.2e-6 of its current, its di/dt over the 30 ps span, before)
+            system_.set_mask(mask);
+            Vector p0 = x_held, p1 = y;
+            system_.project_slow(t, p0, proj_thr_);
+            system_.project_slow(t, p1, proj_thr_);
+            y -= p1 - p0;
+            // replaces the round x_held -> projected (a restart of the record from x_held)
+            system_.record_event_projection(t, x_held, y, proj_from_, proj_thr_, hi);
             x = y;
             proj_xout_ = y;   // the next round chains the cut (diagnostics['event_projections'])
         } else {
