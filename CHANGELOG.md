@@ -83,8 +83,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   in about 10 fs; the trapezoidal stage flipped that decay's sign, which read as a reverse
   current, so the diode turned off 20 fs after it turned on, again and again. A diode whose
   turn-on closes a loop of capacitors, voltage sources and ON switches is now held on while
-  a backward-Euler step over the same interval keeps it on, as `dsed` holds it; two diodes
-  turning on together are both held. A flyback with 10 pF across its secondary to 0.3 ms:
+  a backward-Euler step over the same interval keeps it on; two diodes turning on together
+  are both held. What the held runs still read wrong is in "trbdf2: a diode turning on
+  across a small capacitor" in `docs/known-limitations.md`. A flyback with 10 pF across its secondary to 0.3 ms:
   4.46M steps -> 81k, and it finishes at `rtol=1e-6` (it stopped with "max_steps
   exhausted"). Two interleaved flybacks with 1 nF across the second rectifier: 1.42M steps
   -> 16k, second output 4.0e-2 -> 1.1e-4 V off `dsed`. A light-load diode bridge with 10 pF
