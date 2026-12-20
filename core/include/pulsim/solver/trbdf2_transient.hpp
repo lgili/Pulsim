@@ -6872,6 +6872,36 @@ inline SimulationResult run_transient_trbdf2(
                         }
                     }
                     if (!recent) return false;
+                    // Only a turn-on that closes a loop of capacitors, voltage sources and ON
+                    // switching elements (a dump): a full-bridge LLC's rectifier diode turns on
+                    // in series with a winding (no dump), and holding it moved that run's output
+                    // 102.360 -> 102.314 V, away from rtol 1e-6's 102.357 V.
+                    {
+                        using SK = pwl::DevicePool::StoredKind;
+                        const Index gnd = graph.num_nodes();
+                        std::vector<Index> uf(static_cast<Size>(gnd) + 1);
+                        std::iota(uf.begin(), uf.end(), Index{0});
+                        auto root = [&](Index a) {
+                            a = a < 0 ? gnd : a;
+                            while (uf[static_cast<Size>(a)] != a) a = uf[static_cast<Size>(a)];
+                            return a;
+                        };
+                        Size si = 0;
+                        for (Index b = 0; b < graph.num_branches(); ++b) {
+                            const auto& br = graph.branch(b);
+                            bool join = false;
+                            if (br.kind == topology::BranchKind::Switch) {
+                                join = mask_step.get(si++) && b != e.branch_id;
+                            } else if (pool.is_registered(b)) {
+                                const SK k = pool.kind_of(b);
+                                join = k == SK::Capacitor || k == SK::VoltageSource
+                                    || k == SK::PWMVoltageSource || k == SK::SineVoltageSource
+                                    || k == SK::PulseVoltageSource;
+                            }
+                            if (join) uf[static_cast<Size>(root(br.from))] = root(br.to);
+                        }
+                        if (root(e.from) != root(e.to)) return false;
+                    }
                     if (tw == 0) tw = be_probe_step(mask_step, t, h, x_tw) ? 1 : -1;
                     if (tw < 0) return false;
                     const Real sw = detail_trbdf2::crossing_signal(diodes, d, x_tw);
