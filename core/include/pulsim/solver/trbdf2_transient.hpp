@@ -3328,8 +3328,7 @@ inline SimulationResult run_transient_trbdf2(
     std::vector<std::pair<Size, Real>> isl_fix;
     std::vector<pwl::HistoryEntry> isl_hv;
     Vector x_isl;
-    Vector x_isl2;
-    auto edge_island_slots = [&](const SwitchStateMask& m, Real dtp, bool at_dtp) PULSIM_STEP_DRIVER {
+    auto edge_island_slots = [&](const SwitchStateMask& m, Real dtp) PULSIM_STEP_DRIVER {
         constexpr Real kEps = std::numeric_limits<Real>::epsilon();
         auto noisy = [&](const pwl::HistoryEntry& e, const Vector& xv, Real dt) {
             const Real mag = std::max(std::abs(stamping::read_node_voltage(xv, e.from)),
@@ -3371,22 +3370,6 @@ inline SimulationResult run_transient_trbdf2(
                                    && noisy(e, x_isl, d));
             }
         }
-        // at_dtp: the slot of a probe committed as a step of dtp. The clean probe's slot is the
-        // current at t + d, off that of t + dtp by O(d) (the old mode's slots it starts from,
-        // the current's slope): -4e-6 A at each turn-on of a single-island flyback, a 2e-6 V
-        // drift of vout over 2 ms at rtol 1e-6. A probe of 2 d extrapolates it back to dtp.
-        Real d2 = Real{0};
-        if (clean && at_dtp) {
-            x_isl2 = x_isl;
-            bool ok = false;
-            try {
-                ok = probe_solve(m, t, Real{2} * d, x_isl2) && x_isl2.allFinite();
-                d2 = last_probe_dt;
-            } catch (const std::runtime_error&) {
-                ok = false;
-            }
-            if (!ok || !(d2 > d)) d2 = Real{0};
-        }
         last_probe_dt = dtp_keep;
         h_probe_learned = learned_keep;
         last_probe_ok = ok_keep;
@@ -3401,15 +3384,9 @@ inline SimulationResult run_transient_trbdf2(
         for (Size k = 0; k < entries.size(); ++k) {
             const auto& e = entries[k];
             if (e.kind != pwl::DevicePool::StoredKind::Capacitor || !noisy(e, x_trial, dtp)) continue;
-            auto slot_of = [&](const Vector& xv, Real dd) {
-                const Real v_p = stamping::read_node_voltage(xv, e.from)
-                                 - stamping::read_node_voltage(xv, e.to);
-                return Real{2} * e.C_or_L / dd * (v_p - e.v_prev) - e.i_prev;
-            };
-            const Real i1 = slot_of(x_isl, d);
-            isl_fix.emplace_back(k, d2 > Real{0}
-                                        ? i1 + (dtp - d) * (slot_of(x_isl2, d2) - i1) / (d2 - d)
-                                        : i1);
+            const Real v_p = stamping::read_node_voltage(x_isl, e.from)
+                             - stamping::read_node_voltage(x_isl, e.to);
+            isl_fix.emplace_back(k, Real{2} * e.C_or_L / d * (v_p - e.v_prev) - e.i_prev);
         }
     };
     auto restart_after_gate_event = [&](bool settled, Real t_gates,
@@ -3692,19 +3669,14 @@ inline SimulationResult run_transient_trbdf2(
             const bool be = (dtp > hp * Real{1.0001} || !(m_probe == x_mask)) && !hs.any()
                             && be_probe_step(m_probe, t, dtp, x_be);
             if (be) x_trial = x_be;
-            // the committed probe's island capacitor slots, as on the slots-from-probe path
-            // below (two interleaved flybacks: the second island at 1.2e7 V common mode on a
-            // 1.2e-14 s probe, its 94 uF output's slot 11.8 A for 2.12 A, vout2 1.3 mV off dsed
-            // after the next step)
-            isl_fix.clear();
-            if (cm_on && !sens.on()) [[unlikely]] edge_island_slots(m_probe, dtp, true);
+            // No island-slot rule here (edge_island_slots): re-reading an island capacitor's slot
+            // from a longer probe fixed two interleaved flybacks' step after the edge (2.7e-3 V ->
+            // 3e-6 V against dsed) but fired on an LLC's resonant capacitor (+25 % steps), and its
+            // round-off-sized slot changes tipped a chaotic diode chatter (a flyback with 10 pF across
+            // its secondary, on the old path too) into max_steps; restricted to island capacitors,
+            // the flyback cases still moved.
             step::commit(history, hs, x_trial, dtp,
                          be ? pwl::TrBdf2Stage::BackwardEuler : pwl::TrBdf2Stage::Trapezoidal);
-            if (!isl_fix.empty()) [[unlikely]] {
-                history.snapshot_into(isl_hv);
-                for (const auto& [k, i_new] : isl_fix) isl_hv[k].i_prev = i_new;
-                history.restore(isl_hv);
-            }
             if (learn_gates) {
                 gate.learn_toggles(diodes.num_gated() > 0 ? switch_fn(t_gates)
                                                           : m_probe, t);
@@ -3778,7 +3750,7 @@ inline SimulationResult run_transient_trbdf2(
         // its other slots and its sample keep the short probe. (A probe with the island
         // correction at every solve, cm_u, has its own rule in probe_solve.)
         isl_fix.clear();
-        if (lin && cm_on && !sens.on()) [[unlikely]] edge_island_slots(m_probe, dtp, false);
+        if (lin && cm_on && !sens.on()) [[unlikely]] edge_island_slots(m_probe, dtp);
         history.refresh_derivatives(x_trial, dtp);
         if (!isl_fix.empty()) [[unlikely]] {
             history.snapshot_into(isl_hv);
@@ -6301,7 +6273,14 @@ inline SimulationResult run_transient_trbdf2(
                     h_lo = std::max(h_min, h_cond);
                 }
             }
-            if (err > Real{1} && h <= h_lo * Real{1.0001}) {
+            // A floor step the landing stretched to an edge within h_min/2 past it (the LLC's
+            // gate edge 1.29e-15 s past a 5e-15 s floor step: 6.29e-15 s, err 142) is the
+            // floor: a reject's retake is stretched to the same step, and the run ground to
+            // max_steps on 7 of 21 ulp draws. Not on a turn-off restart's L-stable step: its
+            // reject retakes the step as TR-BDF2, which can pass.
+            const bool land_floor = h > h_ctrl && h_ctrl <= h_lo * Real{1.0001}
+                                    && !std::isnan(t_land) && !(sdirk && sdirk_event && !reinit_step);
+            if (err > Real{1} && (h <= h_lo * Real{1.0001} || land_floor)) {
                 // Cannot shrink further: accept, but CONFESS —
                 // silence here would be an unbounded-error hole.
                 step_forced_accept = true;
@@ -6467,7 +6446,7 @@ inline SimulationResult run_transient_trbdf2(
                 ++st.n_interp_rejects;
                 return step::Verdict::Reject;
             }
-            if (err > Real{1} && h > h_lo * Real{1.0001}) {
+            if (err > Real{1} && h > h_lo * Real{1.0001} && !land_floor) {
                 // reject: elementary controller, order-3 exponent
                 const Real fac = kE && !sdirk
                     ? step::LteController::reject_factor(err, step::Esdirk43::err_exponent)
@@ -7445,11 +7424,29 @@ inline SimulationResult run_transient_trbdf2(
                     // as it was without it (once per t). Retaken at half length instead, a gate
                     // edge's femtosecond mode (a PSFB secondary on a 1 MOhm tie) read the same at
                     // every half and walked h to a singular factorization.
+                    // An end that crossed too keeps its crossing: the bracket runs from the
+                    // re-step to the end (a half-wave's load edge: the stage read the decay
+                    // below zero, the bracket collapsed onto it and the diode turned off 2.3 us
+                    // early, then 1.2 us late at its real zero after the re-turn-on).
+                    // A turn-off only: the overshoot is a conducting diode's decay. On OFF diodes
+                    // (boost_pfc_open_loop's floating bridge, 44 per run) it moved the bridge's
+                    // duties by 1.6e-5 in mixed directions against dsed (4e-8 per ulp).
                     if constexpr (kE) {
-                        if (!sdirk && tb < t + h && t != ed_nox_t
-                            && (loc_signal(x_1) > Real{0}) == (sa > Real{0})) {
+                        const bool end_kept = (loc_signal(x_1) > Real{0}) == (sa > Real{0});
+                        if (!sdirk && ce.is_on && tb < t + h && (t != ed_nox_t || !end_kept)) {
                             Real sm = 0;
-                            if (loc_trial(tb, sm) && (sm > Real{0}) == (sa > Real{0})) {
+                            std::vector<Real> ed_end;   // x_1's slots, before the re-step overwrites the stages
+                            if (!end_kept) ed_slots(step::Esdirk43::n_stages - 1, h, ed_end);
+                            const bool ruled_out = loc_trial(tb, sm) && (sm > Real{0}) == (sa > Real{0});
+                            if (ruled_out && !end_kept) {
+                                br.ta = tb;
+                                br.sa = br.sa_raw = sm;
+                                loc_moved(events::BracketEnd::A);
+                                br.tb = t + h;
+                                br.sb = br.sb_raw = loc_signal(x_1);
+                                x_tb = x_1;
+                                ed_ib = std::move(ed_end);
+                            } else if (ruled_out) {
                                 ++st.n_reject;
                                 ed_nox_t = t;
                                 ed_nox_h = h;
@@ -7466,6 +7463,11 @@ inline SimulationResult run_transient_trbdf2(
                                         ed_nox[d] = 1;
                                     }
                                 }
+                                // a transient faster than the step, as the restart chain of
+                                // note_on_peak expects: without this the turn-off band kept the
+                                // edge's 6.6 A peak (a 1.5e-6 A leakage band for a 5e-7 A load)
+                                // and a real turn-off 10 us later came 158 us late
+                                peak_probe = true;
                                 return step::Verdict::Reject;
                             }
                         }

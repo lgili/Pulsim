@@ -1234,11 +1234,13 @@ carries them. Measured 2026-12-18 and 2026-12-19.
 
 ## esdirk43 light-load bridge: a missed early recharge (1 mV droop)
 
-At R 1e6 (1 mF, droop ~1 mV per half-cycle) 16 of 61 round-off draws of the bridge in
-`test_trbdf2_bridge_light_load` miss one or two early recharges on esdirk43; v_C then catches
-up and a window from 20 ms reads the diodes' charge about 12 % above `dsed` (the reading is
-right for that v_C: KCL closes to 1e-3). Nominal values take every recharge. Measured
-2026-12-18.
+At R 1e6 (1 mF, droop ~1 mV per half-cycle) the bridge in `test_trbdf2_bridge_light_load`
+misses one or two early recharges on esdirk43: on 49 of 61 round-off draws at the default
+`rtol` and on all 61 at `rtol=1e-6`; the nominal values miss two. v_C then catches up and a
+window from 20 ms reads the diodes' charge about 12 % above `dsed` (the reading is right for
+that v_C: KCL closes to 1e-3). The wave 45 change in [Unreleased] does not cure it.
+Re-measured 2026-12-20 (the 2026-12-18 figure, 16 of 61 with nominal values clean, was too
+low).
 
 ## Forward converter without a reset path: pwl device losses
 
@@ -1337,8 +1339,6 @@ after:
   with the same average.
 - 10 pF, 10 ns before the zero, `esdirk43`, `rtol=1e-6`: no turn-off event is recorded,
   although the average is right (2.6e-6).
-- A half-wave rectifier with 10 pF across its diode beside a 20.3 kHz switch, `esdirk43`,
-  `rtol=1e-6`: the average is 1.2e-6 V off `dsed` (2e-8 V before the wave 45 change), with 6.5 % fewer steps.
 - A run resumed from a snapshot taken 1 to 10 ns after such an edge (1 pF + 1 pF, 1 us before
   the zero, `rtol=1e-6`) still turns off 247 us late (average -0.476 V against -0.318 V).
   The resumed run re-decides the reversed diode as off at its start and then reads it from
@@ -1372,6 +1372,31 @@ switch 24.957 W.
 
 For a per-device loss on a circuit like this use `trbdf2`, or add the snubber or clamp the
 real circuit has. Measured 2026-12-19.
+
+## trbdf2: with two or more floating islands, the step after a gate edge can be millivolts off
+
+On `trbdf2`, in a circuit with two or more floating islands (two interleaved flybacks, each
+secondary tied to ground through 1 MOhm), the step right after a gate edge can move an
+island's output by up to 2.7e-3 V against `dsed`: 13 of 61 one-ulp draws are above 1e-5 V,
+and the 1 to 2 ms average of the second output then reads up to 7.9e-4 V off (median draw
+3.1e-5 V). A tighter `rtol` does not help (3.4e-3 V at `rtol=1e-6`). `integrator="esdirk43"`
+reads 1.4e-6 V on that circuit but is not a general cure: three interleaved flybacks with
+snubbers step 3.0e-3 V at `rtol=1e-6` (4 of 21 draws above 1e-5 V, average up to 5.3e-4 V),
+and an island whose output capacitor is tiny (100 pF in place of 94 uF) steps 1.95e-2 V on
+the default integrator and 2.94 V on `esdirk43`. Use `engine="dsed"` when per-step island
+waveforms matter. A rule that corrected this (on the branch during [Unreleased], never
+released; worst step 2.2e-6 V, worst average 4.3e-5 V on the two-flyback circuit) was taken
+out again: it stalled a half-bridge LLC and a flyback with 10 pF across its secondary.
+Measured 2026-12-20.
+
+## trbdf2: a half-bridge LLC with a small switch-node capacitor aborts at tight tolerance
+
+A half-bridge LLC with 200 pF at the switch node and 1 mOhm switches runs on `trbdf2` at the
+default `rtol` (21 of 21 one-ulp draws since [Unreleased]). At `rtol=1e-6` it still stops with
+"max_steps exhausted" about 4 us in, and on `integrator='esdirk43'` at both tolerances; the build
+before this change does the same. A diode re-initialisation step that a gate-edge landing stretches can loop the
+same way (not seen in a run). Workaround: the default `rtol`, or `engine='pwl'` with an
+explicit `dt`. Measured 2026-12-20.
 
 ## trbdf2: more step rejections on diodes carrying nanoamperes
 

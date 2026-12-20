@@ -25,28 +25,30 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   while both ends of the step carried +0.9 mA, and that reading was taken as a turn-off: the
   pair opened 26 ns into its recharge and later recharges were missed. The 40-60 ms average
   was 8.901 V against `dsed`'s 9.137 V (-2.6 %), on all 61 one-ulp draws; it is now within
-  1.8e-7 V of `dsed`. A crossing seen only at the middle stage is now checked by re-solving
-  the step up to that instant; when the check does not cross, the step is retaken once at the
-  same length with that crossing left out. (The first form of this fix, on the branch for one
-  push, halved the step instead: a phase-shift full bridge whose secondary floats on a 1 MOhm
-  tie then stopped with "refactorize failed (numerically singular)" just after a gate edge on
-  9 of 21 one-ulp draws. 0 of 61 now, at the default `rtol` and at 1e-6.) Cost against the
-  build before this fix: `active_clamp_forward` 8143 -> 8094 steps; that full bridge 96387 ->
-  93874 accepted steps over 61 draws, with 475 -> 3171 rejected ones; a half-wave rectifier
-  with 10 pF beside a 20.3 kHz switch 1910 -> 1769 steps, and its average at `rtol=1e-6` is
-  now 1.2e-6 V off `dsed` (2e-8 V before). On two references (`boost_pfc_open_loop`,
-  `active_clamp_forward`) ten `esdirk43` readings move, in both directions against `dsed`:
-  conducting duties by at most 1.6e-5, rms v(n_lo) by 7e-4 V (13.3945 -> 13.3952 V, `dsed`
-  13.3906 V), the others by at most 3e-4 V.
-- `engine="trbdf2"` (both integrators): with two or more floating islands, the step after a
-  gate edge no longer moves an island's output by millivolts. Two interleaved flybacks: the
-  second island's 94 uF output capacitor took 11.8 A for 2.12 A from the edge's probe, and the
-  largest step error against `dsed` was 2.7e-3 V (14 of 61 one-ulp draws above 1e-5 V); now
-  at most 3.1e-6 V (6.1e-6 V at `rtol=1e-6`). The wave 43 correction covered one of the two
-  paths an edge can take; it now covers both, and on the second path the corrected current is
-  extrapolated back from a probe of twice the length to the step actually taken. A flyback
-  with one floating island stays within 1.2e-7 V of `dsed` on its 2 ms average at
-  `rtol=1e-6` over 61 one-ulp draws (the first form of this fix drifted 2.0e-6 V low).
+  2e-7 V of `dsed`. A crossing seen only at the middle stage is now checked by re-solving
+  the step up to that instant. When the check does not cross, the step is retaken once at the
+  same length with that crossing left out, and the diode's turn-off band restarts as it does
+  after a mode change; when the step end crosses too, the crossing is searched between the
+  re-solved instant and the step end. The check applies only to a conducting diode about to
+  turn off. Earlier forms of this fix, on the branch for one push, had three defects that are
+  gone: a phase-shift full bridge whose secondary floats on a 1 MOhm tie stopped with
+  "refactorize failed (numerically singular)" just after a gate edge on 9 of 21 one-ulp draws
+  (0 of 61 now, at the default `rtol` and at 1e-6); a half-wave rectifier whose 100 pF
+  capacitor is switched in 100 us before the current zero turned off 158 us late (now within
+  1.3e-10 s of `dsed`); a 20.3 kHz half-wave with a 10 pF output turned off 1.2 us late at
+  `rtol=1e-6` (now within 3e-12 s). Against the build before this fix the step counts on
+  that full bridge, `active_clamp_forward` and a resonant tank are equal and the wall time is
+  the same within noise. Every reference reads as before within round-off, except four
+  chatter-gap counts on `boost_pfc_open_loop` (D1/D4 108 -> 112, D2/D3 13 -> 10): over 61
+  one-ulp draws their means are unchanged (D1 110.1 -> 110.3, D2 10.9 -> 10.5).
+
+### Fixed (wave 47, variable step)
+
+- `engine="trbdf2"`: a step already at the step floor that is stretched to land on a gate
+  edge is taken as a floor step (a forced accept, counted and reported as such) instead of
+  being rejected and retaken at the same length until "max_steps exhausted". A half-bridge
+  LLC with 200 pF at the switch node and 1 mOhm switches stopped that way on 7 of 21 one-ulp
+  draws; all 21 now finish (average 0.7561 to 0.7573 V).
 
 ### Fixed (wave 44, variable step)
 
