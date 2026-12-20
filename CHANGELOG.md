@@ -6,16 +6,43 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-### Changed (wave 46, exact engine)
+### Fixed (waves 46 to 52, exact engine)
 
-- `engine="dsed"`: the `impulse_energy` warning says when per-device losses are not exact.
-  When a second device switches inside a current cut that `dsed` collapses in one instant
-  (the flyback reference's rectifier opens 19.3 ps into a 9.75 ps leakage collapse), the
-  warning names that device and points to `engine="trbdf2"`. No number changes: the
-  rectifier still reads 1.4091 W against 1.4439 W in closed form (-2.4 %); see
-  "Flyback rectifier diode loss" in `docs/known-limitations.md`. In a run whose cuts have
-  more than one cause, the device that caused one cut can be listed as having switched
-  inside another.
+- `engine="dsed"` splits the energy of a collapsed current cut (an inductor current forced
+  into the off conductances of the devices that carry it) between those devices, instead of
+  booking it whole to the switch that cut it. Where diodes open inside the collapse, `dsed`
+  cuts it at each opening in turn and splits each span in its own mode. The flyback
+  reference's rectifier reads 1.44396 W against 1.4439 W in closed form (it read 1.4091 W,
+  -2.4 %) and its switch 25.0229 W against 25.023 W. With `g_off` = 1e-9 S the rectifier
+  reads 1.24609 W against an exact 1.24609 W (it read 0.0617 W); on a 10 x 10 grid of
+  `g_off` from 1e-12 to 1e-3 S on switch and rectifier every device reads within 1.4e-4 of
+  an exact piecewise-linear integration. A flyback with two secondaries reads 0.610376 /
+  0.825922 W in its rectifiers at 1e-9 S (exact 0.610376 / 0.825922; it read 0.0425 /
+  0.0282 W). The forward converter's rectifier over 0.1 ms reads 0.50753 W against a
+  resolved 0.50757 W. Open cases are listed in "Flyback rectifier diode loss" in
+  `docs/known-limitations.md`.
+- Where a diode's law breaks along a cut, `dsed` books the cut whole to the switch, as
+  before, and the run's `impulse_energy` warning names the devices whose share is not exact
+  (read their losses from `engine="trbdf2"`). Ideal (`R_on = 0`) and other branch-form
+  diodes take no share: their circuits run bit for bit as before.
+- `device_loss_summary` (`dsed`): a device that dissipates less during a collapse than its
+  collapsed state does gets that difference taken from its `P_avg` / `E_total`, not a
+  negative impulse share (`pulsim.losses.impulse_losses` reports it as
+  `E_cond_correction`); shares below 1e-6 of a record's `dW` stay with the cause.
+- The in-kernel loss port (`set_device_losses`) books a split collapse per device as the
+  summary does (they agree to 1e-10 per device).
+- `ReinitRecord.energy_devices` / `energies`: each device's share of `dW`;
+  `energy_devices` set with `energies` empty means the split was not exact and `dW` went
+  whole to the cause.
+- `res.n_events` counts every kernel decision; `res.event_times` lists those that changed
+  the mode, `res.diagnostics['event_breaks']` the diode decisions that kept it.
+- Results also change on circuits without a loss record where a rectifier's current
+  reverses inside a collapsed fast transient: `dsed` now follows the transient up to the
+  reversal before it projects the rest. A half-bridge LLC with a 2.5 ps leakage transient
+  lists 146 events for 142 and its states are 3.8 times closer to an independent exact
+  solution (resonant capacitor 7.5e-3 -> 2.0e-3 V, secondary current 9.6e-4 -> 2.5e-4 A).
+- Cost: the flyback reference takes 4.1 % more instructions (4.8 % wall time); circuits
+  without a cut cost the same.
 
 ### Fixed (wave 45, variable step)
 
