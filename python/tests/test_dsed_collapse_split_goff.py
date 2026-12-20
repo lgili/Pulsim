@@ -179,32 +179,30 @@ def _flyback2(gsw, gd1, gd2):
     return b, p.make_pwm_switch_fn(50e3, 0.4, 0, b.graph.num_switches, 0.0)
 
 
-def test_two_secondary_flyback_small_goff_is_booked_as_before_and_warned():
-    """At g_off = 1e-9 S a diode's law breaks inside the collapse the split is computed on:
-    the split is not exact there (it read D1 8.34 W / D2 5.88 W against an exact
-    0.610 / 0.826 W), so dsed books each cut whole to the switch as it did before the split
-    (46.884207 / 0.042514 / 0.028246 W) and the impulse_energy warning names the devices.
-    Bound 1e-4: the run is the build before the split's, bit for bit on macOS."""
+def test_two_secondary_flyback_small_goff_cuts_at_each_reversal():
+    """At g_off = 1e-9 S both rectifiers open inside the switch's collapse (D2 26.6 fs, D1
+    35.4 fs in): dsed cuts at each reversal in turn and splits the rest in the all-off mode.
+    Exact PWL integration of the five states (oracle_fly3.py): SW 45.518679, D1 0.610376,
+    D2 0.825922 W. A one-reversal cut read D1 8.34 / D2 5.88 W; booked whole (before the
+    split) 0.042514 / 0.028246 W. Bound 1e-4 (read 2.4e-7 / 1e-6 / 1e-6)."""
     b, sfn = _flyback2(1e-9, 1e-9, 1e-9)
-    with warnings.catch_warnings(record=True) as w:
-        warnings.simplefilter("always")
-        r = p.simulate(b, 1e-3, switch_fn=sfn, engine="dsed")
-    assert not any(rec.energies for rec in r.reinit_records)
-    msg = " ".join(str(x.message) for x in w if "instantaneous current cut" in str(x.message))
-    assert "not exact" in msg and "'D1'" in msg and "'D2'" in msg, msg
-    s = {e["name"]: e for e in p.device_loss_summary(b, r, switch_fn=sfn)}
-    for name, before in (("SW", 46.884207), ("D1", 0.042514), ("D2", 0.028246)):
+    r, s = _summary(b, sfn)
+    assert all(rec.energies for rec in r.reinit_records)
+    for name, ref in (("SW", 45.518679), ("D1", 0.610376), ("D2", 0.825922)):
         tot = s[name]["P_avg"] + s[name].get("P_impulse_avg", 0.0)
-        assert abs(tot / before - 1) < 1e-4, (name, tot, before)
+        assert abs(tot / ref - 1) < 1e-4, (name, tot, ref)
 
 
 def test_two_secondary_flyback_split_matches_the_exact_reference():
-    """Where every diode keeps its law along the collapse the split stays: g_off 1e-6 /
-    1e-6 / 4e-6 against an exact PWL integration of the five states (oracle_fly2.py
-    extended to two secondaries): SW 45.093171, D1 0.325219, D2 1.538804 W. Bound 2e-3;
-    before the split D2 read +1.8 %."""
+    """g_off 1e-6 / 1e-6 / 4e-6: D2 opens 26.6 ps, D1 38.1 ps into the switch's collapse;
+    each reversal is cut, the laws read on the trajectory (with the cut's slow drift taken
+    out, D1 read forward-biased at the first sample of the all-off mode and the event fell
+    back to the whole booking, D2 1.804 W). Exact PWL integration of the five states
+    (oracle_fly3.py): SW 45.093171, D1 0.325219, D2 1.538804 W; measured 1.2e-5 / 8.4e-4 /
+    4.2e-4. Bound 2e-3; booked whole (before the split) D1 read +5.5 %, D2 +1.8 %."""
     b, sfn = _flyback2(1e-6, 1e-6, 4e-6)
-    _, s = _summary(b, sfn)
+    r, s = _summary(b, sfn)
+    assert all(rec.energies for rec in r.reinit_records)
     for name, ref in (("SW", 45.093171), ("D1", 0.325219), ("D2", 1.538804)):
         tot = s[name]["P_avg"] + s[name].get("P_impulse_avg", 0.0)
         assert abs(tot / ref - 1) < 2e-3, (name, tot, ref)
