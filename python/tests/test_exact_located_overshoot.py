@@ -75,13 +75,13 @@ def _check_crossings(r, t_end):
     ref = _crossings(t_end)
     assert len(ref) == round(2 * t_end / 1e-5)
     # every crossing located, every event on a crossing (rel 1e-6 of the time; the
-    # engine resolves ~1e-18 s). At 2 ms one turn-off is logged twice, 2e-19 s apart
-    # (a zero-length re-fire: the mode stays OFF)
+    # engine resolves ~1e-18 s)
     near = np.abs(ev[:, None] - ref[None, :]) <= 1e-6 * ref[None, :]
     assert near.any(axis=0).all()
     assert near.any(axis=1).all()
-    # round-off decides how many crossings re-fire (1 on macOS): no more than one each
-    assert near.sum(axis=0).max() <= 2
+    # one event per crossing: a DiodeOn re-fire one ulp after a turn-off (v_D = +1.8e-15 V,
+    # decided OFF again) is no event (before: 53 duplicates over 141 draws of C, 1-3 a run)
+    assert near.sum(axis=0).max() == 1
     # the mode is right between the events: ON at a positive current, OFF reverse-biased
     on = np.asarray(r.switch_states)[:, 0].astype(bool)
     i = np.asarray(r.i("D"))
