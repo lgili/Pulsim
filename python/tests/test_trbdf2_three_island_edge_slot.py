@@ -1,0 +1,73 @@
+"""trbdf2: three floating islands, the island capacitor slots re-read at a gate edge.
+
+Three interleaved flybacks (47, 94, 22 uF outputs), each secondary on its own 1 MOhm tie, rtol
+1e-6. At a gate edge a femtosecond probe sits at the solve's round-off common mode, so an island
+capacitor's slot is re-read from a probe retaken 100x longer until clean, capped at d_cap. Two
+defects of that re-read, both on the slots-from-probe path:
+- the x100 ladder stopped short of d_cap (2.65e-11 s, still noisy, on a 2.65e-15 s probe): the
+  22 uF output kept the noisy slot and moved 4.1e-3 V against dsed in one step (ulp draw 3);
+- a slot read at t + d alone is off by O(d) (a 2e-15 s probe read at d = 2e-9 s: the 47 uF
+  output's slot 1.3e-3 A off, its next step 1.4e-6 V; ulp draw 4).
+Now the last try is d_cap and a slow island current is extrapolated back to the probe's dtp:
+worst step over ulp draws 0..20 7.7e-7 V (the build before: 6.5e-6 V; with only the committed-probe
+rule: 6.0e-5 V). Oracle: engine='dsed'.
+"""
+
+import warnings
+
+import numpy as np
+import pulsim as p
+
+T = 1e-5
+CAPS = (47e-6, 94e-6, 22e-6)
+
+
+def _fly3():
+    b = p.CircuitBuilder()
+    b.add_voltage_source("Vin", "vin", "gnd", 24.0)
+    for j, c in enumerate(CAPS, 1):
+        b.add_transformer(f"T{j}", "vin", f"sw{j}", f"sg{j}", f"sp{j}", L_p=200e-6, L_s=200e-6, k=0.95)
+        b.add_mosfet(f"Q{j}", f"sw{j}", "gnd")
+        b.add_diode(f"D{j}", f"sp{j}", f"vo{j}", 1e3, 1e-9, V_th=0.7)
+        b.add_capacitor(f"C{j}", f"vo{j}", f"sg{j}", c)
+        b.add_resistor(f"RL{j}", f"vo{j}", f"sg{j}", 10.0)
+        b.add_resistor(f"Rt{j}", f"sg{j}", "gnd", 1e6)
+    n = b.graph.num_switches
+    specs = [(b.switch_index_of(f"Q{j}"), (j - 1) / 3, (j - 1) / 3 + 0.4 / 3) for j in (1, 2, 3)]
+    bps = sorted({x for _, a, e in specs for x in (a, e)} | {0.0})
+
+    class Fn:   # Qj on for phase [(j-1)/3, (j-1)/3 + 0.4/3), with its edges announced
+        def __call__(self, t):
+            ph = (t / T) % 1.0 + 1e-9
+            ph = ph - 1.0 if ph >= 1.0 else ph
+            m = p.SwitchStateMask(n)
+            for k, a, e in specs:
+                m.set(k, bool(a <= ph < e))
+            return m
+
+        def next_edge_after(self, t):
+            k = np.floor(t / T) - 1
+            while True:
+                for bp in bps:
+                    e = k * T + bp * T
+                    if e > t * (1 + 1e-15) + 1e-18:
+                        return float(e)
+                k += 1
+
+    return b, Fn()
+
+
+def test_three_island_outputs_follow_dsed_step_by_step():
+    b, fn = _fly3()
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        ex = p.simulate(b, t_end=2e-3, engine="dsed", dt=5e-9, switch_fn=fn)
+        r = p.simulate(b, t_end=2e-3, engine="trbdf2", rtol=1e-6, switch_fn=fn)
+    te, t = np.asarray(ex.times), np.asarray(r.times)
+    steps = (np.diff(t) > 1e-9) & (t[1:] > 1e-4)
+    for j in (1, 2, 3):
+        d = (np.asarray(r.v(f"vo{j}")) - np.asarray(r.v(f"sg{j}"))
+             - np.interp(t, te, np.asarray(ex.v(f"vo{j}")) - np.asarray(ex.v(f"sg{j}"))))
+        # 3e-6 V: 4x the worst draw (7.7e-7); a stale or short-read slot moved an output
+        # 1.4e-6 .. 4.1e-3 V in one step
+        assert np.abs(np.diff(d))[steps].max() <= 3e-6, f"vo{j}"

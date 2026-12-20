@@ -3354,8 +3354,10 @@ inline SimulationResult run_transient_trbdf2(
         const Real d_cap = std::min(span_ref * Real{1e-6}, Real{0.01} * h_max);
         Real d = dtp;
         bool clean = false;
-        while (!clean && d * Real{100} <= d_cap) {
-            d *= Real{100};
+        // the last try is d_cap itself (x100 past it stopped at 2.65e-11 s on a 2.65e-15 s
+        // probe: three flybacks' 22 uF output kept that probe's slot, 4.1 mV off dsed next step)
+        while (!clean && d < d_cap) {
+            d = std::min(d * Real{100}, d_cap);
             x_isl = x_trial;
             bool ok = false;
             try {
@@ -3371,12 +3373,12 @@ inline SimulationResult run_transient_trbdf2(
                                    && noisy(e, x_isl, d));
             }
         }
-        // at_dtp: the slot of a probe committed as a step of dtp. The clean probe's slot is the
+        // The slot at t + dtp (a probe committed as a step, or the probe's slots). The clean probe's slot is the
         // current at t + d, off that of t + dtp by O(d) (the old mode's slots it starts from,
         // the current's slope): -4e-6 A at each turn-on of a single-island flyback, a 2e-6 V
         // drift of vout over 2 ms at rtol 1e-6. A probe of 2 d extrapolates it back to dtp.
         Real d2 = Real{0};
-        if (clean && at_dtp) {
+        if (clean) {
             x_isl2 = x_isl;
             bool ok = false;
             try {
@@ -3411,21 +3413,23 @@ inline SimulationResult run_transient_trbdf2(
             // node through the 1 mOhm switch, tau 0.2 ps: 11 % over d = 6e-14 s, its slot read
             // 174 kA): it keeps the committed probe's own slot. An island's slow current moves
             // it by i d / C (two flybacks, ulp draws 0..60: at most 1.1e-5 of its voltage).
-            if (at_dtp) {
-                // and only a capacitor with both ends in one floating island (an LLC's resonant
-                // capacitor, one end on the switch node, fired it: +25 % steps on three draws)
-                const auto isl_of = [&](Index v) {
-                    return v >= 0 && v < static_cast<Index>(cm.sn.size()) ? cm.sn[static_cast<Size>(v)]
-                                                                         : Index{-1};
-                };
-                if (isl_of(e.from) < 0 || isl_of(e.from) != isl_of(e.to)) continue;
-                const Real v_d = stamping::read_node_voltage(x_isl, e.from)
-                                 - stamping::read_node_voltage(x_isl, e.to);
-                if (!(std::abs(v_d - e.v_prev)
-                      <= Real{1e-3} * std::max(std::abs(v_d), std::abs(e.v_prev)))) continue;
-            }
+            // and only a capacitor with both ends in one floating island (an LLC's resonant
+            // capacitor, one end on the switch node, fired it: +25 % steps on three draws)
+            const auto isl_of = [&](Index v) {
+                return v >= 0 && v < static_cast<Index>(cm.sn.size()) ? cm.sn[static_cast<Size>(v)]
+                                                                     : Index{-1};
+            };
+            const Real v_d = stamping::read_node_voltage(x_isl, e.from)
+                             - stamping::read_node_voltage(x_isl, e.to);
+            const bool slow = isl_of(e.from) >= 0 && isl_of(e.from) == isl_of(e.to)
+                              && std::abs(v_d - e.v_prev)
+                                     <= Real{1e-3} * std::max(std::abs(v_d), std::abs(e.v_prev));
+            if (at_dtp && !slow) continue;
+            // a slow island current is extrapolated back to dtp on both paths: read at t + d
+            // alone it is off by O(d) (three flybacks, a 2e-15 s probe read at d = 2e-9 s: the
+            // 47 uF output's slot 1.3e-3 A off, its next step 1.4e-6 V against dsed)
             const Real i1 = slot_of(x_isl, d);
-            isl_fix.emplace_back(k, d2 > Real{0}
+            isl_fix.emplace_back(k, slow && d2 > Real{0}
                                         ? i1 + (dtp - d) * (slot_of(x_isl2, d2) - i1) / (d2 - d)
                                         : i1);
         }
