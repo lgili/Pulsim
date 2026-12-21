@@ -1421,10 +1421,17 @@ flyback, buck, synchronous buck and three-phase inverter references: device loss
   interval: the buck reference at `output_rtol=0` (166 rows) reads averages and RMS values
   up to 7e-3 off (1.8e-2 for the RMS of a diode's power). Put window bounds on rows, or
   use `dt`.
-- A diode with a forward drop on a `dt_out` grid: `device_loss_summary` reads its `P_avg`
-  up to 118 % off, even negative (a synchronous buck's low-side diode: -0.0010 W for
-  0.0342 W), because the share of a collapsed transient is booked to it with the wrong
-  sign. `res.avg("p(D)")` reads it right (0.03419 W). Its `i_rms` is within 2e-4.
+- Diodes with a forward drop on a `dt_out` grid: `device_loss_summary` reads `P_avg`
+  wrong for the devices that share a collapsed transient, even negative (a synchronous
+  buck at `dt_out=1e-6`: low-side diode -0.0010 W for 0.0342 W, high-side diode
+  -0.0060 W, low-side switch 0.0472 W for 0.0078 W). `res.avg("p(D)")` reads it right
+  (0.03419 W). `i_rms` is within 2e-4.
+- An oscillation with more than about 40 periods inside one row interval falls back to
+  the row reading, without a notice: a 1 GHz ring at `output_rtol=0` reads its resistor
+  loss -16 %, and at `dt=1e-6` a ring above about 50 MHz loses its resistor loss
+  entirely.
+- The first reading on a large result needs about 3.7 kB of memory per stored row
+  (1.7 GB on a 400,000-row run) and keeps a cache on the result afterwards.
 - A probe that is an expression of several readings (`"v(a)*i(b)"`) keeps the row
   reading.
 - Branch-form circuits (`form: branch`) keep the old collapse with `dt` /
@@ -1440,11 +1447,14 @@ flyback, buck, synchronous buck and three-phase inverter references: device loss
 - A run resumed from a snapshot taken within 12 us after an event that drives a node to
   megavolts (the flyback reference at 0.168 ms: 1.29e7 V) ends 8.9e-9 of range from the
   uninterrupted run; other cut points resume bit for bit.
-- Without a grid, power readings still draw a line between the stored rows: a 5 MHz series
-  RLC reads its resistor loss 1.185e-4 W for 1.682e-4 W (every grid run and `trbdf2` at
-  `rtol=1e-9` agree on the latter), and the three-phase inverter reference reads an
-  inductor's power 0.5 % off its energy balance. For a loss carried by a fast oscillation,
-  a `dt_out` run is the more accurate reading.
+- Without a grid, readings still draw lines between the stored rows, and a ring that the
+  rows do not resolve is read wrong: a 5 MHz series RLC reads its resistor loss 5.5 % to
+  30 % low and its RMS current 2.8 % low, with the source power of the wrong sign
+  (+0.0428 W for -0.0086 W); a ring with Q = 500 reads its resistor loss -87 %; the
+  three-phase inverter reference reads an inductor's power 0.5 % off its energy balance.
+  The states are right; the readings are not. For a loss carried by a fast oscillation
+  use `dt` with at least 40 rows per period (`dt_out` is refused on some such circuits),
+  or `trbdf2` at a tight `rtol`.
 
 Measured 2026-12-21.
 

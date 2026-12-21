@@ -68,11 +68,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     (switch and diode power), 99 % (RMS of a node voltage) to 2.5e-4, 1.2e-5; what stays
     above 1e-3 is a reading window that starts inside a row interval (buck reference at
     `output_rtol=0`, 166 rows: up to 7e-3, 7.5e-2 before).
-  The first such reading on a result makes one pass over the run (0.6 s on 40,000 rows;
-  later ones 20 ms). `dt` and `output_rtol=0` runs store more rows (up to twice with
-  `dt`, 4.5 times at `output_rtol=0`); the flyback reference with `dt_out=1e-7` takes
-  7.7 % longer; peak memory grows by up to 9 %. Runs without a grid are bit for bit as
-  before. What stays open is in "`dsed` losses on an output grid" in
+  The cost: the first such reading on a result makes one pass over the run (0.6 s on
+  40,000 rows; later ones 20 ms) and needs about 3.7 kB per row while it runs (a
+  400,000-row inverter run peaks at 1.7 GB for 0.5 GB before, and keeps a 240 MB cache);
+  `dt` and `output_rtol=0` runs store more rows (up to twice with `dt`, 4.5 times at
+  `output_rtol=0`); `dt_out` runs take longer (forward reference +16 % at 1e-7 and +37 %
+  at 1e-6, flyback +9 % and +19 %). Runs without a grid are bit for bit as before, at
+  the same speed. What stays open is in "`dsed` losses on an output grid" in
   `docs/known-limitations.md`.
 - `engine="dsed"`: a circuit with a mode at or within 1e-11 of critical damping (a
   repeated eigenvalue with one eigenvector), run without a grid or with `output_rtol=0`,
