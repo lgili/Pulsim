@@ -585,6 +585,17 @@ public:
         return current_entry_->exact.valid;
     }
 
+    /// Whether the current mask has a tier-1 (eigenbasis) exact step.
+    [[nodiscard]] bool has_tier1_step() const {
+        return has_exact_step() && current_entry_->exact.tier == 1;
+    }
+    /// Whether any switch or diode is in branch form.
+    [[nodiscard]] bool any_branch_form() const {
+        for (Index b = 0; b < graph_.num_branches(); ++b)
+            if (pool_.is_registered(b) && pool_.is_branch_form(b)) return true;
+        return false;
+    }
+
     /// add-exact-propagator-strategy 13.2: with `engine='exact'` a
     /// segment the exact kernel cannot step (tier 3) is refused unless
     /// the caller allows implicit segments.
@@ -1029,10 +1040,11 @@ public:
 
     /// Output instants resolving the current mode's fast transient after
     /// an event at t_e (exact_fast_samples).
-    void exact_fast_samples(Real t_e, Real h, std::vector<Real>& out, Real k = Real{8}) const {
+    void exact_fast_samples(Real t_e, Real h, std::vector<Real>& out, Real k = Real{8},
+                            Real r_cut = Real{0}) const {
         ensure_current_resolved_();
         ensure_exact_built_(*current_entry_);
-        pulsim::dsed::exact_fast_samples(current_entry_->exact, t_e, h, out, k);
+        pulsim::dsed::exact_fast_samples(current_entry_->exact, t_e, h, out, k, r_cut);
     }
 
     /// The output-grid rule's step from (t, x) (exact_chord_step) on the

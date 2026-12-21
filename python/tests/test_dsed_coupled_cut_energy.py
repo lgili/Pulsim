@@ -83,14 +83,14 @@ def test_cut_set_dW_matches_the_stored_energy_drop(windings):
     assert got == pytest.approx(closed, rel=1e-3)
 
 
-def test_a_multi_round_cut_books_the_whole_collapse():
-    """forward_converter.yaml: at each switch-off the primary is cut while the secondary
-    conducts, then D_rect opens on the 0.36 A the secondary took over. Both windings end
-    at rest (up to the switch's g_off residue, 2.4e-5 A) and L_o carries on, so the event
-    destroys the whole transformer energy ½ iᵀ L_T i of the left-limit row (the residue
-    keeps ~6e-14 J of it). The stored rows agree: left limit -> the next row, 2.4 ps
-    later, whose flow moves <= ~170 W x 2.4 ps = 4e-10 J, 1.5e-6 of the smallest dW
-    (2.7e-4 J). The left-out round was 3.3e-2 of the event; rel 1e-5 / 1e-4."""
+def test_a_dt_run_cuts_the_forward_converter_as_the_run_without_a_grid():
+    """forward_converter.yaml at its dt = 1e-7: at each switch-off the primary is cut; the
+    secondary takes over ~0.34 A and D_rect turns it off in ~3.6 ns, a resolved
+    transient. With dt the event projection used to collapse that transient too
+    (100/dt_max = 1e9 /s) and book the whole transformer energy to the cut (1.65e-4 J
+    for 1.15e-6 J at 8 us), so the rectifier's loss read 87 % low. Oracle: the same
+    circuit without a grid, whose records read the same dW (measured 2.6e-7; rel 1e-6 here).
+    The first row after the cut is its first fast sample, 1.25 ps on."""
     pytest.importorskip("yaml")
     sys.path[:0] = [str(BENCH / "tools"), str(BENCH)]
     import v1_reader  # noqa: PLC0415
@@ -99,19 +99,16 @@ def test_a_multi_round_cut_books_the_whole_collapse():
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         res = case.run("dsed")
+        b, fn, _ = case.build()
+        ref = p.simulate(b, case.t_end, engine="dsed", switch_fn=fn)
     t = np.asarray(res.times)
     cur = np.vstack([np.asarray(res.i(s)) for s in ("T1.p", "T1.s", "L_o")])
-    m = K * 200e-6
-    L = np.array([[200e-6, m, 0], [m, 200e-6, 0], [0, 0, 47e-6]])
-    W = 0.5 * np.einsum("it,ij,jt->t", cur, L, cur)
-    WT = 0.5 * np.einsum("it,ij,jt->t", cur[:2], L[:2, :2], cur[:2])
     cuts = [r for r in res.reinit_records if r.kind == "cut_set"]
-    assert len(cuts) >= 6
-    for r in cuts:
+    ref_cuts = [r for r in ref.reinit_records if r.kind == "cut_set"]
+    assert len(cuts) == len(ref_cuts) >= 6
+    for r, q in zip(cuts, ref_cuts):
+        assert r.t == pytest.approx(q.t, abs=1e-12)
+        assert r.dW == pytest.approx(q.dW, rel=1e-6), r.t
         j0 = int(np.nonzero(t == r.t)[0][-1])
-        assert t[j0 + 1] - r.t < 1e-11
-        # at rest up to the off-state residue (g_off 1e-6 S x 24 V = 2.4e-5 A: ½ L i² ~ 6e-14 J)
-        assert np.abs(cur[:2, j0 + 1]).max() < 1e-4 and abs(cur[0, j0]) > 1.0
+        assert t[j0 + 1] - r.t < 1e-11 and abs(cur[0, j0]) > 0.1
         assert cur[2, j0 + 1] == pytest.approx(cur[2, j0], rel=1e-6)   # L_o carries on
-        assert r.dW == pytest.approx(WT[j0], rel=1e-5), r.t
-        assert r.dW == pytest.approx(W[j0] - W[j0 + 1], rel=1e-4), r.t

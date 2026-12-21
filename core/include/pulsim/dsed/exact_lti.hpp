@@ -923,22 +923,30 @@ inline bool exact_mean_into(const ExactLTI& e, const Vector& x, Real h,
 /// rate floor k/h: 8 under the output rule (its chords bound the rest), 1
 /// without it, where every row is a step end and a mode decaying within one
 /// step would be one chord in a sampled integral (a flyback's 195 ps tail on
-/// 1 ns steps read its rectifier loss +14 %).
+/// 1 ns steps read its rectifier loss +14 %). `r_cut` > 0 (rates above it are
+/// projected): the 1e-5·h floor drops to 1/8 of the fastest resolved mode's
+/// time constant; on a 10 us step it put the first sample after a resolved
+/// 1 nF switch transient, and a synchronous buck's diodes read 670x their
+/// loss from the one chord. Without a resolved mode faster than 8e5/h the
+/// samples are the floor's.
 inline void exact_fast_samples(const ExactLTI& e, Real t_e, Real h,
-                               std::vector<Real>& out, Real k = Real{8}) {
+                               std::vector<Real>& out, Real k = Real{8},
+                               Real r_cut = Real{0}) {
     out.clear();
     if (!e.valid || !(h > Real{0})) return;
-    Real r_lo = std::numeric_limits<Real>::infinity(), r_hi = Real{0};
+    Real r_lo = std::numeric_limits<Real>::infinity(), r_hi = Real{0}, r_res = Real{0};
     for (Eigen::Index i = 0; i < e.lambda.size(); ++i) {
         const Real r = -e.lambda[i].real();
         if (r > k / h) {
+            if (r <= r_cut) r_res = std::max(r_res, r);
             r_lo = std::min(r_lo, r);
             r_hi = std::max(r_hi, r);
         }
     }
     if (r_hi == Real{0}) return;
     const Real s_hi = std::min(Real{30} / r_lo, h);
-    for (Real s = std::max(Real{0.125} / r_hi, Real{1e-5} * h); s < s_hi;
+    const Real s_floor = r_res > Real{0} ? std::min(Real{1e-5} * h, Real{0.125} / r_res) : Real{1e-5} * h;
+    for (Real s = std::max(Real{0.125} / r_hi, s_floor); s < s_hi;
          s *= std::numbers::sqrt2_v<Real>) {
         out.push_back(t_e + s);
     }
