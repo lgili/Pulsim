@@ -53,15 +53,22 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `engine="dsed"` with `dt` or `output_rtol=0` now follows the same trajectory as the run
   without a grid. It used to collapse every mode faster than 100/`dt` in one instant, so a
   nanosecond transient could be merged with the next event and its energy booked whole to
-  the switch: the forward converter reference's rectifier read -87 % at `dt=1e-7` and
-  +50 % at `dt=1e-8` (the total loss was right, the split between devices was not). Its
-  per-device losses at `dt` from 1e-9 to 1e-6 are now within 7e-4 of the run without a
-  grid; flyback 9e-5, buck 7e-10, three-phase inverter 5e-11. Such runs store up to 58 %
-  more rows. Runs without a grid are bit for bit as before. A phase-shifted full bridge
-  with `dt` no longer depends on the old collapse (24.07142 V, 24.071417 V without a
-  grid). Kept as before, and still grid-dependent: `dt_out` grids, branch-form circuits,
-  and runs that meet a mode without an exact eigenbasis; see "`dsed` losses on an output
-  grid" in `docs/known-limitations.md`.
+  the switch: the forward converter reference's rectifier read up to -98 % (the total loss
+  was right, the split between devices was not). Its per-device losses at `dt` from 1e-9
+  to 1e-6 are now within 7e-4 of the run without a grid, and its switch at
+  `output_rtol=0` within 2.3e-5 (it read +2.4 %). The rows that resolve a fast transient
+  after an event now start at 1/8 of the fastest resolved time constant: a synchronous
+  buck with 1 nF across each switch at `output_rtol=0` reads its diodes within 4.2e-5 of
+  the run without a grid (they read 3 times high). Such runs can store up to twice the
+  rows. Runs without a grid are bit for bit as before. Kept as before, and still
+  grid-dependent: `dt_out` grids, branch-form circuits, and the time a run spends in a
+  mode without an exact eigenbasis; see "`dsed` losses on an output grid" in
+  `docs/known-limitations.md`.
+- `engine="dsed"`: a circuit with a mode at or within 1e-11 of critical damping (a
+  repeated eigenvalue with one eigenvector) is refused with a typed `UnsupportedError`
+  instead of crashing the process with a segmentation fault (the forward converter
+  reference with an exactly critically damped RLC beside it did, in 3.1.0's line too). At
+  1e-10 from critical the run agrees with a tight `trbdf2` run to 1.5e-7 of range.
 
 ### Fixed (wave 45, variable step)
 

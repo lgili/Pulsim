@@ -1403,19 +1403,20 @@ Measured 2026-12-20.
 
 Without a grid option `dsed`'s per-device losses are its reference values. With one:
 
-- `dt`, conductance-form circuits: the trajectory is the no-grid one and the losses agree
-  with it to 7e-4 on the forward converter reference, 9e-5 on the flyback, better on a buck
-  and a three-phase inverter. A loss carried by a time constant near or below `dt` is still
-  a sampled quadrature between rows: a switch charging 30 nF through 1 Ohm (30 ns) reads
-  its resistor loss +3.7 % at `dt=1e-7` and +16.6 % at `dt=1e-6`.
+- `dt` and `output_rtol=0`, conductance-form circuits: the trajectory is the no-grid one.
+  Losses agree with it to 7e-4 on the forward converter reference, 1e-4 on the flyback,
+  4.2e-5 on a synchronous buck with 1 nF across each switch, better on a buck and a
+  three-phase inverter. They are still summed over rows: a loss carried by a time constant
+  near or below the row spacing can be percent off (a switch charging 30 nF through 1 Ohm
+  reads its resistor loss +3.7 % at `dt=1e-7`).
 - `dt_out`: fast modes are still collapsed at 100/`dt_out`, so the split between devices
   can be wrong although the total is right: the forward converter reference's rectifier
-  reads -87 %.
-- `output_rtol=0` (raw rows): the same sampled quadrature; the forward reference's switch
-  reads +5.9 %, the 30 ns RC's resistor +94 %.
-- Branch-form circuits (`form: branch`) and runs that meet a mode without an exact
-  eigenbasis keep the old collapse with `dt` / `output_rtol=0` (a branch-form voltage
-  doubler is 1.5e-6 V off the exact state after events).
+  reads -98 %.
+- Branch-form circuits (`form: branch`), and any stretch a run spends in a mode without an
+  exact eigenbasis, keep the old collapse with `dt` / `output_rtol=0` (a branch-form
+  voltage doubler is 1.5e-6 V off the exact state after events).
+- A mode at or within 1e-11 of critical damping is refused (`UnsupportedError`); with
+  `allow_implicit_segments=True` the run stops with a `ConvergenceError`. Use `trbdf2`.
 
 For per-device losses on `dsed`, run without a grid option and read
 `device_loss_summary`; resample afterwards if a grid is needed. Measured 2026-12-21.
