@@ -85,3 +85,40 @@ def test_held_bridge_diode_turns_off_where_dsed_does():
         assert abs(tr - te) <= 1e-7, (d, tr, te)
     ea, ra = x.avg("v(p)-v(n)", 3e-4, 6e-4), r.avg("v(p)-v(n)", 3e-4, 6e-4)
     assert abs(ra - ea) <= 5e-3, (ra, ea)   # <= 1.24e-3 V over the draws; a miss 0.020, the chatter 0.358
+
+
+def test_held_diode_loss_average_skips_the_pre_dump_right_limit():
+    # The right limit stored at each held D1 turn-on is the state BEFORE the 10 pF dump (700 A
+    # through 1 mOhm); res.avg's line from it over the next 0.7 ps step booked 1.6e-10 J per
+    # turn-on (the dump itself holds 2.45e-12 J, which dsed keeps in its capacitor_loop record,
+    # not in p()). An ideal switch with no snubber, 10 % duty: p(D1) read +6.3 % against dsed's
+    # 3.92697e-4 W (+5.4e-3 at 45 % duty); it now reads the stored samples' trapezoid, +9.4e-4.
+    b = p.CircuitBuilder()
+    b.add_voltage_source("Vin", "vin", "gnd", 24.0)
+    b.add_transformer("T1", "vin", "sw1", "sg1", "sp1", L_p=200e-6, L_s=200e-6, k=0.95)
+    b.add_switch("Q1", "sw1", "gnd", 1e3, 1e-9)
+    b.add_diode("D1", "sp1", "vo1", 1e3, 1e-9, V_th=0.7)
+    b.add_capacitor("C1", "vo1", "sg1", 47e-6)
+    b.add_resistor("RL1", "vo1", "sg1", 10.0)
+    b.add_resistor("Rt1", "sg1", "gnd", 1e6)
+    b.add_capacitor("Cx", "sp1", "sg1", 10e-12)
+    n, k = b.graph.num_switches, b.switch_index_of("Q1")
+
+    class Fn:   # Q1 on for phase [0, 0.1), its edges announced
+        def __call__(self, t):
+            m = p.SwitchStateMask(n)
+            m.set(k, bool(((t / T) % 1.0 + 1e-12) % 1.0 < 0.1))
+            return m
+
+        def next_edge_after(self, t):
+            j = int(t // T) - 1
+            while True:
+                for e in (j * T, (j + 0.1) * T):
+                    if e > t * (1 + 1e-15) + 1e-18:
+                        return e
+                j += 1
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(b, t_end=2e-4, switch_fn=Fn(), engine="trbdf2")
+        assert abs(r.avg("p(D1)", 1e-4, 2e-4) / 3.92697e-4 - 1) < 3e-3   # was +6.3e-2

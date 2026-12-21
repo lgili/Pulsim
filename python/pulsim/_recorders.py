@@ -656,6 +656,16 @@ def record_result(res, recs: "list[Recorder]", stream: bool = True,
             q = (t, *q)
         elif flips and not idx.size:
             q = _flip_pass(res, t, left)
+        if flips and idx.size:
+            from ._diode_state import dump_right_limits
+            kr = dump_right_limits(res, idx)
+            if kr is not None:   # integrals skip a held diode's pre-dump limit; peaks keep it
+                if q is None:
+                    q = (t, left, [int(k) for k in idx], right)
+                ev = np.asarray(q[2], dtype=np.int64)
+                ok = ~np.isin(ev, idx[~kr])
+                q = (q[0], np.ascontiguousarray(q[1]), [int(k) for k in ev[ok]],
+                     np.ascontiguousarray(q[3][ok]))
         # the engine's interval means (esdirk43, exact), over the lines above:
         # integral, avg and rms (_mean_pass's quadratic)
         if flips:

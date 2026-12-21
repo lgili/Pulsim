@@ -381,6 +381,52 @@ def diode_state_trace(builder, result, branch_id: int, *,
     return tr
 
 
+def dump_right_limits(result, idx: np.ndarray) -> "np.ndarray | None":
+    """Which right limits (``result.right_limit_index`` entries ``idx``) a
+    time integral keeps, or None: all. A trbdf2 right limit where a diode
+    the run held against its rule turns ON with its voltage unchanged is
+    dropped: a capacitor loop pins that voltage (10 pF across a flyback's
+    secondary), so the limit is the state BEFORE the capacitor's dump
+    through ``g_on`` (V_th·g_on = 700 A, tau 10 fs), and a line from it
+    over the next step (0.7 ps) read 1.6e-10 J of diode loss per turn-on
+    where the dump holds 2.45e-12 J, which ``engine='dsed'`` books in its
+    ``capacitor_loop`` record, not in ``p()``. A turn-on that does not
+    pin its voltage drops it to ``i / g_on`` (far below 1e-3 of it)."""
+    if getattr(result, "engine_used", None) != "trbdf2" or idx.size == 0:
+        return None
+    builder = getattr(result, "_builder", None)
+    rl = getattr(result, "right_limit_states", None)
+    rm = getattr(result, "right_limit_switch_states", None)
+    if builder is None or rl is None or rm is None:
+        return None
+    try:
+        held = [tr for tr in diode_state_traces(builder, result).values()
+                if tr.n_rule_violations]
+    except (AttributeError, TypeError, ValueError, IndexError, KeyError):
+        return None
+    if not held:
+        return None
+    st = _views.states_as_array(result)
+    rec = _views.recorded_switch_states(result, builder)[0]
+    rl = np.asarray(rl, dtype=float).reshape(idx.size, -1)
+    rm = np.asarray(rm, dtype=bool).reshape(idx.size, -1)
+    if rec is None or rl.shape[1] != st.shape[1] or rm.shape[1] != rec.shape[1]:
+        return None
+    bits = _views.switch_bits_by_branch(builder)
+    nv = _views.node_voltage_trace
+    drop = np.zeros(idx.size, dtype=bool)
+    for tr in held:
+        bit = bits.get(tr.branch_id, -1)
+        if bit < 0:
+            continue
+        br = builder.graph.branches[tr.branch_id]
+        vl = nv(st[idx], br["from_"]) - nv(st[idx], br["to"])
+        vr = nv(rl, br["from_"]) - nv(rl, br["to"])
+        drop |= (~rec[idx, bit] & rm[:, bit]
+                 & (np.abs(vr - vl) <= 1e-3 * np.abs(vl)))
+    return ~drop if drop.any() else None
+
+
 def _event_sample_mask(result, times: np.ndarray) -> np.ndarray:
     """Samples stored at a commutation record's time (trbdf2 event
     landings, committed under the PRE-flip mask just past the
