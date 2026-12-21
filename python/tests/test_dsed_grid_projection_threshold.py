@@ -186,7 +186,13 @@ def test_a_non_tier1_episode_does_not_latch_the_release_rule_and_resumes_bit_ide
                  if "P_avg" in e} if te >= win[1] else None
         return r, d, b, fn
     _, ref, _, _ = run(4e-4)
-    r, got, _, _ = run(4e-4, dt=1e-7)
+    try:
+        r, got, _, _ = run(4e-4, dt=1e-7)
+    except p.UnsupportedError as e:
+        # wave 58: a near-defective Pade mode is refused on a grid run (a few-ulp change
+        # read the split +56 % there); the episode is such a mode
+        assert "no eigenbasis for the output grid" in str(e)
+        return
     # measured 6.5e-5 (D_rect) and 2.3e-5 (SW), as without the episode; the latch: -98 %
     for name in ("D_rect", "SW"):
         assert got[name] == pytest.approx(ref[name], rel=1e-3), name
@@ -236,7 +242,8 @@ def test_critical_damping_is_refused_or_split_right_on_every_grid(eps, opt):
     with dt the mode has a Pade step (tier 2) and the dt rule kept 100/dt_max there:
     the forward's rectifier read -99.6 % and the switch +18.6 % (eps 0, dt 1e-7), +48 %
     on the rectifier at eps -1e-11. Oracle: the run without a grid at eps 1e-8 (exact,
-    tier 1); measured within 6.5e-5 (the rectifier's row quadrature) on every cell."""
+    tier 1). dt now refuses inside the band as the run without a grid does (a Pade
+    mode with a near-defective basis: the split through it read +56 % under fuzz seed 7)."""
     win = (1e-4, 2e-4)
 
     def run(e, **kw):

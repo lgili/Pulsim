@@ -619,6 +619,25 @@ public:
             "engine='pwl' / 'trbdf2'.");
     }
 
+    /// wave 58: a grid run (dt, output_rtol=0) in a mode whose step is Pade only
+    /// because its eigenbasis is near-defective is refused as the run without a grid
+    /// is (its h has no exact step there): the parasitic split through that basis read
+    /// a critically damped forward reference's rectifier +56 % under a few-ulp change.
+    void refuse_near_defective_grid(Real t) const {
+        if (!refuse_implicit_) return;
+        ensure_current_resolved_();
+        const ExactLTI& e = current_entry_->exact;
+        if (e.tier != 2 || !(kExactRoundoff * e.kappa > kExactTierBound)) return;
+        char tb[32];
+        std::snprintf(tb, sizeof tb, "%.9e", t);
+        throw UnsupportedError(
+            "dsed", "cost", "", "",
+            std::string{"engine='exact' at t = "} + tb + " s: this segment's mode has no "
+            "exact step at the run's own step and no eigenbasis for the output grid's "
+            "loss split (" + e.reason + "). Pass allow_implicit_segments=True, or use "
+            "engine='trbdf2'.");
+    }
+
     /// The step's source level and ramp (pwl_c0_, pwl_c1_) from t: true when
     /// the step is affine (a PWL source or a continuous-time ramp).
     bool fill_affine_(const LTIEntry& e, Real t, Index n, Index k) const {
