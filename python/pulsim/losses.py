@@ -2647,7 +2647,8 @@ def device_loss_summary(
             pairs = {(int(c["nodes"][0]), int(c["nodes"][1])) for c in comps
                      if len(c.get("nodes") or ()) == 2 and None not in c["nodes"]}
             pairs = sorted(pairs | {key})
-            got = _sq_fn(pairs)
+            got = _sq_fn([[(c, w) for c, w in ((a, 1.0), (b, -1.0)) if c >= 0] for a, b in pairs],
+                         [(j, j) for j in range(len(pairs))])
             if got is None:
                 return None
             rows = _rows_of_intervals(np.asarray(times, dtype=float), got[0], got[1],

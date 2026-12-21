@@ -134,6 +134,34 @@ def test_sync_buck_diode_losses_do_not_depend_on_the_grid(kw):
         assert got[name] == pytest.approx(ref[name], rel=1e-3), name
 
 
+@pytest.mark.parametrize("kw", [dict(dt_out=1e-7), dict(dt_out=1e-6), dict(dt=1e-7)],
+                         ids=["dt_out1e-7", "dt_out1e-6", "dt1e-7"])
+def test_sync_buck_readings_on_a_grid_are_the_exact_flow(kw):
+    """res.avg of p() and res.rms of a current on a grid run take the exact interval
+    means of the flow (products and squares), not the line / parabola through the
+    rows: with dt_out following the 1 nF transients, p(Vin) read 20x (dt_out 1e-7) and
+    28x (1e-6) the run without a grid, rms i(DL) 15x. Oracle: the run without a grid
+    (measured within 3.4e-4 on every reading here: p(DH) / p(SH) -3.0e-4 / -3.3e-4 on
+    every grid alike, the line's own error between its rows)."""
+    import gc
+    import weakref
+
+    def read(**k):
+        b, fn = _sync_buck()
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            r = p.simulate(b, 2e-4, engine="dsed", switch_fn=fn, **k)
+            out = {pr: r.avg(pr, 1e-4, 2e-4) for pr in ("p(Vin)", "p(DH)", "p(SH)", "p(L)")}
+            out.update({"rms " + pr: r.rms(pr, 1e-4, 2e-4) for pr in ("i(Vin)", "i(DL)", "v(m)")})
+        return out, weakref.ref(r)
+
+    (ref, _), (got, w) = read(), read(**kw)
+    gc.collect()
+    assert w() is None   # the readings' cache keeps no reference cycle on the result
+    for k, v in ref.items():
+        assert got[k] == pytest.approx(v, rel=1e-3), k
+
+
 def _fwd_aux(t_s, episode=None, eps=0.0):
     """The forward reference plus an auxiliary RLC that S2 makes critically damped
     (a defective mode) from t_s on, or only during [t_s, t_s + episode)."""

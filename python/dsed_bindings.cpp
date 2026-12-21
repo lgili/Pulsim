@@ -791,8 +791,15 @@ struct IntervalMeanInputs {
     bool sigs_on = false;
 };
 
-/// `pairs` (wave 58): per interval and pair (p, n) of full-vector columns (-1: ground)
-/// the exact time mean of (y_p - y_n)^2 in place of the mean row: the flow from the
+/// Linear forms on the full vector (column, coefficient) and products of two of them.
+struct QuadSpec {
+    using Forms = std::vector<std::vector<std::pair<long, double>>>;
+    Forms forms;
+    std::vector<std::array<long, 2>> prods;
+};
+
+/// `quad` (wave 58, products wave 59): per interval and product (a, b) of two linear
+/// forms of the full vector the exact time mean of f_a(y) f_b(y) in place of the mean row: the flow from the
 /// row before, read by 3-point Gauss-Legendre on pieces split at the mode's fast
 /// instants (exact_fast_samples, k = 0.5: every mode faster than 0.5/h is resolved
 /// from 1/8 of its time constant on, sqrt 2 apart). The row quadrature read a 30 ns
@@ -801,7 +808,7 @@ struct IntervalMeanInputs {
 /// Van Loan block exponential if such a mode carries a loss faster than its rows.
 template <class AdapterT, class MaskT>
 py::object interval_means_compute(AdapterT& adapter, const IntervalMeanInputs<MaskT>& in,
-                                  const std::vector<std::array<long, 2>>* pairs = nullptr) {
+                                  const QuadSpec* quad = nullptr) {
     const auto n = static_cast<std::size_t>(in.times.shape(0));
     const auto w_red = static_cast<Eigen::Index>(in.states.ndim() == 2 ? in.states.shape(1) : 0);
     const Real* tp = in.times.data();
@@ -817,7 +824,7 @@ py::object interval_means_compute(AdapterT& adapter, const IntervalMeanInputs<Ma
     }
     std::vector<double> t0s, t1s, rows;
     pulsim::Vector x0, xm, xe, xl, yg, xs;
-    std::vector<Real> cuts;
+    std::vector<Real> cuts, fv;
     // Gauss-Legendre, 3 points on [0, 1]
     const Real r15 = std::sqrt(Real{0.15});
     const Real gx[3] = {Real{0.5} - r15, Real{0.5}, Real{0.5} + r15};
@@ -856,9 +863,10 @@ py::object interval_means_compute(AdapterT& adapter, const IntervalMeanInputs<Ma
             if (!((xe - xl).cwiseAbs().maxCoeff() <= Real{1e-9} * scale)) continue;
         }
         const std::size_t at = rows.size();
-        if (pairs != nullptr) {
+        if (quad != nullptr) {
             if constexpr (requires(std::vector<Real>& o) { adapter.exact_fast_samples(ta, h, o, Real{1}); }) {
-                const std::size_t np = pairs->size();
+                const std::size_t np = quad->prods.size();
+                fv.resize(quad->forms.size());
                 rows.resize(at + np, 0.0);
                 adapter.exact_fast_samples(Real{0}, h, cuts, Real{0.5});
                 cuts.push_back(h);
@@ -884,11 +892,17 @@ py::object interval_means_compute(AdapterT& adapter, const IntervalMeanInputs<Ma
                         const Real s = s0 + gx[g] * (s1 - s0);
                         adapter.exact_advance_state_into(ta, x0, s, xs);
                         recover_as_full_(adapter, ta + s, xs, yg);
-                        for (std::size_t q = 0; q < np; ++q) {
-                            const long a = (*pairs)[q][0], b = (*pairs)[q][1];
-                            const Real v = (a >= 0 ? yg[a] : Real{0}) - (b >= 0 ? yg[b] : Real{0});
-                            rows[at + q] += gw[g] * (s1 - s0) / h * v * v;
+                        for (std::size_t j = 0; j < fv.size(); ++j) {
+                            Real v = Real{0};
+                            for (const auto& [c, w] : quad->forms[j]) {
+                                if (c < 0 || c >= yg.size()) throw py::index_error("interval_sq: column out of range");
+                                v += w * yg[c];
+                            }
+                            fv[j] = v;
                         }
+                        for (std::size_t q = 0; q < np; ++q)
+                            rows[at + q] += gw[g] * (s1 - s0) / h * fv[static_cast<std::size_t>(quad->prods[q][0])]
+                                             * fv[static_cast<std::size_t>(quad->prods[q][1])];
                     }
                     s0 = s1;
                 }
@@ -912,7 +926,7 @@ py::object interval_means_compute(AdapterT& adapter, const IntervalMeanInputs<Ma
     }
     const auto m = static_cast<py::ssize_t>(t0s.size());
     if (m == 0) return py::none();
-    const auto w = pairs != nullptr ? static_cast<py::ssize_t>(pairs->size())
+    const auto w = quad != nullptr ? static_cast<py::ssize_t>(quad->prods.size())
                                     : static_cast<py::ssize_t>(rows.size()) / m;
     py::array_t<double> a0(m), a1(m);
     py::array_t<double> st(std::vector<py::ssize_t>{m, w});
@@ -976,8 +990,13 @@ void interval_means_into(AdapterT& adapter, const ResultT& res, py::dict& d) {
         d["interval_means"] = py::cpp_function([in, ad]() -> py::object {
             return interval_means_compute(ad.cast<AdapterT&>(), *in);
         });
-        d["interval_sq"] = py::cpp_function([in, ad](const std::vector<std::array<long, 2>>& pairs) -> py::object {
-            return interval_means_compute(ad.cast<AdapterT&>(), *in, &pairs);
+        d["interval_sq"] = py::cpp_function([in, ad](const QuadSpec::Forms& forms,
+                                                     const std::vector<std::array<long, 2>>& prods) -> py::object {
+            for (const auto& pq : prods)
+                if (pq[0] < 0 || pq[1] < 0 || pq[0] >= static_cast<long>(forms.size()) || pq[1] >= static_cast<long>(forms.size()))
+                    throw py::index_error("interval_sq: product names a missing form");
+            const QuadSpec q{forms, prods};
+            return interval_means_compute(ad.cast<AdapterT&>(), *in, &q);
         });
     } else {
         (void)adapter; (void)res; (void)d;
