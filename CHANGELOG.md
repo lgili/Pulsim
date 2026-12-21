@@ -67,8 +67,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `engine="dsed"`: a circuit with a mode at or within 1e-11 of critical damping (a
   repeated eigenvalue with one eigenvector) is refused with a typed `UnsupportedError`
   instead of crashing the process with a segmentation fault (the forward converter
-  reference with an exactly critically damped RLC beside it did, in 3.1.0's line too). At
-  1e-10 from critical the run agrees with a tight `trbdf2` run to 1.5e-7 of range.
+  reference with an exactly critically damped RLC beside it did). At 1e-10 from critical
+  the run agrees with a tight `trbdf2` run to 1.5e-7 of range.
 
 ### Fixed (wave 45, variable step)
 
