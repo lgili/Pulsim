@@ -791,7 +791,8 @@ struct IntervalMeanInputs {
     bool sigs_on = false;
 };
 
-/// Linear forms on the full vector (column, coefficient) and products of two of them.
+/// Affine forms on the full vector (column, coefficient; column -1: the constant 1) and
+/// products of two of them.
 struct QuadSpec {
     using Forms = std::vector<std::vector<std::pair<long, double>>>;
     Forms forms;
@@ -895,8 +896,8 @@ py::object interval_means_compute(AdapterT& adapter, const IntervalMeanInputs<Ma
                         for (std::size_t j = 0; j < fv.size(); ++j) {
                             Real v = Real{0};
                             for (const auto& [c, w] : quad->forms[j]) {
-                                if (c < 0 || c >= yg.size()) throw py::index_error("interval_sq: column out of range");
-                                v += w * yg[c];
+                                if (c < -1 || c >= yg.size()) throw py::index_error("interval_sq: column out of range");
+                                v += c == -1 ? w : w * yg[c];   // column -1: the constant 1
                             }
                             fv[j] = v;
                         }

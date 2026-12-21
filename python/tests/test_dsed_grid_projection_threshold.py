@@ -74,15 +74,16 @@ def test_psfb_conductance_twin_runs_with_dt(tmp_path, dt):
     assert p.time_average(t, np.asarray(r.v("vout")), t_from=1.8e-3) == pytest.approx(24.071417, rel=1e-5)
 
 
-def _sync_buck():
-    """A synchronous buck with 1 nF across each switch (the review's sync_buck(1e-9))."""
+def _sync_buck(**diode):
+    """A synchronous buck with 1 nF across each switch (the review's sync_buck(1e-9));
+    ``diode``: the diodes' keywords in place of V_th = 0.7."""
     import numpy as np
     b = p.CircuitBuilder()
     b.add_voltage_source("Vin", "vin", "gnd", 24.0)
     b.add_switch("SH", "vin", "m", 1e3, 1e-9)
     b.add_switch("SL", "m", "gnd", 1e3, 1e-9)
-    b.add_diode("DH", "m", "vin", 1e3, 1e-9, V_th=0.7)
-    b.add_diode("DL", "gnd", "m", 1e3, 1e-9, V_th=0.7)
+    b.add_diode("DH", "m", "vin", 1e3, 1e-9, **(diode or {"V_th": 0.7}))
+    b.add_diode("DL", "gnd", "m", 1e3, 1e-9, **(diode or {"V_th": 0.7}))
     b.add_capacitor("CH", "vin", "m", 1e-9)
     b.add_capacitor("CL", "m", "gnd", 1e-9)
     b.add_inductor("L", "m", "o", 10e-6)
@@ -158,6 +159,25 @@ def test_sync_buck_readings_on_a_grid_are_the_exact_flow(kw):
     (ref, _), (got, w) = read(), read(**kw)
     gc.collect()
     assert w() is None   # the readings' cache keeps no reference cycle on the result
+    for k, v in ref.items():
+        assert got[k] == pytest.approx(v, rel=1e-3), k
+
+
+@pytest.mark.parametrize("dt_out", [1e-7, 1e-6])
+def test_offset_diode_rms_on_a_grid_takes_the_exact_square(dt_out):
+    """A diode with V_f = 0.7 V: the loss summary's i_rms on a dt_out run read the
+    parabola through its rows (the exact mean square was used only at V_f = 0):
+    +5.9 % (dt_out 1e-7) and +6.4 % (1e-6) on the synchronous buck's diodes. Now the
+    exact mean of (v - V_f)^2 per row interval (the offset inside the square: no
+    cancellation). Oracle: the run without a grid; measured within 2e-5."""
+    def rms(**k):
+        b, fn = _sync_buck(V_f=0.7)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            r = p.simulate(b, 2e-4, engine="dsed", switch_fn=fn, **k)
+            return {e["name"]: e["i_rms"] for e in p.device_loss_summary(
+                b, r, switch_fn=fn, t_from=1e-4, t_to=2e-4) if e["name"] in ("DH", "DL")}
+    ref, got = rms(), rms(dt_out=dt_out)
     for k, v in ref.items():
         assert got[k] == pytest.approx(v, rel=1e-3), k
 

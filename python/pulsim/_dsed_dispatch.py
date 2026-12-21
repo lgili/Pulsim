@@ -568,7 +568,7 @@ def _fill_interval_means(compute, t_start: float, res) -> None:
 def _interval_sq(compute, t_start: float, forms, prods):
     """(t0, t1, (m, len(prods)) exact interval means of f_a(y) * f_b(y)) of the native
     ``interval_sq``: ``forms`` lists linear forms [(full column, coefficient), ...],
-    ``prods`` pairs of form indices; or None."""
+    ``prods`` pairs of form indices (column -1: the constant 1); or None."""
     im = compute([[(int(c), float(w)) for c, w in f] for f in forms],
                  [(int(a), int(b)) for a, b in prods])
     return None if im is None else (im["t0"] + t_start, im["t1"] + t_start, im["states"])

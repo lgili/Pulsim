@@ -533,7 +533,8 @@ def _window_conductance(win: "_views.TimeWindow", v: np.ndarray,
                         flip: "Optional[np.ndarray]" = None,
                         at_end: "Optional[np.ndarray]" = None,
                         v_mean: "Optional[np.ndarray]" = None,
-                        v_sq: "Optional[np.ndarray]" = None):
+                        v_sq: "Optional[np.ndarray]" = None,
+                        vo_sq: "Optional[Tuple[float, np.ndarray]]" = None):
     """``(times, i, i_start, E, I2)`` of a conductance branch (``i = g·v``,
     whole-run per-sample arrays) restricted to ``win``: the window's
     times, the branch current at each windowed sample and step start,
@@ -592,7 +593,8 @@ def _window_conductance(win: "_views.TimeWindow", v: np.ndarray,
 
     ``v_sq`` (per sample, NaN where none): the exact mean of ``v²`` over the step
     (``result._interval_sq_fn``, grid runs): it replaces the quadratic's mean square,
-    which reads a transient faster than the step as a parabola."""
+    which reads a transient faster than the step as a parabola. ``vo_sq``:
+    ``(V_f, per sample exact mean of (v − V_f)²)`` for an offset branch's on steps."""
     v = np.asarray(v, dtype=float)
     g = np.asarray(g, dtype=float)
     vs = np.asarray(v_start, dtype=float)
@@ -610,7 +612,8 @@ def _window_conductance(win: "_views.TimeWindow", v: np.ndarray,
         return _window_offset_branch(win, v, g, vs, gs, v_off,
                                      v_off if v_off_start is None
                                      else v_off_start, i, i_s,
-                                     v_mean=v_mean, at_end=at_end, v_sq=v_sq)
+                                     v_mean=v_mean, at_end=at_end, v_sq=v_sq,
+                                     vo_sq=vo_sq)
     same = np.ones(v.size, dtype=bool)
     same[1:] = gs[:-1] == g[1:]
     if flip is not None:
@@ -678,7 +681,7 @@ def _mean_overlap(win, use):
 
 
 def _window_offset_branch(win, v, g, vs, gs, off, off_s, i, i_s,
-                          v_mean=None, at_end=None, v_sq=None):
+                          v_mean=None, at_end=None, v_sq=None, vo_sq=None):
     """:func:`_window_conductance` for ``i = g·(v − off)``; ``v_mean`` as
     there: a one-stamp step with a mean reads ``i = g·(q − o)`` through
     the quadratic ``q`` of ``v`` (``p = o·i + i²/g``)."""
@@ -696,10 +699,12 @@ def _window_offset_branch(win, v, g, vs, gs, off, off_s, i, i_s,
         im = gk * (v_mean[1:][use] - o)
         isq = _quad_sq(ia, ic, im)
         if v_sq is not None:
-            # o = 0 only: with an offset, mean v (the 3-point row mean) and v_sq (the cut
-            # quadrature) differ at their own round-off times 2·o·g² (a 1e3 S, 0.7 V diode
-            # read its i_rms +102 %); shortcut: return mean v from the same pass to lift it
+            # v_sq: mean v² (an off step, o = 0); vo_sq: mean (v − V_f)² (an on step at the
+            # device's V_f), each exact; any other offset keeps the quadratic
             isq = np.where(np.isfinite(v_sq[1:][use]) & (o == 0.0), gk * gk * v_sq[1:][use], isq)
+        if vo_sq is not None and vo_sq[1] is not None:
+            vo, ok = vo_sq[1][1:][use], o == vo_sq[0]
+            isq = np.where(np.isfinite(vo) & ok & (o != 0.0), gk * gk * vo, isq)
         dI2 = isq - (ia * ia + ia * ic + ic * ic) / 3.0
         dQ = im - 0.5 * (ia + ic)
         dE = float(np.dot(h, o * dQ + dI2 / gk))
@@ -2633,27 +2638,33 @@ def device_loss_summary(
         return _edge_cache["e"], _edge_cache["q"], _edge_cache["q_w"]
 
     _sq_fn = getattr(result, "_interval_sq_fn", None) if states_m is not None else None
-    _sq_cache: Dict[Tuple[int, int], np.ndarray] = {}
+    _sq_cache: Dict[Tuple[int, int, float], np.ndarray] = {}
 
-    def _branch_vsq(desc_nodes) -> "Optional[np.ndarray]":
-        """Per sample the exact mean of the branch voltage's square over its step
-        (grid runs on engine='dsed'; NaN where none), or None. One native pass
-        for every two-terminal branch of the circuit on first use."""
+    def _branch_vsq(desc_nodes, off: float = 0.0) -> "Optional[np.ndarray]":
+        """Per sample the exact mean of ``(v - off)²`` over its step, ``v`` the branch
+        voltage (grid runs on engine='dsed'; NaN where none), or None. One native pass
+        for every two-terminal branch of the circuit, and every diode / switch at its
+        V_f, on first use. With the offset inside the square there is no cancellation
+        (mean v² − 2·V_f·mean v + V_f² lost the 1 mV over a 0.7 V drop)."""
         if _sq_fn is None:
             return None
-        key = (int(desc_nodes[0]), int(desc_nodes[1]))
+        key = (int(desc_nodes[0]), int(desc_nodes[1]), float(off))
         if key not in _sq_cache:
             comps = builder.components() if hasattr(builder, "components") else ()
-            pairs = {(int(c["nodes"][0]), int(c["nodes"][1])) for c in comps
-                     if len(c.get("nodes") or ()) == 2 and None not in c["nodes"]}
-            pairs = sorted(pairs | {key})
-            got = _sq_fn([[(c, w) for c, w in ((a, 1.0), (b, -1.0)) if c >= 0] for a, b in pairs],
-                         [(j, j) for j in range(len(pairs))])
+            keys = {(int(c["nodes"][0]), int(c["nodes"][1]), 0.0) for c in comps
+                    if len(c.get("nodes") or ()) == 2 and None not in c["nodes"]}
+            keys |= {(int(c["nodes"][0]), int(c["nodes"][1]), float(c["params"]["V_f"]))
+                     for c in comps if len(c.get("nodes") or ()) == 2
+                     and None not in c["nodes"] and (c.get("params") or {}).get("V_f")}
+            keys = sorted((keys | {key}) - set(_sq_cache))
+            got = _sq_fn([[(c, w) for c, w in ((a, 1.0), (b, -1.0)) if c >= 0]
+                          + ([(-1, -o)] if o else []) for a, b, o in keys],
+                         [(j, j) for j in range(len(keys))])
             if got is None:
                 return None
             rows = _rows_of_intervals(np.asarray(times, dtype=float), got[0], got[1],
                                       np.asarray(got[2], dtype=float))
-            _sq_cache.update({pq: rows[:, j] for j, pq in enumerate(pairs)})
+            _sq_cache.update({pq: rows[:, j] for j, pq in enumerate(keys)})
         return _sq_cache[key]
 
     def _branch_v(st: np.ndarray, desc_nodes) -> np.ndarray:
@@ -3043,7 +3054,10 @@ def device_loss_summary(
                                          i_start=i_q, at_end=at_end,
                                          v_mean=None if states_m is None
                                          else _branch_v(states_m, (from_id, to_id)),
-                                         v_sq=_branch_vsq((from_id, to_id)))
+                                         v_sq=_branch_vsq((from_id, to_id)),
+                                         vo_sq=None if not np.isscalar(V_f_d) or not V_f_d
+                                         else (float(V_f_d), _branch_vsq((from_id, to_id),
+                                                                         float(V_f_d))))
             i_D, i_D_s = br[1], br[2]
             stats = _conduction_stats(v_D, g_D, times, v_q,
                                       g_D_s, branch=br)
