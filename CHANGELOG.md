@@ -98,6 +98,20 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   chatter-gap counts on `boost_pfc_open_loop` (D1/D4 108 -> 112, D2/D3 13 -> 10): over 61
   one-ulp draws their means are unchanged (D1 110.1 -> 110.3, D2 10.9 -> 10.5).
 
+### Fixed (waves 56 and 57, variable step)
+
+- `engine="trbdf2"` (default integrator): a capacitor with both ends in one floating island
+  (an isolated converter's output on a high-value tie) no longer keeps a round-off history
+  current after a gate edge whose femtosecond probe step is committed as a step. Two
+  interleaved flybacks moved an output by up to 2.7e-3 V in one step against `dsed`; now
+  at most 3.1e-6 V over 61 one-ulp value draws (13 of them were above 1e-5 V, now none).
+  The island's re-read probe also tries its longest length last, so a retry no longer
+  stops short of it: three interleaved flybacks at `rtol=1e-6` step at most 3.3e-6 V
+  (was 6.3e-5 V). A half-bridge LLC takes 2.8 % more steps on average (worst of 21 draws
+  +21 %) and its average output error goes from 5.25e-4 to 5.12e-4 V.
+  `integrator="esdirk43"` is unchanged, bit for bit; what stays open is in "trbdf2:
+  floating islands" in `docs/known-limitations.md`.
+
 ### Fixed (waves 52 to 54, variable step)
 
 - `engine="trbdf2"` (default integrator): a diode that turns on across a small capacitor no
