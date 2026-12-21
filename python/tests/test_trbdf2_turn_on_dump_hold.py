@@ -130,18 +130,28 @@ def test_held_diode_loss_average_skips_the_pre_dump_right_limit():
 
 def test_in_loop_recorder_skips_the_pre_dump_right_limit_too():
     # The in-loop Recorder integrates the line between steps from that same pre-dump limit:
-    # p(D1) read +6.2 % above res.avg here; on store_every=50 it took the stored rows, whose
+    # p(D1) read +5.0 % above res.avg here (+6.2 % without the snubber); on store_every=50 it took the stored rows, whose
     # line from a sample inside the dump over a merged interval read 8.4x. It now adds the
     # stored rows' local difference at the dump step to its line: both read res.avg of the
     # run that stores every row (measured 1e-14 apart; a miss is >= 6e-2)
+    # (with an RC snubber on the switch node and a 10 ns step cap: the snubberless node is
+    # ill-posed for trbdf2 and aborts on some ulp draws)
     W = (1e-4, 2e-4)
+
+    def fly():
+        b, fn = _fly_snubberless()
+        b.add_resistor("Rsn", "sw1", "sn1", 100.0)
+        b.add_capacitor("Csn", "sn1", "gnd", 100e-12)
+        return b, fn
+
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        b, fn = _fly_snubberless()
-        ref = p.simulate(b, t_end=2e-4, switch_fn=fn, engine="trbdf2").avg("p(D1)", *W)
+        b, fn = fly()
+        ref = p.simulate(b, t_end=2e-4, switch_fn=fn, engine="trbdf2", dt=1e-8).avg("p(D1)", *W)
         for se in (1, 50):
-            b, fn = _fly_snubberless()
+            b, fn = fly()
             rec = [p.Recorder("w", ["p(D1)", "i(D1)"], keep="none", windows=[W])]
-            r = p.simulate(b, t_end=2e-4, switch_fn=fn, engine="trbdf2", store_every=se, recorders=rec)
+            r = p.simulate(b, t_end=2e-4, switch_fn=fn, engine="trbdf2", dt=1e-8, store_every=se,
+                           recorders=rec)
             got = float(r.recorded["w"].windows["p(D1)"]["avg"][0])
             assert abs(got / ref - 1) < 1e-3, (se, got, ref)
