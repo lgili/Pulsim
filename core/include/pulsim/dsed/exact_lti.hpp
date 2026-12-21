@@ -649,6 +649,7 @@ inline constexpr Real kPadeTheta13 = 5.371920351148152;
         out.y.resize(n);
         return out;
     }
+    out.basis = false;   // no exact step: the projection keeps its own fallback
     out.reason += "; Pade defect = " + detail::fmt_e(out.pade_defect)
                   + " > 1e-10 at ||A*h||_1 <= " + detail::fmt_e(out.norm_A1 * h_max)
                   + ": no exact step for this mode";
