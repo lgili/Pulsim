@@ -36,6 +36,7 @@
 #include <cmath>
 #include <cstdint>
 #include <deque>
+#include <stdexcept>
 
 namespace pulsim::blockchain {
 
@@ -235,7 +236,7 @@ struct MovingAverageFilter {
     }
 };
 
-/// Forward-Euler integrator with output limits + anti-windup.
+/// Backward-Euler integrator (y += gain*x_k*dt), clamped to its output limits (anti-windup).
 struct Integrator {
     Real gain = Real{1};
     Real output_min = -std::numeric_limits<Real>::infinity();
@@ -246,6 +247,9 @@ struct Integrator {
     void reset() noexcept { y = Real{0}; }
 
     [[nodiscard]] Real update(Real x, Real dt) {
+        if (output_min > output_max) {
+            throw std::invalid_argument("Integrator: output_min > output_max");
+        }
         const Real y_trial = y + gain * x * dt;
         y = py_exact::clamp(output_min, output_max, y_trial);
         return y;

@@ -273,6 +273,26 @@ def test_trbdf2_sine_rectifier_turnoffs_commit_at_their_landing(rtol, form, monk
     assert s == pytest.approx(truth, rel=1e-6), (s, truth)
 
 
+
+def test_trbdf2_sine_rectifier_interpolated_turnoff_keeps_its_stage(monkeypatch):
+    """A round-off draw of R2, C, RL (ulps 5, -7, -5: what Linux / Windows rounding gave)
+    lands the turn-off by interpolation 1.09 us after the step's start; the sensitivity was
+    carried over that whole length by explicit Euler and read 1.55e-6 off. The bracket's
+    solved end is now carried by its trapezoidal stage, the sub-floor rest only by Euler."""
+    ulps = iter((5, -7, -5))
+    for meth in ("add_resistor", "add_capacitor"):
+        f = getattr(p.CircuitBuilder, meth)
+        monkeypatch.setattr(p.CircuitBuilder, meth, lambda self, n, a, b_, v, *r, _f=f, **k:
+                            _f(self, n, a, b_, v * (1.0 + next(ulps) * 2.2e-16), *r, **k))
+    f_d = p.CircuitBuilder.add_diode
+    monkeypatch.setattr(p.CircuitBuilder, "add_diode",
+                        lambda self, *a, **k: f_d(self, *a, **{"form": "conductance", **k}))
+    monkeypatch.setitem(ENGINES, "trbdf2", ("trbdf2", dict(rtol=1e-9, atol=1e-12)))
+    r = _run("diode_on_off_sine", "linear", "trbdf2")
+    s = float(r.sens("c", "RL.R")[-1])
+    truth = _truth("diode_on_off_sine", "linear", float(r.sensitivity.times[-1]), "RL.R")
+    assert s == pytest.approx(truth, rel=1e-6), (s, truth)
+
 # The event AT t_end (DECISIONS 16, the reviewer's finding): an event within
 # the time resolution of the run's end, its jump never applied, read the left
 # limit (dv/dD 0.000 against 7.38; dv/dR -6.7e-4 against +4.4e-3). The pwl
@@ -295,6 +315,12 @@ def _end_expected(kind, where, eng):
             STAIRCASE if kind == "duty_edge" else NOT_LOCATED)
     if eng == "esdirk43" and kind == "diode_turn_on":
         return LANDING
+    if eng == "trbdf2" and kind == "diode_turn_on":
+        # the turn-on is bracketed until g_on x overshoot <= atol + rtol max|i|
+        # (1e-13 A here), so it lands at its crossing, tau*1e-11 before t_end, and
+        # the step after it applies the jump: the truth (it landed 1e-4 h late
+        # before and stayed pending at t_end)
+        return None
     return NOT_APPLIED if where == "at_t_end" else None
 
 
@@ -387,3 +413,34 @@ def test_a_moved_turn_off_leaves_the_capacitor_where_it_is():
               - float(np.asarray(_rl_c(1e-2, sens=False, **{kw: x0 - h}).v("o"))[-1])) / (2 * h)
         s = float(r.sens("o", name)[-1])
         assert abs(fd / s - 1) < bound, (name, fd, s)
+
+
+@pytest.mark.parametrize("eng", ["trbdf2", "esdirk43"])
+def test_opt_in_edge_limits_cost_only_the_plain_runs_short_probes(eng):
+    """With ``edge_limits=True`` a Newton circuit's gate edge takes the short probe for
+    its right limit, but not on a sensitivity run: the probe's sensitivity stage reads the
+    factor the short probe would overwrite, so that run withdraws the row (no right limit,
+    as documented). The trajectory is the same bits; the plain run's extra factor traffic
+    is exactly its short probes: one solve and two factorizations each (measured
+    2026-12-12: 1 edge, 6931 vs 6929 on trbdf2, 12181 vs 12179 on esdirk43). By default
+    (off) the counts are equal (the test above)."""
+    name, t_end, _ = KINDS["fixed_gate_edge"]
+    engine, kw = ENGINES[eng]
+    kw = dict(kw, tol_newton_dx=1e-12, tol_newton_res=1e-12, edge_limits=True)
+    runs = []
+    b, sf = _circuit("fixed_gate_edge", "newton")   # one build: the same values both runs
+    for sens in (True, False):
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            runs.append(p.simulate(b, t_end, engine=engine, switch_fn=sf,
+                                   **kw, **({"sensitivities": [name]} if sens else {})))
+    r, r0 = runs
+    assert np.array_equal(np.asarray(r0.times), np.asarray(r.times))
+    assert np.array_equal(np.asarray(r0.states), np.asarray(r.states))
+    k = r0.gate_edge_right_limits - r.gate_edge_right_limits
+    assert r.gate_edge_right_limits == 0 and k >= 1
+    assert r0.stats.n_accept == r.stats.n_accept and r0.stats.n_reject == r.stats.n_reject
+    assert r0.stats.n_solves - r.stats.n_solves == k
+    # a factorisation of the bits last factorised is kept (factor_skips): counted with them
+    nf = [q.stats.n_factorizations + q.newton.factor_skips for q in (r0, r)]
+    assert nf[0] - nf[1] == 2 * k

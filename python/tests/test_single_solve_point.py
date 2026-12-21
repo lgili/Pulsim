@@ -16,8 +16,9 @@ CALL = re.compile(r"cache\.solve(_at|_segment)?\(|solve_with_newton_b_extra\(")
 TAG = re.compile(r"//\s*(solve-point|factor-reuse|solve-exempt: .+)$")
 # the solve-point lines of each engine (fixed: mode_solve 3, event iteration
 # 1 Newton + 3 linear, written out on purpose: DECISIONS 22a; trbdf2: +1 the
-# branch-form linear solve inside the same dispatch, refined at probe steps)
-EXPECTED_SOLVE_POINT = {"run_transient.hpp": 7, "trbdf2_transient.hpp": 6}
+# branch-form linear solve inside the same dispatch, refined at probe steps; +1 the
+# first step's Newton retry from the consistent row 0, inside the same dispatch)
+EXPECTED_SOLVE_POINT = {"run_transient.hpp": 7, "trbdf2_transient.hpp": 7}
 
 
 def test_every_direct_solve_is_tagged():

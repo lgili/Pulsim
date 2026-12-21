@@ -342,6 +342,136 @@ def test_roundoff_heavy_reference_circuit_runs_on_trbdf2(name, kw):
         assert err < 1e-3
 
 
+# ll13 at the reference tolerance with (C_clamp, Cout) moved by (7, -6) or
+# (-7, -7) steps of 2.2e-16 (whatever Rload) aborted at h_min at 1.5 / 21.5 us:
+# the turn-off's first edge probe converged at 3.5e8 V (spacing 6e-8 V against
+# tol_dx 1e-9), and every step after it was a round-off accept at h_min until one
+# was declined. The round-off acceptance fixes (last passing iterate kept, run
+# budget, line search) carry those steps now. Measured over the 34 draws and 300
+# others (2026-12-11): all run; the largest |draw - nominal| at the smooth
+# instants is 1.5e-6 of the signal's range (Lleak_prim, clamp_node; vout 9.8e-7).
+# The bound is ~30x that.
+@pytest.mark.parametrize("draw", [(7, -6, 0), (7, -6, 8), (-7, -7, 0), (-7, -7, -8)])
+def test_ll13_roundoff_draws_run_and_agree_with_nominal(draw, monkeypatch):
+    bench = Path(__file__).resolve().parents[2] / "benchmarks"
+    sys.path.insert(0, str(bench / "tools"))
+    import v1_reader  # noqa: PLC0415
+    rel = "circuits/switching/isolated/ll13_active_clamp_forward.yaml"
+    ts = np.array([n * 4e-6 + o for n in range(12) for o in (1e-6, 3e-6)])
+
+    def run():
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            r = v1_reader.load(bench / rel).run("trbdf2", rtol=1e-8, atol=1e-12)
+        t = np.asarray(r.times)
+        sig = [np.asarray(r.i(k)) for k in ("Lout", "Lm_core", "Lleak_prim", "Lsec")]
+        sig += [np.asarray(r.v(k)) for k in ("vout", "clamp_node")]
+        return [(np.interp(ts, t, y), np.ptp(y)) for y in sig]
+
+    nominal = run()
+    k = dict(zip(("C_clamp", "Cout", "Rload"), draw))
+    for meth in ("add_resistor", "add_capacitor"):
+        orig = getattr(p.CircuitBuilder, meth)
+
+        def scaled(self, *a, _o=orig, **kw):
+            if a[0] in k:
+                a = (*a[:3], a[3] * (1.0 + k[a[0]] * 2.2e-16), *a[4:])
+            return _o(self, *a, **kw)
+        monkeypatch.setattr(p.CircuitBuilder, meth, scaled)
+    for (y, _), (y0, span) in zip(run(), nominal):
+        assert np.max(np.abs(y - y0)) / span < 5e-5
+
+
+# The retake's scale test must not read an UNRELATED source: a first cut took the
+# largest node voltage / source value anywhere, so a 2 MV supply on its own node
+# aborted all 34 draws again, a 2 MA current source (amperes read as volts) too,
+# and a 2 MV 125 kHz PWM half of them, by its instantaneous value. Measured
+# 2026-12-10: 34 of 34 run with each.
+@pytest.mark.parametrize("extra", [
+    "{type: voltage_source, name: Vhv, nodes: [hv, 0], waveform: {type: dc, value: 2.0e6}}",
+    "{type: current_source, name: Ihv, nodes: [0, hv], value: 2.0e6}",
+    "{type: voltage_source, name: Vhv, nodes: [hv, 0], waveform: {type: pwm, v_high: 2.0e6,"
+    " v_low: 0.0, frequency: 125000, duty: 0.5, dead_time: 0.0, phase: 0.0}}",
+])
+def test_ll13_roundoff_draw_runs_beside_an_unrelated_megavolt_source(extra, tmp_path, monkeypatch):
+    bench = Path(__file__).resolve().parents[2] / "benchmarks"
+    sys.path.insert(0, str(bench / "tools"))
+    import v1_reader  # noqa: PLC0415
+    src = bench / "circuits/switching/isolated/ll13_active_clamp_forward.yaml"
+    r_hv = "1e-7" if "current" in extra else "1e6"
+    y = tmp_path / "ll13_hv.yaml"
+    y.write_text(src.read_text().rstrip() + f"\n  - {extra}\n"
+                 f"  - {{type: resistor, name: Rhv, nodes: [hv, 0], value: {r_hv}}}\n")
+    k = {"C_clamp": 7, "Cout": -6, "Rload": 0}
+    for meth in ("add_resistor", "add_capacitor"):
+        orig = getattr(p.CircuitBuilder, meth)
+
+        def scaled(self, *a, _o=orig, **kw):
+            if a[0] in k:
+                a = (*a[:3], a[3] * (1.0 + k[a[0]] * 2.2e-16), *a[4:])
+            return _o(self, *a, **kw)
+        monkeypatch.setattr(p.CircuitBuilder, meth, scaled)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = v1_reader.load(y).run("trbdf2", rtol=1e-8, atol=1e-12)
+    assert r.times[-1] == pytest.approx(50e-6)
+
+
+# The nominal run those draws are compared with, against engine='pwl' at dt = 1 ns at
+# the same instants: measured 2026-12-10 at most 2.4e-6 of range (clamp_node; 3.1.0
+# 2.6e-6), 1.3e-6 / 1.1e-6 / 9.6e-7 on Lleak_prim / vout / Lout. The bound is ~8x.
+def test_ll13_reference_tolerance_nominal_agrees_with_pwl():
+    bench = Path(__file__).resolve().parents[2] / "benchmarks"
+    sys.path.insert(0, str(bench / "tools"))
+    import v1_reader  # noqa: PLC0415
+    case = v1_reader.load(bench / "circuits/switching/isolated/ll13_active_clamp_forward.yaml")
+    ts = np.array([n * 4e-6 + o for n in range(12) for o in (1e-6, 3e-6)])
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = case.run("trbdf2", rtol=1e-8, atol=1e-12)
+        ref = case.run("pwl", dt=1e-9)
+    t, tr = np.asarray(r.times), np.asarray(ref.times)
+    for get in ([lambda x, k=k: np.asarray(x.i(k)) for k in ("Lout", "Lm_core", "Lleak_prim", "Lsec")]
+                + [lambda x, k=k: np.asarray(x.v(k)) for k in ("vout", "clamp_node")]):
+        y = get(ref)
+        assert np.max(np.abs(np.interp(ts, t, get(r)) - np.interp(ts, tr, y))) / np.ptp(y) < 2e-5
+
+
+# A 1.2 MV buck (ideal-ish vcswitch, Shockley freewheel diode, 1 mH, 1 uF, 1 kOhm,
+# zero start): its nodes sit past Newton's fixed-point allowance (4 eps |v| > 1e-9)
+# because of the supply, not an edge. A probe retake keyed on that allowance must
+# not take its probes (a cut of the ll13 fix did: I(L1) 2.2e-7 -> 1.07e-5 of range
+# against pwl, every row moved). Measured 2026-12-10: I(L1) 2.24e-7,
+# V(out) 6.89e-7 of range (bit-identical to 3.1.0); the bound is ~3x the larger.
+def test_megavolt_buck_trbdf2_agrees_with_pwl(tmp_path):
+    bench = Path(__file__).resolve().parents[2] / "benchmarks"
+    sys.path.insert(0, str(bench / "tools"))
+    import v1_reader  # noqa: PLC0415
+    y = tmp_path / "hv.yaml"
+    y.write_text("""schema: pulsim-v1
+version: 1
+benchmark: {id: hv, validation: {type: none}}
+simulation: {tstart: 0.0, tstop: 40e-6, dt: 0.05e-6, uic: true}
+components:
+  - {type: voltage_source, name: Vin, nodes: [vin, 0], waveform: {type: dc, value: 1.2e6}}
+  - {type: vcswitch, name: S1, nodes: [ctrl, vin, sw], v_threshold: 6.0, ron: 0.02, roff: 1e7}
+  - {type: diode, name: Df, nodes: [0, sw], is: 1e-12, n: 1.2}
+  - {type: inductor, name: L1, nodes: [sw, out], value: 1m}
+  - {type: capacitor, name: Co, nodes: [out, 0], value: 1u}
+  - {type: resistor, name: Ro, nodes: [out, 0], value: 1k}
+  - {type: voltage_source, name: Vg, nodes: [ctrl, 0], waveform: {type: pwm, v_high: 12.0, v_low: 0.0, frequency: 250000, duty: 0.4, dead_time: 0.0, phase: 0.0}}
+""")
+    case = v1_reader.load(y)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = case.run("trbdf2")
+        ref = case.run("pwl", dt=5e-10)
+    t, tr = np.asarray(r.times), np.asarray(ref.times)
+    for get in (lambda x: np.asarray(x.i("L1")), lambda x: np.asarray(x.v("out"))):
+        yr = get(ref)
+        assert np.max(np.abs(np.interp(tr, t, get(r)) - yr)) / np.ptp(yr) < 2e-6
+
+
 # ------------- case A at a tight tolerance: the chatter floor (gate-edge line) --
 # Closed form 62.8335 uJ (it leaves out the load current's cross term in Sh
 # during the transient, 10 A x the excess drop: a 1-D ODE of the same circuit,
@@ -394,3 +524,37 @@ def test_hard_turn_on_reports_no_missed_commutation(rtol):
         warnings.simplefilter("always")
         p.simulate(b, t_end=2.2 / FSW, switch_fn=fn, engine="trbdf2", **kw)
     assert not [x for x in w if "missed commutation" in str(x.message)]
+
+
+# A 20 V boost (1e7 Ohm off-switch) whose turn-off drives 2 A into a 10 kOhm
+# Shockley clamp: a 20 kV spike, at `tol_newton_dx=1e-13` past the node spacing
+# that test can see. Its converged edge probes are kept as in 3.1.0; a retake of
+# "converged by chance" probes (dropped) lost the spike row: I(L1) 1.0e-5 -> 4.3e-4
+# of range at rtol 1e-8 over 60 us. Measured 2026-12-11 over 25 us against pwl at
+# dt = 5e-11: I(L1) 2.20e-5 (3.1.0 the same); the bound is ~4.5x.
+def test_clamp_spike_at_tight_newton_tolerance_keeps_its_probe(tmp_path):
+    bench = Path(__file__).resolve().parents[2] / "benchmarks"
+    sys.path.insert(0, str(bench / "tools"))
+    import v1_reader  # noqa: PLC0415
+    y = tmp_path / "q2.yaml"
+    y.write_text("""schema: pulsim-v1
+version: 1
+benchmark: {id: q, validation: {type: none}}
+simulation: {tstart: 0.0, tstop: 25e-6, dt: 0.05e-6, uic: true}
+components:
+  - {type: voltage_source, name: Vin, nodes: [vin, 0], waveform: {type: dc, value: 20.0}}
+  - {type: inductor, name: L1, nodes: [vin, drain], value: 20u}
+  - {type: vcswitch, name: S1, nodes: [ctrl, drain, 0], v_threshold: 6.0, ron: 0.02, roff: 1e7}
+  - {type: voltage_source, name: Vg, nodes: [ctrl, 0], waveform: {type: pwm, v_high: 12.0, v_low: 0.0, frequency: 50000, duty: 0.1, dead_time: 0.0, phase: 0.0}}
+  - {type: diode, name: Dc, nodes: [drain, cl], is: 1e-12, n: 1.2}
+  - {type: resistor, name: Rs, nodes: [cl, 0], value: 1e4}
+""")
+    case = v1_reader.load(y)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = case.run("trbdf2", rtol=1e-8, tol_newton_dx=1e-13)
+        ref = case.run("pwl", dt=5e-11)
+    yr = np.asarray(ref.i("L1"))
+    err = np.max(np.abs(np.interp(np.asarray(ref.times), np.asarray(r.times),
+                                  np.asarray(r.i("L1"))) - yr)) / np.ptp(yr)
+    assert err < 1e-4, err

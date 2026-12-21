@@ -5,6 +5,22 @@
 # A key `a+b+c` bounds the sum of those counters (a cell whose split between them is a
 # round-off draw); `--freeze` keeps such a key and its bound.
 # Re-freeze with `benchmarks/tools/counters.py --freeze`; review the diff.
+# newton.*: Newton factorisation work of the Newton cells (frozen 2026-12-18, speed plan item 4):
+# full factorisations, full + partial (refactor work: a kept factor lowers it), and all three
+# (= Newton iterations). factor_skips / partial_refactors alone are never bounded: more is better.
+# The split between a full factorisation and a kept factor is a round-off draw (a skip needs
+# J's bits to repeat): over fuzz seeds 0..60 (ulp-perturbed values, macOS) factorizations
+# spread 26-27 / 51-52 (shockley_op pwl / trbdf2), 3825-3858 / 4020-4041 (saturable_rl),
+# 7749-7775 / 6564-6581 (buck_mosfet_nonlinear); iterations did not move (128 / 2055,
+# 4112 / 4086, 9499 / 7851). Frozen = ceil(1.01 x the largest draw). Losing the skips would
+# read +102 / +2004, +270 / +50, +1747 / +1284 factorisations: above every bound but
+# saturable_rl trbdf2's (its skips are 1 % of its iterations).
+# A key `min:a` is a lower bound (a counter that must stay at least that); a frozen key whose
+# counter the run no longer reports fails the gate (it never reads 0).
+# rectifier_ladder51 (156 unknowns, above the 32 where partial refactors turn on; added
+# 2026-12-18): newton.factorizations frozen = ceil(1.01 x the largest of fuzz seeds 0..60),
+# draws 4-4 (pwl) / 470-470 (trbdf2), partial refactors 1289-1297 / 5847-5893 (losing them would
+# read ~1300 / ~6350 full factorisations); min:newton.partial_refactors = 1 (0 = the partial refactor is lost).
 # pwl event_builds / event_hits are 0 on main (2.x defaults): the restart rule's event
 # factor cache is used only with the rule on, a decided default of this release; the
 # values below are measured under it (re-checked 2026-12-02, equal or lower).
@@ -195,6 +211,9 @@ counters:
       n_dt_retries: 0
       n_event_iterations: 0
       n_commutations: 0
+      newton.factorizations: 28
+      newton.factorizations+newton.partial_refactors: 28
+      newton.factorizations+newton.factor_skips+newton.partial_refactors: 130
     trbdf2:
       n_accept: 1003
       n_reject: 0
@@ -204,6 +223,9 @@ counters:
       n_diode_events: 0
       n_chatter_breaks: 0
       n_forced_accepts: 0
+      newton.factorizations: 53
+      newton.factorizations+newton.partial_refactors: 53
+      newton.factorizations+newton.factor_skips+newton.partial_refactors: 2076
     dsed:
       refused: UnsupportedError
   saturable_rl:
@@ -221,6 +243,9 @@ counters:
       n_dt_retries: 0
       n_event_iterations: 0
       n_commutations: 0
+      newton.factorizations: 3897
+      newton.factorizations+newton.partial_refactors: 3897
+      newton.factorizations+newton.factor_skips+newton.partial_refactors: 4154
     trbdf2:
       n_accept: 1004
       n_reject: 0
@@ -230,6 +255,18 @@ counters:
       n_diode_events: 0
       n_chatter_breaks: 0
       n_forced_accepts: 0
+      newton.factorizations: 4082
+      newton.factorizations+newton.partial_refactors: 4082
+      newton.factorizations+newton.factor_skips+newton.partial_refactors: 4127
+    dsed:
+      refused: UnsupportedError
+  rectifier_ladder51:
+    pwl:
+      newton.factorizations: 5
+      min:newton.partial_refactors: 1
+    trbdf2:
+      newton.factorizations: 475
+      min:newton.partial_refactors: 1
     dsed:
       refused: UnsupportedError
   half_bridge_inverter:
@@ -317,6 +354,9 @@ counters:
       n_dt_retries: 0
       n_event_iterations: 79
       n_commutations: 79
+      newton.factorizations: 7853
+      newton.factorizations+newton.partial_refactors: 7853
+      newton.factorizations+newton.factor_skips+newton.partial_refactors: 9594
     trbdf2:
       n_accept: 1077
       n_reject: 12
@@ -326,6 +366,9 @@ counters:
       n_diode_events: 79
       n_chatter_breaks: 0
       n_forced_accepts: 0
+      newton.factorizations: 6647
+      newton.factorizations+newton.partial_refactors: 6647
+      newton.factorizations+newton.factor_skips+newton.partial_refactors: 7930
     dsed:
       refused: UnsupportedError
   flyback_converter:
@@ -387,9 +430,16 @@ counters:
       n_event_iterations: 11
       n_commutations: 38
     trbdf2:
-      n_accept: 1144
-      n_reject: 20
-      n_solves: 2522
+      # Refrozen 2026-12-11 from 1144 / 20 / 2522 (coordinator decision under the owner's
+      # delegation of 2026-12-10, to be confirmed at the merge of PR #162): the stage-point
+      # interpolation test (update-trbdf2-commutation-resolution, interp_tol = 1e-3, on by
+      # default) rejects steps whose diode currents bend inside the step. Cost here: +9.5 %
+      # accepted steps, +9.3 % solves. What it buys: the source current is 12x closer to a
+      # fine run (1.76e-3 -> 1.41e-4 of its span, measured on 4a450f78); interp_tol = 0
+      # reads 1144 / 20 / 2522 again.
+      n_accept: 1253
+      n_reject: 39
+      n_solves: 2756
       n_newton_retries: 0
       n_gate_events: 0
       n_diode_events: 19

@@ -64,8 +64,17 @@ def test_the_vsi_with_six_junctions_runs_at_tight_tolerance():
     b, fn, names = _vsi_case()
     r = _sim(b, 2.03e-3, fn, rtol=1e-9)        # aborted at 20 µs before
     s = r.stats
-    assert s.n_accept <= 26_000, s.n_accept       # 12 160 on the branch, 12 618 on 14n (2x margin)
-    assert s.n_reject <= 400, s.n_reject          # 172
+    # accepted steps 12 564 .. 12 594 over 61 round-off draws (fuzz plug seeds 0..60); 2x margin
+    assert s.n_accept <= 26_000, s.n_accept
+    # Rejects 86 .. 118 over the same 61 draws (one cluster), all of them the error
+    # estimate's and the diode landings': the stage-point interpolation test no longer reads
+    # the junction networks' currents (they carry the heat of the step before as a power
+    # over this one, E/h, and each edge's impulse). It read them before and rejected 350 ..
+    # 440 or 810 .. 950 steps, decided at round-off (a jump stand-down at 6 or at 52-55
+    # edges): 951 on the Windows CI against a 764 bound between the clusters (review
+    # 2026-12-11p). The junction temperatures at 2.03 ms read within 5.2e-6 K of a run
+    # capped at 50 ns (4.7e-6 K with those rejects). Bound 2x the largest measured, 118.
+    assert s.n_reject <= 236, s.n_reject
     assert s.n_forced_accepts <= 3, s.n_forced_accepts   # 1 (the start)
     for k in range(len(names)):
         assert np.asarray(r.v(f"tj{k}")).max() > T_AMB + 1.0, k

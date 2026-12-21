@@ -121,6 +121,31 @@ inline pulsim::pwl::NonlinearRefreshFn transient_refresh(
     return pulsim::sim::transient_refresh(graph, pool, enable, engine);
 }
 
+/// remove-2x-legacy-paths 1.2: a DeprecationWarning for a name 4.0 removes,
+/// attributed to the Python caller (stacklevel 1). Under `-W error` the
+/// warning is the exception: PyErr_WarnEx has set it, so rethrow it.
+/// The block of a 2.0 SolverSnapshot view, by the view's name.
+inline pulsim::device::StateBlock legacy_view_block(const std::string& name) {
+    using pulsim::device::StateBlock;
+    static const std::pair<const char*, StateBlock> k[] = {
+        {"history", StateBlock::LinearCompanion},
+        {"saturable_history", StateBlock::SaturableInductor},
+        {"coss_history", StateBlock::NonlinearCapacitor},
+        {"lauritzen_history", StateBlock::LauritzenDiode},
+        {"igbt_tail_history", StateBlock::IgbtTail},
+        {"pmsm_history", StateBlock::PmsmMna}};
+    for (const auto& [n, b] : k) {
+        if (name == n) return b;
+    }
+    throw py::value_error("SolverSnapshot: no 2.0 view named " + name);
+}
+
+inline void warn_removed_in_4_0(const char* msg) {
+    if (PyErr_WarnEx(PyExc_DeprecationWarning, msg, 1) != 0) {
+        throw py::error_already_set();
+    }
+}
+
 void init_module(py::module_& m) {
     m.doc() = "Pulsim kernel — PWL state-space cache, "
               "trapezoidal companion, Newton, and the "
@@ -2016,16 +2041,21 @@ void init_module(py::module_& m) {
                  std::optional<bool> reverse_blocking,
                  double V_th, std::string_view form) -> builder::CircuitBuilder& {
                   // add-pwl-igbt-and-thyristor stage 1: the default stays
-                  // the bidirectional switch for one release, with a
-                  // warning (a knee implies reverse blocking).
+                  // the bidirectional switch through 3.x, with a warning
+                  // (a knee implies reverse blocking); it flips in 4.0
+                  // (decided 2026-12-10, remove-2x-legacy-paths).
                   if (!reverse_blocking && V_ce0 == 0.0) {
                       if (PyErr_WarnEx(PyExc_FutureWarning, std::format(
                               "add_igbt(\"{}\"): reverse_blocking is not "
                               "given; it defaults to False (a switch that "
-                              "conducts both ways) in this release and to "
-                              "True in the next. Pass reverse_blocking=True "
+                              "conducts both ways) in every 3.x release and "
+                              "to True from 4.0. Pass reverse_blocking=True "
                               "(the IGBT) or False (the old device).",
-                              name).c_str(), 1) != 0) {
+                              name).c_str(),
+                              // stacklevel 2: pulsim.CircuitBuilder calls every
+                              // add_* through _circuit_ir's Parameter wrapper,
+                              // one Python frame between this and the caller
+                              2) != 0) {
                           throw py::error_already_set();
                       }
                   }
@@ -3620,7 +3650,23 @@ void init_module(py::module_& m) {
                       "devices, from -> to (the sign of i(device)); NaN where "
                       "KCL at its terminals does not decide it; empty when the "
                       "engine attributes none. res.avg / res.integral and "
-                      "device_loss_summary add it to i(device).");
+                      "device_loss_summary add it to i(device).")
+        .def_readonly("area_nodes", &ReinitRecord::area_nodes,
+                      "The nodes an inductor cut's impulse puts volt-seconds on "
+                      "(see areas); a node left out holds none.")
+        .def_readonly("areas", &ReinitRecord::areas,
+                      "The impulse's volt-seconds [V*s] at each of area_nodes "
+                      "(NaN where the instant's network does not decide it). "
+                      "res.avg / res.integral add it to v(node).")
+        .def_readonly("energy_devices", &ReinitRecord::energy_devices,
+                      "The switches / diodes that took a share of dW (see energies).")
+        .def_readonly("energies", &ReinitRecord::energies,
+                      "engine='dsed': each of energy_devices' share of dW [J], from its "
+                      "law over the collapsed transient (closed form); dW minus their "
+                      "sum is booked to the cause. Empty: dW is the cause's alone "
+                      "(pulsim.losses.impulse_losses); empty with energy_devices set: a "
+                      "diode's law breaks inside the collapse, the split is not exact "
+                      "and dW is booked whole to the cause.");
 
     py::class_<CommutationEvent>(m, "CommutationEvent",
         "Sub-step commutation timing event (V2.2 + V3).")
@@ -3639,9 +3685,24 @@ void init_module(py::module_& m) {
         .def_readonly("analyses", &solver::NewtonCounters::analyses)
         .def_readonly("factorizations",
                       &solver::NewtonCounters::factorizations)
+        .def_readonly("factor_skips", &solver::NewtonCounters::factor_skips,
+            "Newton factorisations skipped because the Jacobian was bit for bit "
+            "the last factorised one (its factor is reused; results unchanged).")
         .def_readonly("partial_refactors",
                       &solver::NewtonCounters::partial_refactors)
         .def_readonly("lm_attempts", &solver::NewtonCounters::lm_attempts)
+        .def_readonly("lm_floor_accepts", &solver::NewtonCounters::lm_floor_accepts,
+            "LM solves accepted with the residual under tol_newton_res but the "
+            "last step not under tol_newton_dx (no improving step, or a stalled "
+            "run of plain finishing steps) whose retake as a plain Newton solve "
+            "from the solve's start also failed. simulate() warns when > 0. "
+            "No known circuit reaches it since the retake was added (0 on the 113 "
+            "pwl references with LM); kept so such a solve is never accepted silently.")
+        .def_readonly("lm_plain_retakes", &solver::NewtonCounters::lm_plain_retakes,
+            "Requested-LM (enable_newton_lm) solves that spent their iteration "
+            "budget damped and that a plain Newton retake from the solve's start "
+            "finished instead (ll16_ac_dc_flyback: the damped solve left 5.5e5 A "
+            "at the drain). 0: LM finished every solve it was asked for.")
         .def_property_readonly("iterations_per_solve",
             [](const solver::NewtonCounters& c) {
                 return py::array_t<std::uint16_t>(
@@ -3692,6 +3753,7 @@ void init_module(py::module_& m) {
         PULSIM_RUNSTAT(n_gate_events) PULSIM_RUNSTAT(n_state_events)
         PULSIM_RUNSTAT(n_mode_events) PULSIM_RUNSTAT(n_ctrl_ticks)
         PULSIM_RUNSTAT(n_newton_iterations) PULSIM_RUNSTAT(n_newton_retries)
+        PULSIM_RUNSTAT(n_newton_start_retries)
         PULSIM_RUNSTAT(n_forced_accepts) PULSIM_RUNSTAT(n_chatter_breaks)
         PULSIM_RUNSTAT(n_gate_undersampled) PULSIM_RUNSTAT(n_rk45_steps)
         PULSIM_RUNSTAT(n_bdf2_steps) PULSIM_RUNSTAT(n_exact_steps)
@@ -4189,6 +4251,40 @@ void init_module(py::module_& m) {
             "the line before it held at its start), its row and mask. None: "
             "no event-limit record (the fixed engine without the restart "
             "rule); empty: no restart step.")
+        .def_property_readonly("interval_means",
+            [](const py::object& self) -> py::object {
+                const auto& r = self.cast<const SimulationResult&>();
+                // the exact engine computes its means on this first read (wave 28)
+                if (r.interval_mean_t0.empty() && py::hasattr(self, "_interval_means_lazy")) {
+                    // dropped only after the fill succeeds: a failed or concurrent
+                    // first read must not leave every later read on the chord
+                    self.attr("_interval_means_lazy")(self);
+                    if (py::hasattr(self, "_interval_means_lazy"))
+                        py::delattr(self, "_interval_means_lazy");
+                }
+                const auto m = static_cast<py::ssize_t>(r.interval_mean_t0.size());
+                if (m == 0) return py::none();
+                const auto w = static_cast<py::ssize_t>(r.interval_mean_states.size()) / m;
+                if (r.interval_mean_t1.size() != r.interval_mean_t0.size() ||
+                    r.interval_mean_states.size() != static_cast<std::size_t>(m * w))
+                    throw std::logic_error("SimulationResult.interval_means: row size");
+                py::array_t<double> t0(m), t1(m);
+                py::array_t<double> st(std::vector<py::ssize_t>{m, w});
+                std::copy_n(r.interval_mean_t0.data(), m, t0.mutable_data());
+                std::copy_n(r.interval_mean_t1.data(), m, t1.mutable_data());
+                std::copy_n(r.interval_mean_states.data(), m * w, st.mutable_data());
+                py::dict d;
+                d["t0"] = t0;
+                d["t1"] = t1;
+                d["states"] = st;
+                return std::move(d);
+            },
+            "Time means of the trajectory between two stored rows where the "
+            "engine knows more than their chord: dict of arrays 't0', 't1' "
+            "(two adjacent sample times) and 'states' (the mean state row "
+            "over [t0, t1]). esdirk43: its stage quadrature; engine='exact': "
+            "its closed form, computed on this first read. res.avg / "
+            "res.integral take them. None: the run stores none.")
         .def_property_readonly("switch_states_unsolved",
             [](const SimulationResult& r) -> py::object {
                 if (!r.switch_states_complete()) {
@@ -4212,6 +4308,24 @@ void init_module(py::module_& m) {
             "summaries read that row with the first solve's mask). A "
             "resume_from sample 0 carries the bits of the solve that "
             "produced it and is not flagged. None without a record.")
+        .def_property_readonly("probe_rows",
+            [](const SimulationResult& r) {
+                const auto n = static_cast<py::ssize_t>(r.times.size());
+                py::array_t<bool> out(n);
+                auto* ptr = out.mutable_data();
+                std::fill(ptr, ptr + n, false);
+                for (const Size k : r.probe_rows) {
+                    if (static_cast<py::ssize_t>(k) < n) ptr[k] = true;
+                }
+                return out;
+            },
+            "Per-sample bool: True where states[k] is no step's end, a probe row "
+            "stored just after an event (trbdf2 / esdirk43: the post-edge and "
+            "post-event rows, a probe's state a femtosecond-to-nanosecond probe "
+            "after the event row). The step after it starts from the event's row "
+            "at its right limit (right_limit_index), not from this row. False on "
+            "every row of the pwl and dsed engines. pulsim.with_event_limits(res) "
+            "carries it, with False on the rows it inserts.")
         .def_property_readonly("switch_states_bytes",
             [](const SimulationResult& r) {
                 return r.switch_state_bits.size() +
@@ -4259,6 +4373,11 @@ void init_module(py::module_& m) {
                        "ground only by resistors whose common-mode "
                        "voltage the engine found and did not correct "
                        "(simulate() warns once per run).")
+        .def_readonly("store_every", &SimulationResult::store_every,
+                       "engine='pwl': the run's store_every (1: every step "
+                       "stored). Reading a stored-row integral (res.avg, "
+                       "rms, integral, minmax, device_loss_summary) of a "
+                       "decimated pwl run is refused: it would alias.")
         .def_readonly("n_restart_steps", &SimulationResult::n_restart_steps,
                        "Steps taken as SDIRK(2,2) restart steps "
                        "(discontinuity_restart). 0 with the rule off.")
@@ -4370,6 +4489,14 @@ void init_module(py::module_& m) {
                     rr.sample = d["sample"].cast<long>();
                     if (d.contains("cause")) rr.cause = d["cause"].cast<std::string>();
                     if (d.contains("charges")) rr.charges = d["charges"].cast<std::vector<Real>>();
+                    if (d.contains("areas")) {
+                        rr.area_nodes = d["area_nodes"].cast<std::vector<std::string>>();
+                        rr.areas = d["areas"].cast<std::vector<Real>>();
+                    }
+                    if (d.contains("energies")) {
+                        rr.energy_devices = d["energy_devices"].cast<std::vector<std::string>>();
+                        rr.energies = d["energies"].cast<std::vector<Real>>();
+                    }
                     r.reinit_records.push_back(std::move(rr));
                 }
             },
@@ -4377,6 +4504,22 @@ void init_module(py::module_& m) {
             "reinit_records"_a = py::list(),
             "Adapter use only: fill an empty result from arrays (times, "
             "states, the per-sample mask, re-initialisation dicts).")
+        .def("_set_interval_means",
+            [](SimulationResult& r,
+               py::array_t<Real, py::array::c_style | py::array::forcecast> t0,
+               py::array_t<Real, py::array::c_style | py::array::forcecast> t1,
+               py::array_t<Real, py::array::c_style | py::array::forcecast> st) {
+                if (t0.ndim() != 1 || t1.ndim() != 1 || st.ndim() != 2
+                    || t1.shape(0) != t0.shape(0) || st.shape(0) != t0.shape(0)) {
+                    throw std::invalid_argument(
+                        "_set_interval_means: t0, t1 1-D and states 2-D, one row each");
+                }
+                r.interval_mean_t0.assign(t0.data(), t0.data() + t0.shape(0));
+                r.interval_mean_t1.assign(t1.data(), t1.data() + t1.shape(0));
+                r.interval_mean_states.assign(st.data(), st.data() + st.size());
+            },
+            "t0"_a, "t1"_a, "states"_a,
+            "Adapter use only: the interval means (see interval_means).")
         .def("_set_run_info",
             [](SimulationResult& r, const std::string& engine, record::GridKind grid,
                const py::dict& d) {
@@ -4399,6 +4542,7 @@ void init_module(py::module_& m) {
                     {"n_ctrl_ticks", &record::RunStats::n_ctrl_ticks},
                     {"n_newton_iterations", &record::RunStats::n_newton_iterations},
                     {"n_newton_retries", &record::RunStats::n_newton_retries},
+                    {"n_newton_start_retries", &record::RunStats::n_newton_start_retries},
                     {"n_forced_accepts", &record::RunStats::n_forced_accepts},
                     {"n_chatter_breaks", &record::RunStats::n_chatter_breaks},
                     {"n_gate_undersampled", &record::RunStats::n_gate_undersampled},
@@ -4850,8 +4994,17 @@ void init_module(py::module_& m) {
         "construction (HS and LS are never both ON). Other "
         "switch bits stay OFF.");
 
+    const auto spwm_carrier = [](const std::string& c) {
+        if (c == "sawtooth") return sources::Carrier::Sawtooth;
+        if (c == "triangle") return sources::Carrier::Triangle;
+        throw py::value_error("carrier must be 'sawtooth' or 'triangle', got '" + c + "'");
+    };
     m.def("make_spwm_pair_fn",
-        &sources::make_spwm_pair_fn,
+        [spwm_carrier](Real fc, Real fm, Real M, Size hs, Size ls, Size n, Real td,
+                       Real cph, Real mph, const std::string& carrier) {
+            return sources::make_spwm_pair_fn(fc, fm, M, hs, ls, n, td, cph, mph,
+                                              spwm_carrier(carrier));
+        },
         py::arg("carrier_frequency"),
         py::arg("modulation_frequency"),
         py::arg("modulation_index"),
@@ -4859,12 +5012,17 @@ void init_module(py::module_& m) {
         py::arg("num_switches"), py::arg("dead_time"),
         py::arg("carrier_phase") = 0.0,
         py::arg("modulation_phase") = 0.0,
+        py::kw_only(), py::arg("carrier") = "sawtooth",
         "Build a SwitchSchedule driving a HS/LS half-"
         "bridge with naturally-sampled SPWM: instantaneous "
         "duty = 0.5 + 0.5·M·sin(2π·f_mod·t + φ_mod). "
-        "Symmetric `dead_time` is inserted at each "
-        "commutation; shoot-through is impossible by "
-        "construction.");
+        "carrier='sawtooth' (default): trailing-edge "
+        "modulation, the outgoing switch turns off "
+        "`dead_time` early (HS on for u < duty - d, LS on "
+        "for duty <= u < 1 - d). carrier='triangle': "
+        "centre-aligned, HS nominally on for |u - 1/2| < "
+        "duty/2, `dead_time` carved half each side of both "
+        "edges. Shoot-through is impossible by construction.");
 
     // ---- 3-phase VSI helper (Layer 2 V8) ---------------------------------
     py::class_<sources::ThreePhaseLegIndices>(m,
@@ -4960,7 +5118,11 @@ void init_module(py::module_& m) {
         "LLC converters.");
 
     m.def("make_three_phase_spwm_fn",
-        &sources::make_three_phase_spwm_fn,
+        [spwm_carrier](Real fc, Real fm, Real M, const sources::ThreePhaseLegIndices& legs,
+                       Size n, Real td, Real mph, Real cph, const std::string& carrier) {
+            return sources::make_three_phase_spwm_fn(fc, fm, M, legs, n, td, mph, cph,
+                                                     spwm_carrier(carrier));
+        },
         py::arg("carrier_frequency"),
         py::arg("modulation_frequency"),
         py::arg("modulation_index"),
@@ -4969,10 +5131,15 @@ void init_module(py::module_& m) {
         py::arg("dead_time"),
         py::arg("modulation_phase") = 0.0,
         py::arg("carrier_phase") = 0.0,
+        py::kw_only(), py::arg("carrier") = "sawtooth",
         "Build a SwitchSchedule driving a 3-phase 2-level "
         "VSI with SPWM: common carrier, sine modulation "
         "references at 0°/-120°/-240° on legs A/B/C, "
-        "symmetric dead-time. Shoot-through prevented on "
+        "dead time on every commutation. carrier as in "
+        "make_spwm_pair_fn: 'sawtooth' (default, trailing-"
+        "edge; its low/high freewheel-diode split is about "
+        "1.08 on an R-L load) or 'triangle' (centre-aligned, "
+        "split about 1.00). Shoot-through prevented on "
         "every leg by construction.");
 
     // Note on `nl_refresh`: pybind11's std::function adapter
@@ -5106,58 +5273,107 @@ void init_module(py::module_& m) {
             "``switch_states_unsolved``.")
         .def_property("history",
             [](const SolverSnapshot& s) {
+                warn_removed_in_4_0(
+                    "SolverSnapshot.history is deprecated and removed in 4.0 with the "
+                    "Pulsim 2.0 snapshot layout: read dev_state by dev_layout.");
                 return s.view(device::StateBlock::LinearCompanion);
             },
             [](SolverSnapshot& s, std::vector<Real> v) {
+                warn_removed_in_4_0(
+                    "SolverSnapshot.history is deprecated and removed in 4.0 with the "
+                    "Pulsim 2.0 snapshot layout: write dev_state by dev_layout.");
                 s.set_view(device::StateBlock::LinearCompanion, std::move(v));
             },
             "Deprecated view of one block of ``dev_state`` (the 2.0 field). "
             "Writing it turns the snapshot into a 2.0-style payload.")
         .def_property("saturable_history",
             [](const SolverSnapshot& s) {
+                warn_removed_in_4_0(
+                    "SolverSnapshot.saturable_history is deprecated and removed in 4.0 with the "
+                    "Pulsim 2.0 snapshot layout: read dev_state by dev_layout.");
                 return s.view(device::StateBlock::SaturableInductor);
             },
             [](SolverSnapshot& s, std::vector<Real> v) {
+                warn_removed_in_4_0(
+                    "SolverSnapshot.saturable_history is deprecated and removed in 4.0 with the "
+                    "Pulsim 2.0 snapshot layout: write dev_state by dev_layout.");
                 s.set_view(device::StateBlock::SaturableInductor, std::move(v));
             },
             "Deprecated view of one block of ``dev_state`` (the 2.0 field). "
             "Writing it turns the snapshot into a 2.0-style payload.")
         .def_property("coss_history",
             [](const SolverSnapshot& s) {
+                warn_removed_in_4_0(
+                    "SolverSnapshot.coss_history is deprecated and removed in 4.0 with the "
+                    "Pulsim 2.0 snapshot layout: read dev_state by dev_layout.");
                 return s.view(device::StateBlock::NonlinearCapacitor);
             },
             [](SolverSnapshot& s, std::vector<Real> v) {
+                warn_removed_in_4_0(
+                    "SolverSnapshot.coss_history is deprecated and removed in 4.0 with the "
+                    "Pulsim 2.0 snapshot layout: write dev_state by dev_layout.");
                 s.set_view(device::StateBlock::NonlinearCapacitor, std::move(v));
             },
             "Deprecated view of one block of ``dev_state`` (the 2.0 field). "
             "Writing it turns the snapshot into a 2.0-style payload.")
         .def_property("lauritzen_history",
             [](const SolverSnapshot& s) {
+                warn_removed_in_4_0(
+                    "SolverSnapshot.lauritzen_history is deprecated and removed in 4.0 with the "
+                    "Pulsim 2.0 snapshot layout: read dev_state by dev_layout.");
                 return s.view(device::StateBlock::LauritzenDiode);
             },
             [](SolverSnapshot& s, std::vector<Real> v) {
+                warn_removed_in_4_0(
+                    "SolverSnapshot.lauritzen_history is deprecated and removed in 4.0 with the "
+                    "Pulsim 2.0 snapshot layout: write dev_state by dev_layout.");
                 s.set_view(device::StateBlock::LauritzenDiode, std::move(v));
             },
             "Deprecated view of one block of ``dev_state`` (the 2.0 field). "
             "Writing it turns the snapshot into a 2.0-style payload.")
         .def_property("igbt_tail_history",
             [](const SolverSnapshot& s) {
+                warn_removed_in_4_0(
+                    "SolverSnapshot.igbt_tail_history is deprecated and removed in 4.0 with the "
+                    "Pulsim 2.0 snapshot layout: read dev_state by dev_layout.");
                 return s.view(device::StateBlock::IgbtTail);
             },
             [](SolverSnapshot& s, std::vector<Real> v) {
+                warn_removed_in_4_0(
+                    "SolverSnapshot.igbt_tail_history is deprecated and removed in 4.0 with the "
+                    "Pulsim 2.0 snapshot layout: write dev_state by dev_layout.");
                 s.set_view(device::StateBlock::IgbtTail, std::move(v));
             },
             "Deprecated view of one block of ``dev_state`` (the 2.0 field). "
             "Writing it turns the snapshot into a 2.0-style payload.")
         .def_property("pmsm_history",
             [](const SolverSnapshot& s) {
+                warn_removed_in_4_0(
+                    "SolverSnapshot.pmsm_history is deprecated and removed in 4.0 with the "
+                    "Pulsim 2.0 snapshot layout: read dev_state by dev_layout.");
                 return s.view(device::StateBlock::PmsmMna);
             },
             [](SolverSnapshot& s, std::vector<Real> v) {
+                warn_removed_in_4_0(
+                    "SolverSnapshot.pmsm_history is deprecated and removed in 4.0 with the "
+                    "Pulsim 2.0 snapshot layout: write dev_state by dev_layout.");
                 s.set_view(device::StateBlock::PmsmMna, std::move(v));
             },
             "Deprecated view of one block of ``dev_state`` (the 2.0 field). "
             "Writing it turns the snapshot into a 2.0-style payload.")
+        // pulsim's own reader / writer of a 2.0 payload (steady_state's
+        // start_from, which warns its caller once itself): the views without
+        // their warning
+        .def("_legacy_view",
+            [](const SolverSnapshot& s, const std::string& name) {
+                return s.view(legacy_view_block(name));
+            }, py::arg("name"),
+            "Internal: a 2.0 view's values without its DeprecationWarning.")
+        .def("_set_legacy_view",
+            [](SolverSnapshot& s, const std::string& name, std::vector<Real> v) {
+                s.set_view(legacy_view_block(name), std::move(v));
+            }, py::arg("name"), py::arg("values"),
+            "Internal: write a 2.0 view without its DeprecationWarning.")
         .def_readwrite("valid", &SolverSnapshot::valid)
         .def_readwrite("invalid_reason", &SolverSnapshot::invalid_reason,
             "Why the run that produced this snapshot left it invalid, when it "
@@ -5299,7 +5515,9 @@ void init_module(py::module_& m) {
                 const bool extra = s.restart_anchor_at_end || !s.invalid_reason.empty()
                     || !s.pre_edge_dev_state.empty();
                 const bool has_cont = !s.continuous_control_state.empty();
-                if (s.line_state.empty() && !extra && !has_cont) return base;
+                // 22 the diodes' turn-off bands (trbdf2), only when present
+                const bool has_band = !s.diode_band.empty();
+                if (s.line_state.empty() && !extra && !has_cont && !has_band) return base;
                 py::list all(base);
                 all.append(py::cast(s.line_state));
                 if (extra && s.pre_edge_dev_state.empty()) {
@@ -5307,12 +5525,15 @@ void init_module(py::module_& m) {
                 } else if (extra) {
                     all.append(py::make_tuple(s.restart_anchor_at_end, s.invalid_reason,
                                               s.pre_edge_dev_state));
-                } else if (has_cont) {
+                } else if (has_cont || has_band) {
                     all.append(py::none());
                 }
                 if (has_cont) {
                     all.append(py::cast(s.continuous_control_state));
+                } else if (has_band) {
+                    all.append(py::none());
                 }
+                if (has_band) all.append(py::cast(s.diode_band));
                 return py::tuple(all);
             },
             [](py::tuple t) {
@@ -5324,13 +5545,13 @@ void init_module(py::module_& m) {
                     if (t[0].cast<std::string>() != "SolverSnapshot"
                         || !((ver == 3 && (n == 12 || n == 13))
                              || (ver == 4 && n >= 13 && n <= 15)
-                             || (ver == 5 && n >= 17 && n <= 22))) {
+                             || (ver == 5 && n >= 17 && n <= 23))) {
                         throw std::runtime_error(
                             "SolverSnapshot: pickle version "
                             + std::to_string(ver) + " with "
                             + std::to_string(n)
                             + " fields; this Pulsim reads version 3 "
-                              "(12 or 13 fields), 4 (13 to 15) and 5 (17 to 22)");
+                              "(12 or 13 fields), 4 (13 to 15) and 5 (17 to 23)");
                     }
                     // Where each block sits (npos = absent). Version 4's
                     // variants differ in field 12: a bool there is the
@@ -5421,6 +5642,9 @@ void init_module(py::module_& m) {
                     if (ver == 5 && n >= 22 && !t[21].is_none()) {
                         s.continuous_control_state = t[21].cast<std::vector<Real>>();
                     }
+                    if (ver == 5 && n >= 23) {
+                        s.diode_band = t[22].cast<std::vector<Real>>();
+                    }
                     if (ver == 5 && n >= 19 && !t[18].is_none()) {
                         const auto rs = t[18].cast<py::tuple>();
                         s.recorder_spec = rs[0].cast<std::string>();
@@ -5486,6 +5710,10 @@ void init_module(py::module_& m) {
                         + " fields, expected a version-3 tuple or the 10, "
                           "11 or 12 fields of Pulsim 2.0");
                 }
+                warn_removed_in_4_0(
+                    "Loading a Pulsim 2.0 SolverSnapshot pickle is deprecated and "
+                    "removed in 4.0: re-save the snapshot with Pulsim 3.x "
+                    "(pickle.dumps of a 3.x SolverSnapshot).");
                 s.t = t[0].cast<Real>();
                 s.x = t[1].cast<Vector>();
                 auto& g = s.legacy;
@@ -5520,6 +5748,13 @@ void init_module(py::module_& m) {
                                 "field has the wrong type): ") + e.what());
               }
             }));
+
+    // Registered before run_transient, whose cont_chain parameter names it
+    // (a raw C++ name in the signature otherwise); methods are added below.
+    py::class_<blockchain::BlockChain> cxx_block_chain(m, "CxxBlockChain",
+        "C++ block chain executor. Build via add_<block>(...) "
+        "methods, bind nodes, then pass make_step_observer(dt) to "
+        "simulate().");
 
     m.def("run_transient",
         [](const pwl::PwlStateSpaceCache& cache,
@@ -5641,8 +5876,7 @@ void init_module(py::module_& m) {
             std::function<Real(Real)> next_edge_fn =
                 std::move(adapted.next_edge);
             if (!next_edge_fn && py::hasattr(switch_fn_obj, "next_edge_after")) {
-                next_edge_fn = switch_fn_obj.attr("next_edge_after")
-                                   .cast<std::function<Real(Real)>>();
+                next_edge_fn = pulsim_bindings_common::py_next_edge(switch_fn_obj);
             }
             // add-discontinuity-restart-rule: a b_extra_fn may DECLARE
             // its jumps with a `next_jump_after(t)` attribute (first
@@ -5863,6 +6097,10 @@ void init_module(py::module_& m) {
             Real safety,
             Real growth_max, Real shrink_min,
             Real dt_init) {
+            warn_removed_in_4_0(
+                "dopri5_solve is deprecated and removed in 4.0: use "
+                "scipy.integrate.solve_ivp(method='RK45') for an ODE, or "
+                "simulate() for a circuit.");
             // Wrap the Python callable in a typed std::function so the
             // C++ template can call it.
             auto f_cpp = [f_py](Real t, const Eigen::VectorXd& x)
@@ -5934,6 +6172,10 @@ void init_module(py::module_& m) {
             Real growth_max, Real shrink_min,
             int newton_max_iter, Real newton_tol,
             Real dt_init) {
+            warn_removed_in_4_0(
+                "radau_iia3_solve is deprecated and removed in 4.0: use "
+                "scipy.integrate.solve_ivp(method='Radau') for an ODE, or "
+                "simulate() for a circuit.");
             auto f_cpp = [f_py](Real t, const Eigen::VectorXd& x)
                 -> Eigen::VectorXd {
                 py::gil_scoped_acquire gil;
@@ -6636,10 +6878,7 @@ void init_module(py::module_& m) {
         "states, signals, tick grid, recordings); restorable only into "
         "the graph that saved it. Opaque; does not pickle.");
 
-    py::class_<BlockChain>(m, "CxxBlockChain",
-        "C++ block chain executor. Build via add_<block>(...) "
-        "methods, bind nodes, then pass make_step_observer(dt) to "
-        "simulate().")
+    cxx_block_chain
         .def(py::init<>())
         .def("size", &BlockChain::size)
         .def("reset", &BlockChain::reset)
@@ -7555,7 +7794,8 @@ void init_module(py::module_& m) {
                 std::string output_channel, Real i_holding) {
                 if (PyErr_WarnEx(PyExc_DeprecationWarning,
                         "BlockChain.add_thyristor (add_thyristor_to_chain) is "
-                        "deprecated: a latch updated once per step with a "
+                        "deprecated and removed in 4.0: a latch updated once "
+                        "per step with a "
                         "sampled |i| < i_holding test. Use "
                         "CircuitBuilder.add_thyristor, whose latch the "
                         "engines decide at the current zero.", 1) != 0) {
@@ -7627,14 +7867,19 @@ void init_module(py::module_& m) {
         [](const builder::CircuitBuilder& builder,
             const SimulationOptions& opts,
             SwitchScheduleFn switch_fn,
-            std::optional<BExtraFn> b_extra_fn,
+            py::object b_extra_fn,
             bool start_from_dc_op,
             std::optional<StepObserverFn> step_observer) {
+            warn_removed_in_4_0(
+                "run_transient_bdf1 is deprecated and removed in 4.0: use "
+                "simulate(engine='pwl') or simulate(engine='trbdf2').");
             SimulationResult result;
+            const BExtraFn bx = b_extra_fn.is_none()
+                ? BExtraFn{} : pulsim_bindings_common::py_b_extra(b_extra_fn);
             {
                 py::gil_scoped_release rel;
                 result = run_transient_bdf1(
-                    builder, opts, switch_fn, b_extra_fn.value_or(nullptr),
+                    builder, opts, switch_fn, bx,
                     start_from_dc_op, step_observer.value_or(nullptr));
             }
             return result;
@@ -7687,7 +7932,7 @@ void init_module(py::module_& m) {
            std::vector<std::uint64_t> observer_next_k,
            device::DevicePath device_path, int mode_selection, int integrator,
            int roundoff_floor, bool trace_forced, bool refine_probe_solves,
-           blockchain::BlockChain* cont_chain) {
+           Real interp_tol, blockchain::BlockChain* cont_chain, bool edge_limits) {
             solver::BExtraFn b_extra_fn;
             std::function<Real(Real)> unused_next_jump;  // trbdf2 lands its ticks
             resolve_b_extra(b_extra_obj, b_extra_fn, unused_next_jump);
@@ -7711,6 +7956,11 @@ void init_module(py::module_& m) {
                         "variable step; pass None for the default.");
                 }
                 o.max_event_iterations = *max_event_iterations;
+            }
+            if (observer_period > Real{0}) {
+                warn_removed_in_4_0(
+                    "run_transient_trbdf2(observer_period=...) is deprecated and "
+                    "removed in 4.0: pass observer_periods=[...] with observers=[...].");
             }
             o.observer_period = observer_period;
             if (observers.size() != observer_periods.size()) {
@@ -7757,6 +8007,12 @@ void init_module(py::module_& m) {
             o.roundoff_floor = roundoff_floor;   // C++-level handle (DECISIONS 17)
             o.trace_forced = trace_forced;       // diagnostic (update-trbdf2-error-control)
             o.refine_probe_solves = refine_probe_solves;   // adds the stage solves (trapezoidal ones: always)
+            if (!(interp_tol >= Real{0}) || !std::isfinite(interp_tol)) {
+                throw py::value_error("run_transient_trbdf2(interp_tol=...): must be a "
+                                      "finite number >= 0 (0 = off)");
+            }
+            o.interp_tol = interp_tol;   // stage-point interpolation test
+            o.edge_limits = edge_limits;   // the right limits 3.2 added
             const pwl::NonlinearRefreshFn nl_refresh = transient_refresh(
                 graph, pool, enable_nonlinear_refresh, "trbdf2");
             std::optional<Vector> x0;
@@ -7856,7 +8112,9 @@ void init_module(py::module_& m) {
         py::arg("roundoff_floor") = 0,
         py::arg("trace_forced") = false,
         py::arg("refine_probe_solves") = false,
-        py::arg("cont_chain") = nullptr, py::keep_alive<0, 39>(),
+        py::arg("interp_tol") = solver::TrBdf2Options{}.interp_tol,
+        py::arg("cont_chain") = nullptr,
+        py::arg("edge_limits") = solver::TrBdf2Options{}.edge_limits, py::keep_alive<0, 40>(),
         "Variable-step TR-BDF2 transient (engine='auto'): "
         "L-stable, 2nd order, LTE-controlled step, gate edges "
         "landed by bisection, diode crossings localized by "
@@ -7893,8 +8151,7 @@ void init_module(py::module_& m) {
             const SwitchScheduleFn switch_fn = std::move(adapted.fn);
             std::function<Real(Real)> next_edge_fn = std::move(adapted.next_edge);
             if (!next_edge_fn && py::hasattr(switch_fn_obj, "next_edge_after")) {
-                next_edge_fn = switch_fn_obj.attr("next_edge_after")
-                                   .cast<std::function<Real(Real)>>();
+                next_edge_fn = pulsim_bindings_common::py_next_edge(switch_fn_obj);
             }
             BExtraFn b_extra_fn;
             std::function<Real(Real)> b_extra_next_jump;
@@ -8246,8 +8503,10 @@ PYBIND11_MODULE(_pulsim, m) {
               "kernel: PWL state-space cache, trapezoidal companion, "
               "Newton refinement, and the high-level CircuitBuilder API.";
     pulsim_kernel_bindings::init_module(m);
-    pulsim_dsed_bindings::init_module(m);
+    // ir before dsed: dsed's _design_batch takes an ir::Circuit, and a
+    // class bound after a signature that names it leaves a raw C++ name.
     pulsim_ir_bindings::init_module(m);
+    pulsim_dsed_bindings::init_module(m);
     pulsim_sim_bindings::init_module(m);
     pulsim_record_bindings::init_module(m);
 }

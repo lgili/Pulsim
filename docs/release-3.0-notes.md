@@ -564,6 +564,12 @@ dt/16 give (19.751 V), against 19.618 V with the rule off. With
 not sub-stepped below 6). A circuit with another Newton law is not
 sub-stepped this way: the same boost with a saturable inductor takes 0.5 s and
 reads 19.675 V against 19.750 V (`trbdf2`; 19.616 V with the rule off).
+Since 3.2 a ramp that spans several steps gives each piece only its share of
+the cap, `ceil(64 × piece / ramp)` (at least 2): the same script takes 242 910
+sub-steps and 2.9 s for the simulation (peak 128 MB), V_out 19.7493 V against
+19.7511 V `trbdf2` at `rtol` 1e-8. A ramp inside one step keeps the full cap, and
+so does every piece of a run with a level-1 MOSFET (the share read its switching
+energy 3-18 % high).
 <!-- src: measured 2026-12-05 on 3.0.0 (macOS): boost_realistic_igbt.yaml and boost_saturable_inductor.yaml through simulate() under both default sets, counters read from the result -->
 
 In plain terms: a fixed-step run takes about 1.25 to 1.4 times the

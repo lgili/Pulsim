@@ -38,8 +38,20 @@ snap band.
 
 Not reachable by any keyword: the uniform engine rules (refusal order and
 messages only; no number depends on them), the bug fixes listed in the release
-notes, and the breaking API changes below. The legacy keywords are kept for
-one release.
+notes, and the breaking API changes below.
+
+In 4.0, `control_tick='label'` and `device_path='legacy'` are removed; from
+3.2 each warns (`DeprecationWarning`, see [Removed in 4.0](#removed-in-40)).
+These stay as options: `discontinuity_restart=False`,
+`enable_substep_state_correction=False`, `split_snap`, `output_rtol=0` and
+`undriven='closed'`. `form='conductance'` and `mode_selection=None` were never
+changed.
+
+The 2.x set is not supported on every circuit. With it, a nearly floating
+subnet with a Newton device can abort on some round-off draws, where the 3.x
+defaults complete. One case: a PSFB with a hysteretic primary at `dt` = 10 ns
+aborts on 5 of 24 draws. This is accepted and will not be fixed in 3.x (see
+[Known limitations](known-limitations.md)).
 
 ### About `next_defaults.legacy()`
 
@@ -68,6 +80,64 @@ not a library feature:
 
 For a project, prefer the explicit keywords above: they are the supported way,
 and a reader of the call sees them.
+
+## Removed in 4.0
+
+Each name below warns from 3.2 (`DeprecationWarning`; the `add_igbt` default a
+`FutureWarning`), at your line, with "4.0" and the replacement in the text.
+Run your tests with `-W error::DeprecationWarning` to find every use. The
+checklist is `openspec/changes/remove-2x-legacy-paths`.
+
+| Removed in 4.0 | Use instead |
+|---|---|
+| `simulate(device_path='legacy')` | leave it unset (`'interface'` on `pwl` and `trbdf2`) |
+| `compute_dc_op(...)` default `device_path='legacy'` (no warning, see below) | pass `device_path='interface'`, the 4.0 default; on five circuits with Newton devices (Shockley diodes, Level-1 MOSFET and IGBT, an op-amp LDO, a power MOSFET with a Lauritzen diode) both give bit-identical operating points; in general they agree to the last bit (at most 1 ulp measured) |
+| `simulate(control_tick='label')` | leave it unset (`'state'`) |
+| `simulate(enable_nonlinear_refresh=...)` | omit the keyword |
+| `simulate(max_newton_iterations=0)`, `SolverOptions(max_newton_iterations=0)` | `None` (0 is refused) |
+| `simulate(engine='exact', integrator='rk45' / 'bdf2')` | leave `integrator` unset |
+| `CircuitBuilder.update_resistor_R` / `update_inductor_L` / `update_capacitor_C` / `update_voltage_source_V` | `builder.set_value("R1.R", v)`, or `circuit.with_value(...)` on a `pulsim.Circuit` |
+| `run_harmonic_balance`, `run_periodic_shooting` | `periodic_steady_state` (and `analyze_harmonics`) |
+| `make_thyristor_switch_fn`, `BlockChain.add_thyristor` | `CircuitBuilder.add_thyristor` |
+| `add_dc_motor`, `make_dc_motor_observer` | `CircuitBuilder.add_dc_machine` |
+| `add_bldc`, `make_bldc_observer` | `CircuitBuilder.add_bldc_mna` |
+| `add_induction_motor`, `make_induction_motor_observer` | `CircuitBuilder.add_induction_machine_mna` |
+| `DormandPrince5`, `RadauIIA3`, `AdaptiveSolution` | `scipy.integrate.solve_ivp(..., method='RK45' / 'Radau')` |
+| `run_transient_adaptive`, `AdaptiveResult` | `simulate(..., engine='trbdf2')` |
+| `add_igbt(...)` without `reverse_blocking` (`False` in 3.x) | the default becomes `True`; pass it explicitly |
+| `pulsim._pulsim.run_transient_bdf1` | `simulate(..., engine='pwl')` |
+| `pulsim._pulsim.dopri5_solve`, `radau_iia3_solve` | `scipy.integrate.solve_ivp` |
+| `run_transient_trbdf2(observer_period=...)` with a period > 0 | `observer_periods=[...]`, `observers=[...]` |
+| `SolverSnapshot.history`, `saturable_history`, `coss_history`, `lauritzen_history`, `igbt_tail_history`, `pmsm_history` | `dev_state` with `dev_layout` / `dev_layout_names` |
+| loading a Pulsim 2.0 `SolverSnapshot` pickle | re-save the snapshot with 3.x |
+
+The last five rows are kernel-level names; they warn from the compiled
+extension (3.2), each view on a read and on a write. `SolverSnapshot.diode_on`,
+the deprecated name of `mask`, is not removed in 4.0 and does not warn; use
+`mask`. `compute_dc_op` does not warn about its
+default either, because the warning would fire on every call: in 4.0 the
+default becomes `device_path='interface'` and the value `'legacy'` is
+refused. Pass `device_path='interface'` now to get the 4.0 operating point. The PMSM observer (`add_pmsm`,
+`make_pmsm_observer`), `add_c_block(fn=...)`, the control helpers' Python
+callables and the options listed in
+[Keeping the 2.x behaviour](#keeping-the-2x-behaviour-for-one-release) stay.
+
+The three most used, before and after:
+
+```python
+b.update_resistor_R("R1", 2.0)            # 3.x, removed in 4.0
+b.set_value("R1.R", 2.0)                  # works in 3.x and 4.0
+```
+
+```python
+m = p.add_dc_motor(b, armature_pos="a", armature_neg="gnd", R_a=0.5, L_a=1e-3, Ke=0.1, J=1e-4)
+b.add_dc_machine("M", "a", "gnd", "w", R_a=0.5, L_a=1e-3, K=0.1, J=1e-4)  # speed: v("w") in rad/s
+```
+
+```python
+res = p.run_transient_adaptive(b, t_end=1e-3, dt_init=1e-7)
+res = p.simulate(b, 1e-3, engine="trbdf2")
+```
 
 ## Default by default: how to tell and what to change
 

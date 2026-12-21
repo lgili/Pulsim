@@ -48,6 +48,12 @@ circuit driven by a ``b_extra_fn`` that returns NaN. The choice
 matters: it isolates the NaN-detection logic from any A-matrix
 extraction quirks (those throw at adapter.A_matrix() time and aren't
 the focus of T1.3).
+
+**Since 3.2.** A non-finite ``b_extra_fn`` entry is refused where the
+callback's vector is checked, before any scheduler sees it, on every
+engine: ``ValueError`` naming ``b_extra_fn``, the entry and the time.
+The three tests below pin that; the schedulers' own NaN guards now
+stand only for causes 1 and 3.
 """
 from __future__ import annotations
 
@@ -79,6 +85,11 @@ def _make_nan_b_extra(b):
     return b_extra
 
 
+def _assert_named(msg):
+    assert "b_extra_fn" in msg and "nan" in msg, msg
+    assert re.search(r"at t = [0-9.e+-]+ s", msg), msg
+
+
 # ---------------------------------------------------------------------------
 # Default scheduler (auto)
 # ---------------------------------------------------------------------------
@@ -86,19 +97,14 @@ def test_dsed_auto_raises_on_nan_b_extra():
     """The default DSED dispatch (integrator='auto') must surface NaN
     as an actionable RuntimeError instead of silently committing it."""
     b = _build_rc()
-    with pytest.raises(RuntimeError) as exc:
+    with pytest.raises(ValueError) as exc:
         p.simulate(
             b, t_end=1e-4, dt=1e-6,
             engine="dsed",
             b_extra_fn=_make_nan_b_extra(b),
             allow_implicit_segments=True,   # a b_extra_fn is numeric (13.2)
         )
-    msg = str(exc.value)
-    # Error must mention NaN/Inf and provide an actionable hint.
-    assert "NaN" in msg or "nan" in msg.lower(), (
-        f"error should mention NaN: got {msg!r}")
-    assert "engine='pwl'" in msg, (
-        f"error should suggest engine='pwl' workaround: got {msg!r}")
+    _assert_named(str(exc.value))
 
 
 # ---------------------------------------------------------------------------
@@ -106,18 +112,14 @@ def test_dsed_auto_raises_on_nan_b_extra():
 # ---------------------------------------------------------------------------
 def test_dsed_rk45_raises_on_nan_b_extra():
     b = _build_rc()
-    with pytest.raises(RuntimeError) as exc:
+    with pytest.raises(ValueError) as exc:
         p.simulate(
             b, t_end=1e-4, dt=1e-6,
             engine="dsed", integrator="rk45",
             b_extra_fn=_make_nan_b_extra(b),
             allow_implicit_segments=True,   # a b_extra_fn is numeric (13.2)
         )
-    msg = str(exc.value)
-    assert "NaN" in msg or "nan" in msg.lower()
-    # RK45 path tracks consecutive NaN streak.
-    assert re.search(r"consecutive|iterations|streak", msg, re.IGNORECASE), (
-        f"RK45 NaN error should mention the streak: got {msg!r}")
+    _assert_named(str(exc.value))
 
 
 # ---------------------------------------------------------------------------
@@ -127,16 +129,14 @@ def test_dsed_bdf2_raises_on_nan_b_extra():
     """BDF2 has no h-shrink retry — must throw immediately on first
     NaN with the same actionable hint."""
     b = _build_rc()
-    with pytest.raises(RuntimeError) as exc:
+    with pytest.raises(ValueError) as exc:
         p.simulate(
             b, t_end=1e-4, dt=1e-6,
             engine="dsed", integrator="bdf2",
             h_bdf2=1e-6,
             b_extra_fn=_make_nan_b_extra(b),
         )
-    msg = str(exc.value)
-    assert "NaN" in msg or "nan" in msg.lower()
-    assert "BDF2" in msg, f"BDF2 error should self-identify: got {msg!r}"
+    _assert_named(str(exc.value))
 
 
 # ---------------------------------------------------------------------------

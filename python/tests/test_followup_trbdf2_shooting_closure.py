@@ -250,3 +250,36 @@ def test_design_evaluator_counters_match_engine_runs_and_steps(monkeypatch):
         # +1 for the 2-period KPI measurement simulation after shooting
         assert rec.counters["simulations"] == len(run_calls) + 1
         assert rec.counters["engine_steps"] > sum(run_calls)
+
+
+def test_a_relaxed_closure_warns_once_at_the_caller_with_both_closures():
+    # before: the relaxed closure was only in result.reached_rtol, silently
+    b, sf = _quad_buck(_draw_params(3))
+    with warnings.catch_warnings(record=True) as rec:
+        warnings.simplefilter("always")
+        r = p.periodic_steady_state(
+            b, period=T, switch_fn=sf, engine="trbdf2", options={"rtol": 1e-5})
+    mine = [w for w in rec if "closure asked for" in str(w.message)]
+    # round-off decides per platform whether this draw relaxes (it does on
+    # macOS arm64, to 1e-8): the property is a warning iff it relaxed
+    if r.reached_rtol == 1e-9:
+        assert not mine
+        return
+    assert len(mine) == 1 and mine[0].category is RuntimeWarning
+    msg = str(mine[0].message)
+    assert "rtol=1e-09" in msg and f"rtol={r.reached_rtol:g}" in msg
+    assert mine[0].filename == __file__
+
+
+@pytest.mark.parametrize("rtol", [None, 1e-8], ids=["default", "explicit"])
+def test_a_closure_met_as_asked_is_silent(rtol):
+    b, sf = _quad_buck(_draw_params(0))
+    with warnings.catch_warnings(record=True) as rec:
+        warnings.simplefilter("always")
+        r = p.periodic_steady_state(
+            b, period=T, switch_fn=sf, engine="trbdf2", options={"rtol": 1e-5},
+            rtol=rtol)
+    mine = [w for w in rec if "closure asked for" in str(w.message)]
+    # draw 0 closes at the default 1e-9 on macOS arm64; an explicit rtol
+    # is never relaxed
+    assert (r.reached_rtol == (rtol or 1e-9)) == (not mine)

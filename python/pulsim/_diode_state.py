@@ -110,7 +110,40 @@ class DiodeStateTrace:
     # views whose base is the result, and the result caches this trace, a
     # cycle through numpy arrays the collector cannot see.
     _law = None
+    # (memo, from node, to node, mask bit, branch column or None): the step starts
+    # (v_start, closed_start, i_branch_start and _law's start part), computed on
+    # first use (_load_starts); simulate()'s bytecode ratchet reads none of them.
+    _starts = None
+    # weak ref to the result, set by _build: conducting reads its times
+    _ref = None
     _messages: List[str] = field(default_factory=list, repr=False)
+
+    def __getattr__(self, name: str):
+        # only while the start fields are pending (_build deleted them)
+        st = self.__dict__.get("_starts")
+        if st is None or name not in ("v_start", "closed_start", "i_branch_start"):
+            raise AttributeError(name)
+        self._load_starts()
+        return self.__dict__[name]
+
+    def __dir__(self):
+        pend = ("v_start", "closed_start", "i_branch_start") if self.__dict__.get("_starts") else ()
+        return sorted(set(super().__dir__()) | set(pend))
+
+    def _load_starts(self) -> None:
+        memo, f, to, bit, col = self.__dict__.pop("_starts")
+        states_s, rec_s = memo()
+        self.v_start, self.closed_start, self.i_branch_start = self.v, self.closed, None
+        if states_s is None:
+            return
+        self.v_start = (_views.node_voltage_trace(states_s, f)
+                        - _views.node_voltage_trace(states_s, to))
+        self.closed_start = np.asarray(rec_s[:, bit], dtype=bool)
+        if col is not None:
+            self.i_branch_start = np.array(states_s[:, col], dtype=float)
+        elif self._law is not None:
+            # states_s only when it is its own (owned) array: else the view
+            self._law = self._law[:5] + (states_s, self.closed_start)
 
     def __post_init__(self) -> None:
         if self.v_start is None:
@@ -154,6 +187,8 @@ class DiodeStateTrace:
             return np.where(self.closed_start,
                             self.g_on * (self.v_start - self.V_f),
                             self.g_off * self.v_start)
+        if self.__dict__.get("_starts") is not None:
+            self._load_starts()
         if self.i_law_start is None and self._law is not None and self._law[6] is not None:
             self.i_law_start = self._read_law(True)
         return self.i_law_start if self.i_law_start is not None else self.current
@@ -194,7 +229,24 @@ class DiodeStateTrace:
         keeps the state of the step before it: on the fixed engine the
         step in which a current crosses zero is stored with the OFF
         stamp its event iteration settled on, although it conducted
-        until the zero."""
+        until the zero.
+
+        A step counted by its START alone (material forward current
+        ``i0`` at the start, none at the end) is time-weighted: the
+        current is taken to keep falling at the rate of the step that led
+        into that start, so it lasts ``i0 / fall`` into the step, and the
+        step counts only when that reaches its midpoint. The step's
+        boolean then errs by at most half a step per turn-off. The step
+        counts whole without a falling incoming step, without the
+        result's times, or when its end row is the diode's own turn-off
+        landing (stamp ON there and OFF on the next row: the engine
+        located the zero at that end, ``voltage_doubler`` on pwl). The case this decides: the fixed engine's
+        right-limit row after a commutation holds the residual a located
+        current zero leaves (``boost_pfc_open_loop``: 5e-5 A of a 25 A
+        peak, falling at 6e4 A/s, gone in ~1 ns) and the either-end rule
+        counted the whole 2 us step after it as conduction. The stamped
+        mask cannot decide instead: it stays ON over those steps (and
+        across the chatter above)."""
         closed = np.asarray(self.closed, dtype=bool)
         if closed.size == 0:
             return closed.copy()
@@ -204,16 +256,31 @@ class DiodeStateTrace:
             # ideal (R_on = 0) branch form: g_on = inf, v = V_f when ON
             # (inf·0 = NaN); the solved current is the forward current.
             i_fwd = np.asarray(self.current, dtype=float)
-            fwd_start = np.asarray(self.current_start, dtype=float) > thr
+            i_start = np.asarray(self.current_start, dtype=float)
         else:
             i_fwd = self.g_on * (np.asarray(self.v, dtype=float) - self.V_f)
             # A step's start is the right limit of the sample before it
             # (v_start; the sample itself except at a DSED event).
-            fwd_start = self.g_on * (np.asarray(self.v_start, dtype=float)
-                                     - self.V_f) > thr
+            i_start = self.g_on * (np.asarray(self.v_start, dtype=float) - self.V_f)
         fwd = i_fwd > thr
+        fwd_start = i_start > thr
         either = fwd.copy()
         either[1:] |= fwd_start[:-1]
+        res = self._ref() if self._ref is not None else None
+        t = _views.times_as_array(res) if res is not None else None
+        if t is not None and t.size == closed.size:
+            # start rows j (j >= 1) of steps j+1 counted by their start alone
+            j = np.flatnonzero(fwd_start[1:-1] & ~fwd[2:]) + 1
+            j = j[fwd_start[j - 1]]   # the incoming step started conducting
+            h_in = t[j] - t[j - 1]
+            with np.errstate(divide="ignore", invalid="ignore"):
+                fall = (i_start[j - 1] - i_fwd[j]) / h_in
+                short = (h_in > 0) & (fall > 0) & (i_start[j] / fall < 0.5 * (t[j + 1] - t[j]))
+            # ... unless the end row is this diode's own turn-off landing (ON
+            # there, OFF after): the engine located the current zero AT that end
+            k = np.minimum(j + 2, closed.size - 1)
+            short &= ~(closed[j + 1] & ~closed[k] & (j + 2 < closed.size))
+            either[j[short] + 1] = False
         stamp = closed.copy()
         stamp[1:] |= closed[:-1] & (np.abs(i_fwd[1:]) <= thr)
         return stamp & either
@@ -222,6 +289,13 @@ class DiodeStateTrace:
         """Emit one ``RuntimeWarning`` per problem found."""
         for msg in self._messages:
             warnings.warn(msg, RuntimeWarning, stacklevel=stacklevel + 1)
+
+
+# no class-level defaults: a start field _build left pending loads in __getattr__
+# (__init__ keeps its own defaults)
+for _f in ("v_start", "closed_start", "i_branch_start"):
+    delattr(DiodeStateTrace, _f)
+del _f
 
 
 def turn_on_voltage(V_th: float, V_f: float) -> float:
@@ -307,6 +381,52 @@ def diode_state_trace(builder, result, branch_id: int, *,
     return tr
 
 
+def dump_right_limits(result, idx: np.ndarray) -> "np.ndarray | None":
+    """Which right limits (``result.right_limit_index`` entries ``idx``) a
+    time integral keeps, or None: all. A trbdf2 right limit where a diode
+    the run held against its rule turns ON with its voltage unchanged is
+    dropped: a capacitor loop pins that voltage (10 pF across a flyback's
+    secondary), so the limit is the state BEFORE the capacitor's dump
+    through ``g_on`` (V_th·g_on = 700 A, tau 10 fs), and a line from it
+    over the next step (0.7 ps) read 1.6e-10 J of diode loss per turn-on
+    where the dump holds 2.45e-12 J, which ``engine='dsed'`` books in its
+    ``capacitor_loop`` record, not in ``p()``. A turn-on that does not
+    pin its voltage drops it to ``i / g_on`` (far below 1e-3 of it)."""
+    if getattr(result, "engine_used", None) != "trbdf2" or idx.size == 0:
+        return None
+    builder = getattr(result, "_builder", None)
+    rl = getattr(result, "right_limit_states", None)
+    rm = getattr(result, "right_limit_switch_states", None)
+    if builder is None or rl is None or rm is None:
+        return None
+    try:   # a diagnostic reader: a result it cannot read keeps every limit
+        held = [tr for tr in diode_state_traces(builder, result).values()
+                if tr.n_rule_violations]
+        if not held:
+            return None
+        st = _views.states_as_array(result)
+        rec = _views.recorded_switch_states(result, builder)[0]
+        rl = np.asarray(rl, dtype=float).reshape(idx.size, -1)
+        rm = np.asarray(rm, dtype=bool).reshape(idx.size, -1)
+        if rec is None or rl.shape[1] != st.shape[1] or rm.shape[1] != rec.shape[1]:
+            return None
+        bits = _views.switch_bits_by_branch(builder)
+        nv = _views.node_voltage_trace
+        drop = np.zeros(idx.size, dtype=bool)
+        for tr in held:
+            bit = bits.get(tr.branch_id, -1)
+            if bit < 0:
+                continue
+            br = builder.graph.branches[tr.branch_id]
+            vl = nv(st[idx], br["from_"]) - nv(st[idx], br["to"])
+            vr = nv(rl, br["from_"]) - nv(rl, br["to"])
+            drop |= (~rec[idx, bit] & rm[:, bit]
+                     & (np.abs(vr - vl) <= 1e-3 * np.abs(vl)))
+    except (AttributeError, TypeError, ValueError, IndexError, KeyError):
+        return None
+    return ~drop if drop.any() else None
+
+
 def _event_sample_mask(result, times: np.ndarray) -> np.ndarray:
     """Samples stored at a commutation record's time (trbdf2 event
     landings, committed under the PRE-flip mask just past the
@@ -377,9 +497,11 @@ def _exempt_edge_layer(edge, times, v, closed, V_f, V_on, exempt, nodes) -> None
     n = times.size
     span_dt = 1e-9 * float(times[-1] - times[0])
     dv = np.where(closed, V_f - v, v - V_on)   # the violation of the stamped bit
-    for r, k in enumerate(rl.tolist()):
-        if not 0 <= k < n - 1:
-            continue
+    ok = (rl >= 0) & (rl < n - 1)
+    k1 = np.where(ok, rl + 1, 0)
+    # only an edge whose next sample flipped the bit and violates it can start a run
+    cand = np.flatnonzero(ok & (closed[k1] != closed[np.where(ok, rl, 0)]) & (dv[k1] > 0))
+    for r, k in zip(cand.tolist(), rl[cand].tolist()):
         left = bool(closed[k])
         v_on_k = V_on[k] if isinstance(V_on, np.ndarray) else V_on
         v_f_k = V_f[k] if isinstance(V_f, np.ndarray) else V_f
@@ -444,7 +566,20 @@ def _build(builder, result, states, times) -> Dict[int, DiodeStateTrace]:
         gates = np.asarray(gates, dtype=bool)
         if gates.shape != np.shape(rec):
             gates = None
-    states_s, rec_s = _views.step_start_states(result, states, rec)
+    memo: list = []
+
+    def starts():   # the step starts, once per run, on the first trace that reads them
+        # (the result held weakly, and only owned arrays kept: see _law below)
+        if not memo:
+            res = ref()
+            if res is None:
+                raise RuntimeError("a diode trace's result was released before its step "
+                                   "starts were read")
+            st = _views.states_as_array(res)
+            rc = _views.recorded_switch_states(res, builder)[0]
+            st_s, rc_s = _views.step_start_states(res, st, rc)
+            memo.extend((None, None) if st_s is st else (st_s, rc_s))
+        return memo
     unsolved = _views.recorded_unsolved(result, n) if rec is not None \
         else np.zeros(n, dtype=bool)
     landing = _event_sample_mask(result, times) & ~unsolved
@@ -469,7 +604,7 @@ def _build(builder, result, states, times) -> Dict[int, DiodeStateTrace]:
     except TypeError:   # a duck-typed result without weakref support
         ref = lambda: result  # noqa: E731
 
-    edge = _gate_edge_limits(result, times)
+    edge = False   # _gate_edge_limits, read only once a rule check needs it
     out: Dict[int, DiodeStateTrace] = {}
     for d in diodes:
         bid = int(d["branch_id"])
@@ -494,15 +629,10 @@ def _build(builder, result, states, times) -> Dict[int, DiodeStateTrace]:
         bit = bits.get(bid)
         if rec is not None and bit is not None:
             closed = np.asarray(rec[:, bit], dtype=bool)
-            v_s = c_s = None
-            if states_s is not states:
-                v_s = (node_v(states_s, int(f))
-                       - node_v(states_s, int(to)))
-                c_s = np.asarray(rec_s[:, bit], dtype=bool)
             tr = DiodeStateTrace(branch_id=bid, name=name, g_on=g_on_eff,
                                  g_off=g_off, V_th=V_th, v=v,
-                                 closed=closed, recorded=True,
-                                 v_start=v_s, closed_start=c_s, V_f=V_f_eff)
+                                 closed=closed, recorded=True, V_f=V_f_eff)
+            col = None
             if isinstance(V_f_eff, np.ndarray):
                 tr._v_th_margin = max(0.0, V_th - V_f) if V_f else max(V_th, 0.0)
             if prm.get("branch_form") and not np.isfinite(g_on):
@@ -510,12 +640,11 @@ def _build(builder, result, states, times) -> Dict[int, DiodeStateTrace]:
                 # copies: a view's base is the result, and this trace is cached on it
                 # (a cycle through an ndarray the collector cannot see: the result leaked)
                 tr.i_branch = np.array(states[:, col], dtype=float)
-                if states_s is not states:
-                    tr.i_branch_start = np.array(states_s[:, col], dtype=float)
             else:
-                # states_s only when it is its own (owned) array: else the view
-                tr._law = (builder, name, bid, ref, closed,
-                           None if c_s is None else states_s, c_s)
+                tr._law = (builder, name, bid, ref, closed, None, None)
+            tr._ref = ref
+            del tr.v_start, tr.closed_start, tr.i_branch_start
+            tr._starts = (starts, int(f), int(to), bit, col)
         else:
             reason = why if rec is None else (
                 "its mask bit could not be resolved from the builder")
@@ -532,6 +661,7 @@ def _build(builder, result, states, times) -> Dict[int, DiodeStateTrace]:
                                  g_off=g_off, V_th=V_th, v=v,
                                  closed=closed, recorded=False, V_f=V_f)
             tr._law = (builder, name, bid, ref, closed, None, None)
+            tr._ref = ref
             in_band = (v > V_f) & (v < V_on)
             tr._messages.append(
                 f"diode {name!r}: the result carries no record of the "
@@ -563,8 +693,6 @@ def _build(builder, result, states, times) -> Dict[int, DiodeStateTrace]:
                 exempt |= _on_landings_in_envelope(
                     tr, need, rest, states, times,
                     bool(prm.get("branch_form")) and math.isfinite(g_on))
-            _exempt_edge_layer(edge, times, v, closed, V_f_eff, V_on_eff, exempt,
-                               (int(f), int(to)))
             # A gated device (IGBT, GTO, thyristor) blocks forward
             # voltage while its gate is off: OFF under forward bias is
             # its law, not a missed turn-on. With its gate ON it is a
@@ -578,6 +706,16 @@ def _build(builder, result, states, times) -> Dict[int, DiodeStateTrace]:
                     off_fwd[:] = False
             on_rev = ~exempt & closed & (v - V_f_eff < -1e-3)
             viol = off_fwd | on_rev
+            if viol.any():
+                # trbdf2's gate-edge layer exempts samples only: read once a check fails
+                if edge is False:
+                    edge = _gate_edge_limits(result, times)
+                if edge is not None:
+                    _exempt_edge_layer(edge, times, v, closed, V_f_eff, V_on_eff, exempt,
+                                       (int(f), int(to)))
+                    off_fwd &= ~exempt
+                    on_rev &= ~exempt
+                    viol = off_fwd | on_rev
             if viol.any():
                 tr.n_rule_violations = int(viol.sum())
                 dv = np.where(closed, V_f_eff - v, v - V_on_eff)

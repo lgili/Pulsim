@@ -135,7 +135,10 @@ cached edge `sections` produces tangled wires through empty space.
 
 **Roadmap.** The full topology-aware renderer (template library +
 LLM-assisted classification + constraint-aware ELK layout) is tracked
-as [`add-schematic-renderer-v2`](openspec/changes/add-schematic-renderer-v2/).
+as [`add-schematic-renderer-v2`](openspec/changes/archive/2026-12-11-add-schematic-renderer-v2/)
+(archived 2026-12-11); its open follow-ups (the ELK default, an end-to-end
+`elkjs` run, the examples that match no template) are task 12.14 of
+[`add-ai-usage-guide`](openspec/changes/add-ai-usage-guide/tasks.md).
 
 ---
 
@@ -881,7 +884,7 @@ without blocking the tag.
 |---|---|
 | [`add-long-simulation-stress`](openspec/changes/archive/2026-11-30-add-long-simulation-stress/) | Multi-second / high-freq stress benches + drift-conservation KPI |
 | [`add-pulsim-complex-sparse-lu`](openspec/changes/add-pulsim-complex-sparse-lu/) | Templated `PulsimSparseLuSolver` for AC sweep |
-| [`add-schematic-renderer-v2`](openspec/changes/add-schematic-renderer-v2/) | Topology-aware renderer + LLM-augmented classifier |
+| [`add-schematic-renderer-v2`](openspec/changes/archive/2026-12-11-add-schematic-renderer-v2/) | Topology-aware renderer + LLM-augmented classifier |
 | [`add-soft-switching-validation`](openspec/changes/archive/2026-11-30-add-soft-switching-validation/) | ZVS / ZCS KPI helpers + LLC / PSFB benches |
 | [`add-textbook-reference-cases`](openspec/changes/archive/2026-11-30-add-textbook-reference-cases/) | Erickson / Mohan / Kassakian reference comparisons |
 | [`replace-klu-with-pulsim-sparse-lu`](openspec/changes/archive/2026-11-30-replace-klu-with-pulsim-sparse-lu/) | Already shipped via v1.3.0 — proposal kept as historical record |

@@ -261,7 +261,7 @@ _DC_OBSERVER_DEPRECATION = (
     "error at dt = 100 us on the add-mna-native-machines probe; pwl "
     "only). Use CircuitBuilder.add_dc_machine, which solves the "
     "machine inside the matrix (second order, pwl, trbdf2 and the DC "
-    "operating point). The observer is kept until a later release.")
+    "operating point). The observer is removed in 4.0.")
 
 
 # add-mna-native-machines task 5.1: each observer names its native
@@ -284,7 +284,11 @@ _OBSERVER_DEPRECATION = {
 def _warn_observer(fn: str, kind: str) -> None:
     warnings.warn(f"{fn} is deprecated: {_OBSERVER_DEPRECATION[kind]}, which "
                   "solves the machine inside the matrix (second order, pwl "
-                  "and trbdf2). The observer is kept until a later release.",
+                  "and trbdf2). " + (
+                      # 1.3 of remove-2x-legacy-paths: the PMSM observer stays
+                      # (add_pmsm_mna has no initial stator current)
+                      "The observer is kept until a later release."
+                      if kind == "pmsm" else "The observer is removed in 4.0."),
                   DeprecationWarning, stacklevel=3)
 
 

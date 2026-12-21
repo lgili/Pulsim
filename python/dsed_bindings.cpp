@@ -77,6 +77,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <numbers>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -603,6 +604,15 @@ void reinit_records_into(AdapterT& adapter, const ResultT& res, py::dict& d) {
             rd["lambda"] = r.lambda;
             rd["dW"] = r.dW;
             rd["projection_gap"] = r.projection_gap;
+            if (!r.charges.empty()) rd["charges"] = r.charges;
+            if (!r.areas.empty()) {
+                rd["area_nodes"] = r.area_nodes;
+                rd["areas"] = r.areas;
+            }
+            if (!r.energy_devices.empty()) {   // energies empty: a split that is not exact
+                rd["energy_devices"] = r.energy_devices;
+                rd["energies"] = r.energies;
+            }
             rd["sample"] = sample;
             out.append(std::move(rd));
         }
@@ -752,6 +762,253 @@ void reconstruct_right_limits(AdapterT& adapter, const ResultT& res,
     }
 }
 
+/// wave 27: the exact time mean of the full MNA vector over each stored interval,
+/// as (t0, t1, states): the chord between two rows is within the output rule's
+/// tolerance at best (a few 1e-6 of an average) and nowhere near where its sample
+/// cap bit (a 1.6 GHz ring read 2590 V for 24 V). The reduced mean is the mode's
+/// closed form from the row before (exact_mean_state_into), taken only where that
+/// row's flow is the interval's (its post-event mask is the step's) and lands on
+/// the stored left limit (1e-9 of the states' scale: a kick or a corrected state is
+/// skipped). The recovery is affine in the state, so the full mean is the 3-point
+/// Gauss-Legendre mean of recover_full(t_g, x̄): exact for the state part, and for
+/// sources of degree ≤ 5 over the interval (constant, ramp); a sine's share is
+/// within (ωh)⁶/2016000 of its amplitude.
+///
+/// wave 28: computed on first read, not in simulate() (it cost 1.25-1.50x the
+/// run's wall). d["interval_means"] is a callable returning that dict (or None);
+/// it keeps the adapter, the native time and reduced-state arrays (the result's
+/// own states_reduced, no copy), and per interval one flag plus the step mask /
+/// continuous signature at each change and the pre-event rows. Called after
+/// take_rows: it reads d["times"] and d["states"].
+template <class MaskT>
+struct IntervalMeanInputs {
+    py::array_t<double, py::array::c_style> times, states;
+    std::vector<std::uint8_t> on;   // interval (i-1, i] starts on its own flow
+    std::vector<std::pair<std::size_t, MaskT>> masks;          // step mask from row i on
+    std::vector<std::pair<std::size_t, pulsim::Size>> sigs;    // step signature from row i on
+    std::vector<std::size_t> pre_index;
+    std::vector<pulsim::Vector> pre_states;
+    bool sigs_on = false;
+};
+
+/// Affine forms on the full vector (column, coefficient; column -1: the constant 1) and
+/// products of two of them.
+struct QuadSpec {
+    using Forms = std::vector<std::vector<std::pair<long, double>>>;
+    Forms forms;
+    std::vector<std::vector<long>> prods;   // each: the forms multiplied (any count >= 1)
+};
+
+/// `quad` (wave 58, products wave 59): per interval and product of forms of the full
+/// vector (f_a f_b, or f_a f_a f_b f_b for p()^2) its exact time mean in place of the mean row: the flow from the
+/// row before, read by 3-point Gauss-Legendre on pieces split at the mode's fast
+/// instants (exact_fast_samples, k = 0.5: every mode faster than 0.5/h is resolved
+/// from 1/8 of its time constant on, sqrt 2 apart). The row quadrature read a 30 ns
+/// RC charge inside a 1 us row +37 %, a dt_out row after an edge 100x and more.
+/// shortcut: a mode without eigenvalues (Pade, tier 2) takes one piece; upgrade with a
+/// Van Loan block exponential if such a mode carries a loss faster than its rows.
+template <class AdapterT, class MaskT>
+py::object interval_means_compute(AdapterT& adapter, const IntervalMeanInputs<MaskT>& in,
+                                  const QuadSpec* quad = nullptr) {
+    const auto n = static_cast<std::size_t>(in.times.shape(0));
+    const auto w_red = static_cast<Eigen::Index>(in.states.ndim() == 2 ? in.states.shape(1) : 0);
+    const Real* tp = in.times.data();
+    const Real* sp = in.states.data();
+    const auto row = [&](std::size_t i) {
+        return Eigen::Map<const pulsim::Vector>(sp + static_cast<Eigen::Index>(i) * w_red, w_red);
+    };
+    bool restore_csig = false;
+    pulsim::Size end_csig = 0;
+    if constexpr (requires { adapter.has_continuous(); adapter.continuous_mode_signature(); }) {
+        restore_csig = in.sigs_on && adapter.has_continuous();
+        if (restore_csig) end_csig = adapter.continuous_mode_signature();
+    }
+    std::vector<double> t0s, t1s, rows;
+    pulsim::Vector x0, xm, xe, xl, yg, xs;
+    std::vector<Real> cuts, fv;
+    // Gauss-Legendre, 3 points on [0, 1]
+    const Real r15 = std::sqrt(Real{0.15});
+    const Real gx[3] = {Real{0.5} - r15, Real{0.5}, Real{0.5} + r15};
+    const Real gw[3] = {Real{5} / Real{18}, Real{8} / Real{18}, Real{5} / Real{18}};
+    std::size_t next_pre = 0, mi = 0, si = 0;
+    const MaskT* last = nullptr;
+    pulsim::Size last_sig = 0;
+    for (std::size_t i = 1; i < n && i < in.on.size(); ++i) {
+        if (!in.on[i]) continue;
+        const Real ta = tp[i - 1], tb = tp[i], h = tb - ta;
+        if (!(h > Real{0})) continue;
+        while (mi + 1 < in.masks.size() && in.masks[mi + 1].first <= i) ++mi;
+        if constexpr (requires { adapter.set_continuous_mode_signature(pulsim::Size{0}); }) {
+            while (si + 1 < in.sigs.size() && in.sigs[si + 1].first <= i) ++si;
+            const pulsim::Size sig = in.sigs.empty() ? pulsim::Size{0} : in.sigs[si].second;
+            if (restore_csig && (last == nullptr || sig != last_sig)) {
+                adapter.set_continuous_mode_signature(sig);
+                last_sig = sig;
+                last = nullptr;   // the mode resolves again under the new signature
+            }
+        }
+        const MaskT& step_mask = in.masks[mi].second;
+        if (last == nullptr || !(*last == step_mask)) {   // a mode resolve per change only
+            adapter.set_mask(step_mask);
+            last = &step_mask;
+        }
+        x0 = row(i - 1);   // the post-event row: where the interval's flow starts
+        while (next_pre < in.pre_index.size() && in.pre_index[next_pre] < i) ++next_pre;
+        if (next_pre < in.pre_index.size() && in.pre_index[next_pre] == i) xl = in.pre_states[next_pre];
+        else xl = row(i);
+        if (xl.size() != x0.size() || !adapter.exact_mean_state_into(ta, x0, h, xm)) continue;
+        xe.resize(x0.size());
+        adapter.exact_advance_state_into(ta, x0, h, xe);
+        if (x0.size() > 0) {   // a state-free circuit (sources and resistors only) lands trivially
+            const Real scale = x0.cwiseAbs().maxCoeff() + xl.cwiseAbs().maxCoeff();
+            if (!((xe - xl).cwiseAbs().maxCoeff() <= Real{1e-9} * scale)) continue;
+        }
+        const std::size_t at = rows.size();
+        if (quad != nullptr) {
+            if constexpr (requires(std::vector<Real>& o) { adapter.exact_fast_samples(ta, h, o, Real{1}); }) {
+                const std::size_t np = quad->prods.size();
+                fv.resize(quad->forms.size());
+                rows.resize(at + np, 0.0);
+                adapter.exact_fast_samples(Real{0}, h, cuts, Real{0.5});
+                cuts.push_back(h);
+                // an oscillation: pieces of at most a sixth of its period (a lightly damped
+                // ring under one piece read a resistor +26 %); past 256 pieces: NaN (the
+                // row reading stays)
+                const Real om = adapter.exact_max_imag();
+                std::vector<Real> fine;
+                Real s0 = Real{0};
+                for (const Real s1 : cuts) {
+                    if (!(s1 > s0)) continue;
+                    const auto k = static_cast<std::size_t>(std::ceil((s1 - s0) * om * Real{6} / (Real{2} * std::numbers::pi_v<Real>)));
+                    const std::size_t kk = std::max<std::size_t>(1, std::min<std::size_t>(k, 257));
+                    for (std::size_t j = 1; j <= kk; ++j) fine.push_back(s0 + (s1 - s0) * static_cast<Real>(j) / static_cast<Real>(kk));
+                    s0 = s1;
+                }
+                const bool too_many = fine.size() > 256;
+                s0 = Real{0};
+                for (const Real s1 : fine) {
+                    if (too_many) break;
+                    if (!(s1 > s0)) continue;
+                    for (int g = 0; g < 3; ++g) {
+                        const Real s = s0 + gx[g] * (s1 - s0);
+                        adapter.exact_advance_state_into(ta, x0, s, xs);
+                        recover_as_full_(adapter, ta + s, xs, yg);
+                        for (std::size_t j = 0; j < fv.size(); ++j) {
+                            Real v = Real{0};
+                            for (const auto& [c, w] : quad->forms[j]) {
+                                if (c < -1 || c >= yg.size()) throw py::index_error("interval_sq: column out of range");
+                                v += c == -1 ? w : w * yg[c];   // column -1: the constant 1
+                            }
+                            fv[j] = v;
+                        }
+                        for (std::size_t q = 0; q < np; ++q) {
+                            Real pr = gw[g] * (s1 - s0) / h;
+                            for (const long j : quad->prods[q]) pr *= fv[static_cast<std::size_t>(j)];
+                            rows[at + q] += pr;
+                        }
+                    }
+                    s0 = s1;
+                }
+                if (too_many)
+                    for (std::size_t q = 0; q < np; ++q) rows[at + q] = std::numeric_limits<double>::quiet_NaN();
+                t0s.push_back(ta);
+                t1s.push_back(tb);
+            }
+            continue;
+        }
+        for (int g = 0; g < 3; ++g) {
+            recover_as_full_(adapter, ta + gx[g] * h, xm, yg);
+            if (g == 0) rows.resize(at + static_cast<std::size_t>(yg.size()), 0.0);
+            for (Eigen::Index c = 0; c < yg.size(); ++c) rows[at + static_cast<std::size_t>(c)] += gw[g] * yg[c];
+        }
+        t0s.push_back(ta);
+        t1s.push_back(tb);
+    }
+    if constexpr (requires { adapter.set_continuous_mode_signature(pulsim::Size{0}); }) {
+        if (restore_csig) adapter.set_continuous_mode_signature(end_csig);
+    }
+    const auto m = static_cast<py::ssize_t>(t0s.size());
+    if (m == 0) return py::none();
+    const auto w = quad != nullptr ? static_cast<py::ssize_t>(quad->prods.size())
+                                    : static_cast<py::ssize_t>(rows.size()) / m;
+    py::array_t<double> a0(m), a1(m);
+    py::array_t<double> st(std::vector<py::ssize_t>{m, w});
+    std::copy(t0s.begin(), t0s.end(), a0.mutable_data());
+    std::copy(t1s.begin(), t1s.end(), a1.mutable_data());
+    std::copy(rows.begin(), rows.end(), st.mutable_data());
+    py::dict im;
+    im["t0"] = std::move(a0);
+    im["t1"] = std::move(a1);
+    im["states"] = std::move(st);
+    return std::move(im);
+}
+
+template <class AdapterT, class ResultT>
+void interval_means_into(AdapterT& adapter, const ResultT& res, py::dict& d) {
+    using MaskT = typename decltype(res.sample_masks)::value_type;
+    if constexpr (!std::is_same_v<MaskT, PyMask>
+                  && requires(pulsim::Vector& o) {
+                         adapter.exact_mean_state_into(Real{0}, o, Real{0}, o);
+                         adapter.exact_advance_state_into(Real{0}, o, Real{0}, o);
+                     }) {
+        const auto n = res.times.size();
+        if (n < 2 || res.sample_masks.size() != n
+            || res.step_masks.size() != n) {
+            return;
+        }
+        auto in = std::make_shared<IntervalMeanInputs<MaskT>>();
+        in->times = py::array_t<double, py::array::c_style>::ensure(d["times"]);
+        in->states = py::array_t<double, py::array::c_style>::ensure(d["states"]);
+        if (!in->times || !in->states || in->states.ndim() != 2
+            || static_cast<std::size_t>(in->times.shape(0)) != n
+            || static_cast<std::size_t>(in->states.shape(0)) != n) {
+            return;
+        }
+        const pulsim::Size* ssig = nullptr;   // sample / step continuous signatures, when stored
+        const pulsim::Size* tsig = nullptr;
+        if constexpr (requires { res.sample_cont_sigs; res.step_cont_sigs; }) {
+            if (res.sample_cont_sigs.size() == n && res.step_cont_sigs.size() == n) {
+                ssig = res.sample_cont_sigs.data();
+                tsig = res.step_cont_sigs.data();
+            }
+        }
+        in->sigs_on = ssig != nullptr;
+        in->on.assign(n, 0);
+        for (std::size_t i = 1; i < n; ++i) {
+            if (!(res.sample_masks[i - 1] == res.step_masks[i])) continue;
+            if (ssig && ssig[i - 1] != tsig[i]) continue;
+            in->on[i] = 1;
+            if (in->masks.empty() || !(in->masks.back().second == res.step_masks[i]))
+                in->masks.emplace_back(i, res.step_masks[i]);
+            if (ssig && (in->sigs.empty() || in->sigs.back().second != tsig[i]))
+                in->sigs.emplace_back(i, tsig[i]);
+        }
+        if (in->masks.empty()) return;
+        in->pre_index = res.pre_event_index;
+        in->pre_states.reserve(res.pre_event_index.size());
+        for (std::size_t j = 0; j < res.pre_event_index.size() && j < res.pre_event_states.rows(); ++j)
+            in->pre_states.emplace_back(res.pre_event_states[j]);
+        in->pre_index.resize(in->pre_states.size());
+        py::object ad = py::cast(&adapter, py::return_value_policy::reference);
+        d["interval_means"] = py::cpp_function([in, ad]() -> py::object {
+            return interval_means_compute(ad.cast<AdapterT&>(), *in);
+        });
+        d["interval_sq"] = py::cpp_function([in, ad](const QuadSpec::Forms& forms,
+                                                     const std::vector<std::vector<long>>& prods) -> py::object {
+            for (const auto& pq : prods) {
+                if (pq.empty()) throw py::index_error("interval_sq: an empty product");
+                for (const long j : pq)
+                    if (j < 0 || j >= static_cast<long>(forms.size()))
+                        throw py::index_error("interval_sq: product names a missing form");
+            }
+            const QuadSpec q{forms, prods};
+            return interval_means_compute(ad.cast<AdapterT&>(), *in, &q);
+        });
+    } else {
+        (void)adapter; (void)res; (void)d;
+    }
+}
+
 /// Per-sample switch / diode mask as an (n_samples, n_switches) bool
 /// array — the same record `SimulationResult.switch_states` carries
 /// on the pwl / trbdf2 engines: row k is the STAMPED mask, the one in
@@ -785,14 +1042,36 @@ py::array_t<bool> sample_masks_to_array(const ResultT& res) {
     }
 }
 
-/// Event times and predicate types as arrays (cheap, always present).
+/// Event times and predicate types as arrays (cheap, always present). A diode
+/// predicate whose decision kept the mode (old_mask == new_mask) is no event and is not
+/// reported: the round-off re-fire one ulp after a located turn-off (v_D = +1.8e-15 V,
+/// decided OFF again) read as a second event at the same crossing (53 of 141 draws of
+/// C); a three-phase inverter's lone one sits 265 ns from the nearest event. n_events
+/// counts both: len(event_times) + len(diagnostics['event_breaks']). It
+/// stays in the kernel's log, a sample break like any event (the output rule's
+/// referee reads the line after it as the first after an event).
 template <class ResultT>
 void event_arrays(const ResultT& res, py::dict& d) {
-    const auto m = static_cast<py::ssize_t>(res.event_log.size());
+    const auto noop = [](const auto& e) {
+        if constexpr (requires { e.old_mask == e.new_mask; })
+            return (e.type == pulsim::dsed::PredicateType::DiodeOn
+                    || e.type == pulsim::dsed::PredicateType::DiodeOff)
+                   && e.old_mask == e.new_mask;
+        return false;
+    };
+    std::vector<std::size_t> keep;
+    std::vector<double> breaks;   // res.diagnostics['event_breaks']: the no-op instants
+    keep.reserve(res.event_log.size());
+    for (std::size_t i = 0; i < res.event_log.size(); ++i) {
+        if (!noop(res.event_log[i])) keep.push_back(i);
+        else breaks.push_back(res.event_log[i].t);
+    }
+    if (!breaks.empty()) d["event_breaks"] = py::array_t<double>(static_cast<py::ssize_t>(breaks.size()), breaks.data());
+    const auto m = static_cast<py::ssize_t>(keep.size());
     py::array_t<double> et(m);
     py::array_t<int> ty(m);
     for (py::ssize_t i = 0; i < m; ++i) {
-        const auto& e = res.event_log[static_cast<std::size_t>(i)];
+        const auto& e = res.event_log[keep[static_cast<std::size_t>(i)]];
         et.mutable_data()[i] = e.t;
         ty.mutable_data()[i] = static_cast<int>(e.type);
     }
@@ -1435,10 +1714,7 @@ void init_module(py::module_& m) {
                     // GIL cost only matters if the user actually
                     // provides a callback — most circuits use the
                     // auto-detected sine/PWM/pulse path.
-                    cpp_b_extra = [cb = std::move(b_extra_fn)](Real t) {
-                        py::gil_scoped_acquire gil;
-                        return cb(t).cast<Vector>();
-                    };
+                    cpp_b_extra = pulsim_bindings_common::py_b_extra(b_extra_fn);
                 }
                 return std::make_unique<NativeAdapter>(
                     builder.graph(), builder.pool(), cache,
@@ -2101,6 +2377,7 @@ void init_module(py::module_& m) {
             reconstruct_right_limits(adapter, res, d);
             reinit_records_into(adapter, res, d);
             d["states"] = take_rows(res.states);   // last: the rows were read above
+            interval_means_into(adapter, res, d);   // reads d["times"], d["states"]
             return d;
         },
         py::arg("adapter"),
@@ -2172,6 +2449,7 @@ void init_module(py::module_& m) {
             reconstruct_right_limits(adapter, res, d);
             reinit_records_into(adapter, res, d);
             d["states"] = take_rows(res.states);   // last: the rows were read above
+            interval_means_into(adapter, res, d);   // reads d["times"], d["states"]
             return d;
         },
         py::arg("adapter"),
@@ -2310,6 +2588,7 @@ void init_module(py::module_& m) {
             reconstruct_right_limits(adapter, res, d);
             reinit_records_into(adapter, res, d);
             d["states"] = take_rows(res.states);   // last: the rows were read above
+            interval_means_into(adapter, res, d);   // reads d["times"], d["states"]
             return d;
         },
         py::arg("adapter"),

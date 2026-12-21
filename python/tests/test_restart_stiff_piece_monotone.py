@@ -86,8 +86,10 @@ def test_the_step_after_a_short_piece_follows_the_exact_engine(sens):
 
 def _piece_end_rows(r, L=47e-6):
     """(row index, row, closed form, z) for each piece after a located zero-current turn-off: the
-    closed form of the OFF mode (tau = 2*g_off*L, V(out) held over the piece) started from pwl's
-    own right limit at the cut, so only the piece's integration error is graded."""
+    closed form of the OFF mode (tau = 2*g_off*L, V(out) held over the piece) started from the
+    current the piece integrates from, the cut's left limit, so only the piece's integration
+    error is graded. (The right-limit row is the slow manifold of that 2e-13 s mode, as the
+    exact engine's: v(sw) = v(out) and the leak current; the piece still decays the mode.)"""
     w = p.with_event_limits(r)
     t, il, vo = np.asarray(w.times), np.asarray(w.i("L")), np.asarray(w.v("out"))
     tg, vg = np.asarray(r.times), np.asarray(r.v("sw"))
@@ -102,7 +104,7 @@ def _piece_end_rows(r, L=47e-6):
         if not 0 < h < tg[kg] - tg[kg - 1] or (tg[kg] - h / 2) / 2e-5 % 1.0 < 0.49:
             continue
         i_eq = G_OFF * VIN - 2 * G_OFF * vo[j - 1]
-        i_end = i_eq + (il[j - 1] - i_eq) * np.exp(-h / tau)
+        i_end = i_eq + (il[j - 2] - i_eq) * np.exp(-h / tau)
         out.append((kg, vg[kg], (G_OFF * VIN - i_end) / (2 * G_OFF), -h / tau))
     return out
 

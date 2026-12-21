@@ -1,7 +1,8 @@
 """add-branch-form-ideal-switch groups 3 and 4: the branch form on the engines.
 
 * 3.4 with ``R_on = 1e-3``, ``g_off = 1e-9`` the branch form reproduces the conductance form
-  (``g_on = 1e3``) within 1e-10 on the buck, the bridge rectifier and the three-phase inverter;
+  (``g_on = 1e3``) within 1e-10 on the buck and the three-phase inverter; on the bridge
+  rectifier (split on) within a tenth of either form's own step error;
 * 4.4 the ideal switch (``R_on = 0``) charges an RL to the ideal closed form; the structural pass
   refuses a floating node and an ideal voltage loop by name, and runs once per mode;
 * 4.1 / 4.3 API, YAML and the engine column of the branch form.
@@ -54,12 +55,12 @@ def _buck(branch):
     return b, dict(t_end=2e-3, dt=T / 100, switch_fn=fn, engine="pwl"), "out"
 
 
-def _bridge(branch):
+def _bridge(branch, R_on=1e-3):
     b = p.CircuitBuilder()
     b.add_sine_voltage_source("V", "ac", "gnd", 0.0, 100.0, 50.0)
     for nm, a, c in (("D1", "ac", "p"), ("D2", "gnd", "p"), ("D3", "n", "ac"), ("D4", "n", "gnd")):
         if branch:
-            b.add_diode(nm, a, c, form="branch", R_on=1e-3, g_off=1e-9)
+            b.add_diode(nm, a, c, form="branch", R_on=R_on, g_off=1e-9)
         else:
             b.add_diode(nm, a, c, 1e3, 1e-9)
     b.add_capacitor("C", "p", "n", 1000e-6)
@@ -102,18 +103,27 @@ def _inverter(branch):
     return b, dict(t_end=4e-3, dt=1e-6, switch_fn=fn, engine="pwl"), "ma"
 
 
-_BRIDGE_SPLIT = (
-    "OPEN (found 2026-12-02 on the release branch, decided defaults): with the split on (the "
-    "release default) the split locator decides the bridge's crossings differently in the two "
-    "forms (restart_crossings_unmoved 6 conductance / 4 branch, split_locator_trials 60 / 61): "
-    "the bus differs by 1.86e-4 V at t = 23.7 ms (1.9e-6 of 100 V), while both are 0.0115 V "
-    "from the same circuit at dt = 1e-7. With the split off (or the restart rule off) the forms "
-    "agree to 1.5e-11 V. Passed on main (split off).")
+def _assert_bridge_forms_agree_within_their_error(rc, rb, kw, pn, nn):
+    """With the split on (the default) the two forms locate the bridge's crossings through
+    different trial solves (restart_crossings_unmoved 6 conductance / 4 branch), so they agree
+    only to the error of the located crossings, not to 1e-10. Measured 2026-12-18: the bus
+    differs by 1.861e-4 V at 23.7 ms; each form is 1.1503e-2 V (max) from the conductance form
+    at dt = 1e-7 (gap / error 0.016). Bands: gap <= 0.1 x each form's error, each error
+    <= 2e-2 V. Control: a branch form with R_on 1.1e-3 (10 % off) reads gap / error 0.56."""
+    def v(r):
+        return np.asarray(r.v(pn)) - np.asarray(r.v(nn))
+    bf = _bridge(False)[0]
+    rf = _sim(bf, **{**kw, "dt": 1e-7})
+    t, vc, vb = np.asarray(rc.times), v(rc), v(rb)
+    vf = np.interp(t, np.asarray(rf.times), v(rf))
+    errs = np.max(np.abs(vc - vf)), np.max(np.abs(vb - vf))
+    assert max(errs) <= 2e-2, errs
+    gap = np.max(np.abs(vb - vc))
+    assert gap <= 0.1 * min(errs), (gap, errs)
+    return gap / min(errs)
 
 
-@pytest.mark.parametrize("make", [
-    _buck, pytest.param(_bridge, marks=pytest.mark.xfail(strict=False, reason=_BRIDGE_SPLIT)),
-    _inverter], ids=["buck", "bridge", "inverter"])
+@pytest.mark.parametrize("make", [_buck, _bridge, _inverter], ids=["buck", "bridge", "inverter"])
 def test_branch_form_reproduces_the_conductance_form(make):
     bc, kw, node = make(False)
     bb, kwb, _ = make(True)
@@ -129,6 +139,9 @@ def test_branch_form_reproduces_the_conductance_form(make):
     assert vc.shape == vb.shape
     span = np.ptp(vc)
     assert span > 1.0                                  # the circuit does something
+    if make is _bridge:
+        _assert_bridge_forms_agree_within_their_error(rc, rb, kw, *node)
+        return
     assert np.max(np.abs(vb - vc)) <= 1e-10 * max(1.0, np.max(np.abs(vc)))
 
 
@@ -315,19 +328,19 @@ def test_branch_form_reproduces_the_conductance_bridge_without_the_split():
     assert np.max(np.abs(vb - vc)) <= 1e-10 * max(1.0, np.max(np.abs(vc)))
 
 
-@pytest.mark.xfail(strict=False, reason=(
-    "open (RELEASE_OPEN_DEFECTS (a)): under the restart rule + split the D1/D4 pair's "
-    "turn-on is located on whichever diode's own chord crosses first; D4 reads the DC "
-    "island's potential, held by Rg = 1 MOhm against C/h and resolved only to ~2e-6 V of "
-    "a 2.6e-4 V swing per step, so round-off picks D1 in one form and D4 in the other "
-    "(cuts 9.8e-8 s apart, the bus 1.86e-4 V apart at 23.7 ms, inside the 2.2e-3 V "
-    "integration error of either form)"))
 def test_branch_form_reproduces_the_conductance_bridge_under_the_split():
+    """Under the restart rule + split the D1/D4 pair's turn-on is located on whichever
+    diode's own chord crosses first; D4 reads the DC island's potential, held by Rg = 1 MOhm,
+    so round-off picks D1 in one form and D4 in the other (cuts 9.8e-8 s apart). The forms
+    then agree to the located crossings' error, not to 1e-10: same bands and numbers as
+    the default cell (_assert_bridge_forms_agree_within_their_error). The control (R_on
+    10 % off) must leave the band."""
     rule_split = dict(discontinuity_restart=True, enable_substep_state_correction=True,
                       control_tick="state", device_path="interface")
     bc, kw, (pn, nn) = _bridge(False)
-    bb, _, _ = _bridge(True)
-    rc, rb = _sim(bc, **kw, **rule_split), _sim(bb, **kw, **rule_split)
-    vc = np.asarray(rc.v(pn)) - np.asarray(rc.v(nn))
-    vb = np.asarray(rb.v(pn)) - np.asarray(rb.v(nn))
-    assert np.max(np.abs(vb - vc)) <= 1e-10 * np.max(np.abs(vc))
+    kw = {**kw, **rule_split}
+    rc = _sim(bc, **kw)
+    _assert_bridge_forms_agree_within_their_error(rc, _sim(_bridge(True)[0], **kw), kw, pn, nn)
+    with pytest.raises(AssertionError):
+        _assert_bridge_forms_agree_within_their_error(
+            rc, _sim(_bridge(True, R_on=1.1e-3)[0], **kw), kw, pn, nn)

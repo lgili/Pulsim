@@ -380,6 +380,15 @@ struct StepEquivalentResult {
         ipd_m_frac = m_scaled - static_cast<Real>(ipd_s_base);
     }
 
+    // Dead-time SMs conduct through their anti-parallel diodes; i_b > 0
+    // flows into the + terminal (the sign under which dv_C = m i / C charges):
+    //   HB:  i_b > 0 => upper diode, SM inserted (+1); i_b < 0 => lower diode, bypassed (0).
+    //   FB:  the diode bridge always charges: contribution +sign(i_b).
+    // A window covers the fraction w of this step and the target state the
+    // rest, so a t_dead below dt (or a round-off extra step) weighs what it lasts.
+    const Real diode = is_fb ? ((i_b > Real{0.0}) ? Real{1.0} : (i_b < Real{0.0}) ? Real{-1.0} : Real{0.0})
+                             : ((i_b > Real{0.0}) ? Real{1.0} : Real{0.0});
+    Real dead_eff = Real{0.0};
     for (Index k = 0; k < n_sm; ++k) {
         // Target *magnitude* per SM (1 = active, 0 = bypass) — the
         // FB sign is encoded later as (target_pos, target_neg).
@@ -447,6 +456,11 @@ struct StepEquivalentResult {
                 }
             }
         }
+        if (in_dead_time_until[k] > Real{0.0}) {
+            const Real w = std::clamp((in_dead_time_until[k] - t) / dt, Real{0.0}, Real{1.0});
+            const Real tgt = static_cast<Real>(tgt_s1 - (is_fb ? tgt_s2 : 0));
+            dead_eff += w * diode + (Real{1.0} - w) * tgt;
+        }
     }
 
     Index s_w = 0;   // +inserted
@@ -458,24 +472,10 @@ struct StepEquivalentResult {
         else                       ++s_u;
     }
 
-    // Effective signed insertion count (per SM contribution in {-1, 0, +1}).
-    // Free-wheel / dead-time SMs get a current-direction-dependent override:
-    //   HB:  i_b > 0 ⇒ bypassed (contribute 0); i_b < 0 ⇒ inserted (+1).
-    //   FB:  i_b > 0 ⇒ -1 contribution (D2a + D1b conduct);
-    //        i_b < 0 ⇒ +1 contribution (D1a + D2b conduct).
-    Index s_eff;
-    if (!is_fb) {
-        // Original HB behaviour preserved: s_u SMs add to "inserted"
-        // count when i_b < 0.
-        s_eff = (i_b < Real{0.0}) ? (s_w + s_u) : s_w;
-    } else {
-        const Index dt_contrib = (i_b > Real{0.0}) ? -s_u
-                              : (i_b < Real{0.0}) ? +s_u
-                                                  : Index{0};
-        s_eff = s_w - s_n + dt_contrib;
-    }
-    const Real m_b_eff = static_cast<Real>(s_eff) /
-                          static_cast<Real>(n_sm);
+    // Dead-time SMs have both bits 0 (a settled FB bypass too, but it is not
+    // in dead time): they enter only through dead_eff.
+    const Real s_eff = static_cast<Real>(is_fb ? s_w - s_n : s_w) + dead_eff;
+    const Real m_b_eff = s_eff / static_cast<Real>(n_sm);
     const Real v_b = m_b_eff * v_C;
     const Real leak = v_C * r_p_inv;
     const Real dv_dt = (m_b_eff * i_b - leak) / c_arm;

@@ -49,6 +49,22 @@ def test_uniform_and_clustered_grids_give_the_same_avg_rms():
         a, b = Signal(f(tu), tu), Signal(f(t), t)
         assert a.avg() == pytest.approx(b.avg(), rel=1e-12)
         assert a.rms() == pytest.approx(b.rms(), rel=1e-12)
+    # a PWM wave recorded as an event-landed run stores it: the left limit,
+    # then the right limit, at each edge (edges binary-exact: D T = 1/16)
+    T, D, H = 0.25, 0.25, 2.0
+    rise, fall = np.arange(4) * T, np.arange(4) * T + D * T
+
+    def pwm(grid):
+        g = np.unique(np.concatenate([grid, rise, fall, [1.0]]))
+        y = np.where(g / T - np.floor(g / T) < D, H, 0.0)
+        y[-1] = 0.0                                   # the left limit at t = 1
+        k = np.isin(g, np.concatenate([rise[1:], fall]))
+        at = np.where(k)[0]
+        return Signal(np.insert(y, at, np.where(np.isin(g[k], fall), H, 0.0)),
+                      np.insert(g, at, g[k]))
+    for s in (pwm(tu), pwm(t)):
+        assert s.avg() == pytest.approx(D * H, rel=1e-12)
+        assert s.rms() == pytest.approx(np.sqrt(D) * H, rel=1e-12)
 
 
 def test_t_is_never_carried_where_it_no_longer_matches():

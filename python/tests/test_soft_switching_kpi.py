@@ -98,7 +98,8 @@ ENGINES = {"pwl": "runner default", "trbdf2": "runner variable",
 V_TOL = {"dsed": 1e-9, "trbdf2": 1e-4, "pwl": 1e-3, "pwl_restart": 1e-3, "pwl_release": 1e-3}
 E_TOL = {"dsed": 3e-5, "trbdf2": 1e-3, "pwl_restart": 1e-2, "pwl_release": 1e-2, "pwl": 1e-2, "pwl_plain": 1e-2}
 TRAP9 = ("known: trap 9 -- the plain fixed engine books each commutation one step early and rings on "
-         "the switch node; measured: {}")
+         "the switch node; measured: {}. docs/known-limitations.md, 'Non-default configurations: open marks', row 'Restart rule off (trap 9): ZVS and "
+         "switching-energy KPIs'")
 KNOWN_PWL = {   # (ZVS / turn-on voltage, switching energy): the first assertion each fails
     "llc_half_bridge_zvs": (TRAP9.format("v_DS at S_lo's 4 us turn-on 0.918 V vs the truth's -0.0011 V"),
                             TRAP9.format("S_hi energy 9.250e-11 J vs exact 7.022e-11 J (+32 %; S_lo +62 %)")),

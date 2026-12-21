@@ -1112,3 +1112,12 @@ filters): see 4.4.
   (`refactor-unified-transient-stepper` 10.x replaces it with the stepper's backward Euler; on the
   release branch it refuses branch-form devices by name, `update-number-changing-release` 1.7), so a feed there would be
   deleted with it. The rest of 7.2 stays open.
+
+## 34. Task 6.2 narrowed to trapezoidal steps (the maintainer, 2026-12-11)
+- The per-step `∫i dt = C·Δv` identity on pwl is specified on trapezoidal steps. On the default
+  fixed engine's restart steps (the restart rule's SDIRK start at an event) the stored-sample
+  reading differs from C·Δv by an h³ reporting term while KCL holds at every stored sample
+  (settled by an earlier review: 1.2e-7 relative per step, 5.6e-9 over the whole run). Met by
+  `test_recorder_device_readings.py::test_capacitor_charge_per_step_on_the_trapezoidal_fixed_step`
+  (restart-less pwl, every step after the first, band 200·ε·C·|v|).
+

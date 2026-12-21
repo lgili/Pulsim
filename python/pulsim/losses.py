@@ -309,8 +309,10 @@ def _conduction_stats(v: np.ndarray,
     vs = v if v_start is None else np.asarray(v_start, dtype=float)
     gs = g_arr if g_start is None else _arr(g_start, v)
     I2 = None
+    Q = None
     if branch is not None:
-        times, i, i_s, E, I2 = branch
+        times, i, i_s, E, I2, *rest = branch
+        Q = rest[0] if rest else None
     else:
         i_s = i if i_start is None else i_start
         E = _branch_energy(times, v, g_arr, vs, gs)
@@ -318,7 +320,8 @@ def _conduction_stats(v: np.ndarray,
     if T <= 0:
         T = 1.0
     if times.size > 1:
-        Q = _views.pl_integral(times, i, i_s)
+        if Q is None:
+            Q = _views.pl_integral(times, i, i_s)
         i_avg, P_avg, E_total = Q / T, E / T, E
     else:
         p = v * i
@@ -471,20 +474,54 @@ def _branch_i2(t, i_w, i_s_w, i2_w, i2_s_w, same_w) -> float:
 
 
 def _diode_integral_starts(builder, result, trace, bid: int, nodes, bit: int,
-                           states_s, masks_s, times):
+                           states_s, masks_s, times, mean_starts=False):
     """``(v_start, closed_start, current_start)`` a PWL diode's time
     integrals run each step from: the trace's (state values), or on a
     restart-rule run (``result.quadrature_starts``) the rows of
     ``states_s`` / ``masks_s`` (:func:`_result_views.quadrature_overlay`),
-    the method's quadrature starts."""
+    the method's quadrature starts; ``mean_starts``: those rows also carry
+    right limits ahead of interval means
+    (:func:`_result_views.mean_step_right_limits`)."""
     qs = getattr(result, "quadrature_starts", None)
-    if (qs is None or len(qs["after"]) == 0 or masks_s is None or bit < 0
+    if (((qs is None or len(qs["after"]) == 0) and not mean_starts)
+            or masks_s is None or bit < 0
             or masks_s.shape[0] != states_s.shape[0]):
         return trace.v_start, trace.closed_start, trace.current_start
     v_s = (_views.node_voltage_trace(states_s, int(nodes[0]))
            - _views.node_voltage_trace(states_s, int(nodes[1])))
     c_s = np.asarray(masks_s[:, bit], dtype=bool)
     return v_s, c_s, _probes.law_current(builder, trace.name, bid, states_s, times, c_s, result=result)
+
+
+def _quad_sq(a: np.ndarray, c: np.ndarray, m: np.ndarray) -> np.ndarray:
+    """Mean of q² over [0, 1] for the quadratic q with q(0) = a, q(1) = c
+    and mean m: q = a + b s + d s², b = 6m - 4a - 2c, d = 3a + 3c - 6m."""
+    b, d = 6.0 * m - 4.0 * a - 2.0 * c, 3.0 * a + 3.0 * c - 6.0 * m
+    return a * a + a * b + (2.0 * a * d + b * b) / 3.0 + 0.5 * b * d + 0.2 * d * d
+
+
+def _row_means(result, times: np.ndarray, w: int) -> "Optional[np.ndarray]":
+    """Per sample ``k`` the mean state over the step ``(t[k-1], t[k]]``
+    from ``result.interval_means`` (NaN rows where none), or None."""
+    im = getattr(result, "interval_means", None)
+    if im is None or times.size < 2:
+        return None
+    ms = np.asarray(im["states"], dtype=float)
+    if ms.ndim != 2 or ms.shape[1] != w:
+        return None
+    return _rows_of_intervals(times, im["t0"], im["t1"], ms)
+
+
+def _rows_of_intervals(times, t0, t1, ms):
+    """Per sample ``k`` the row of ``ms`` whose interval is ``(t[k-1], t[k]]`` (NaN where none)."""
+    t0, t1, w = np.asarray(t0, dtype=float), np.asarray(t1, dtype=float), ms.shape[1]
+    r = np.searchsorted(times, t1)
+    ok = (r > 0) & (r < times.size)
+    r, t0, t1, ms = r[ok], t0[ok], t1[ok], ms[ok]
+    ok = (times[r] == t1) & (times[r - 1] == t0)
+    out = np.full((times.size, w), np.nan)
+    out[r[ok][::-1]] = ms[ok][::-1]   # a row stored twice keeps its first mean
+    return out
 
 
 def _window_conductance(win: "_views.TimeWindow", v: np.ndarray,
@@ -494,7 +531,10 @@ def _window_conductance(win: "_views.TimeWindow", v: np.ndarray,
                         v_off_start: "Optional[np.ndarray]" = None,
                         *, i: np.ndarray, i_start: np.ndarray,
                         flip: "Optional[np.ndarray]" = None,
-                        at_end: "Optional[np.ndarray]" = None):
+                        at_end: "Optional[np.ndarray]" = None,
+                        v_mean: "Optional[np.ndarray]" = None,
+                        v_sq: "Optional[np.ndarray]" = None,
+                        vo_sq: "Optional[Tuple[float, np.ndarray]]" = None):
     """``(times, i, i_start, E, I2)`` of a conductance branch (``i = g·v``,
     whole-run per-sample arrays) restricted to ``win``: the window's
     times, the branch current at each windowed sample and step start,
@@ -542,7 +582,19 @@ def _window_conductance(win: "_views.TimeWindow", v: np.ndarray,
     from its own end values: the rectangle of the end power and ``i²``, an
     O(h²) error per edge where the trapezoid's half step of the other
     state is O(h) (a switch's ``i_rms`` +1.54e-3 / +7.0e-4 at dt = 5e-8 /
-    2.5e-8 against the exact engine)."""
+    2.5e-8 against the exact engine).
+
+    ``v_mean`` (per sample ``k``, NaN where none): the mean of ``v`` over
+    the step, from the result's interval means (:func:`_row_means`). On
+    the whole run a one-stamp step that has one reads ``v`` and ``i`` as
+    the quadratic through its two ends and that mean (as ``res.rms``:
+    O(h^4) where the line is O(h^2)); the tuple then carries a sixth
+    entry, ``∫ i dt``.
+
+    ``v_sq`` (per sample, NaN where none): the exact mean of ``v²`` over the step
+    (``result._interval_sq_fn``, grid runs): it replaces the quadratic's mean square,
+    which reads a transient faster than the step as a parabola. ``vo_sq``:
+    ``(V_f, per sample exact mean of (v − V_f)²)`` for an offset branch's on steps."""
     v = np.asarray(v, dtype=float)
     g = np.asarray(g, dtype=float)
     vs = np.asarray(v_start, dtype=float)
@@ -559,15 +611,37 @@ def _window_conductance(win: "_views.TimeWindow", v: np.ndarray,
     if v_off is not None:
         return _window_offset_branch(win, v, g, vs, gs, v_off,
                                      v_off if v_off_start is None
-                                     else v_off_start, i, i_s)
+                                     else v_off_start, i, i_s,
+                                     v_mean=v_mean, at_end=at_end, v_sq=v_sq,
+                                     vo_sq=vo_sq)
     same = np.ones(v.size, dtype=bool)
     same[1:] = gs[:-1] == g[1:]
     if flip is not None:
         same &= ~flip
+    dE = dI2 = dQ = 0.0
+    use = _mean_use(win, v_mean, same, at_end)
+    if use is not None:
+        h = _mean_overlap(win, use)
+        gk = g[1:][use]
+        a, c, m = vs[:-1][use], v[1:][use], v_mean[1:][use]
+        ia, ic = i_s[:-1][use], i[1:][use]
+        im = gk * m   # i = g·v on a one-stamp step
+        msq, isq = _quad_sq(a, c, m), _quad_sq(ia, ic, im)
+        if v_sq is not None:
+            ok = np.isfinite(v_sq[1:][use])
+            msq = np.where(ok, v_sq[1:][use], msq)
+            isq = np.where(ok, gk * gk * msq, isq)
+        dE = float(np.dot(h * gk, msq - (a * a + a * c + c * c) / 3.0))
+        dI2 = float(np.dot(h, isq - (ia * ia + ia * ic + ic * ic) / 3.0))
+        dQ = float(np.dot(h, im - 0.5 * (ia + ic)))
     if win.whole:
-        return (win.times, i, i_s,
-                _branch_energy(win.times, v, g, vs, gs, same=same[1:]),
-                _branch_i2(win.times, i, i_s, i * i, i_s * i_s, same[1:]))
+        out = (win.times, i, i_s,
+               _branch_energy(win.times, v, g, vs, gs, same=same[1:]),
+               _branch_i2(win.times, i, i_s, i * i, i_s * i_s, same[1:]))
+        if use is None:
+            return out
+        return (*out[:3], out[3] + dE, out[4] + dI2,
+                _views.pl_integral(win.times, i, i_s) + dQ)
     t = win.times
     i_w, i_s_w = win.cont(i, i_s)
     if t.size < 2:
@@ -581,19 +655,68 @@ def _window_conductance(win: "_views.TimeWindow", v: np.ndarray,
     trap = 0.5 * (p_s_w[:-1] + p_w[1:])
     E = float(np.dot(np.diff(t), np.where(same_w, lin, trap)))
     i2_w, i2_s_w = win.cont(i * i, i_s * i_s)
-    return t, i_w, i_s_w, E, _branch_i2(t, i_w, i_s_w, i2_w, i2_s_w, same_w)
+    # The charge takes the same interval-mean correction as E and I2, or i_avg
+    # contradicts E_total (light-load bridge on esdirk43: charge 31 % low).
+    return (t, i_w, i_s_w, E + dE, _branch_i2(t, i_w, i_s_w, i2_w, i2_s_w, same_w) + dI2,
+            _views.pl_integral(t, i_w, i_s_w) + dQ)
 
 
-def _window_offset_branch(win, v, g, vs, gs, off, off_s, i, i_s):
-    """:func:`_window_conductance` for ``i = g·(v − off)``."""
+def _mean_use(win, v_mean, same, at_end):
+    """Per step (element ``k-1`` for ``(t[k-1], t[k]]``), whether its stored
+    interval mean applies (one stamp, a mean, not an at-end step), or None."""
+    if v_mean is None or win.times_full.size < 2:
+        return None
+    use = same[1:] & np.isfinite(v_mean[1:])
+    if at_end is not None:
+        use &= ~at_end[1:]
+    return use
+
+
+def _mean_overlap(win, use):
+    """Each used step's length inside the window: a whole step counts in full;
+    a step a bound cuts takes its mean correction pro rata.
+    shortcut: pro rata is exact only for a whole step; the two cut steps of a window
+    carry O(their share of the pulse) error, upgrade if a bound must sit mid-pulse."""
+    return win.overlap()[1:][use]
+
+
+def _window_offset_branch(win, v, g, vs, gs, off, off_s, i, i_s,
+                          v_mean=None, at_end=None, v_sq=None, vo_sq=None):
+    """:func:`_window_conductance` for ``i = g·(v − off)``; ``v_mean`` as
+    there: a one-stamp step with a mean reads ``i = g·(q − o)`` through
+    the quadratic ``q`` of ``v`` (``p = o·i + i²/g``)."""
     off = np.asarray(off, dtype=float)
     off_s = np.asarray(off_s, dtype=float)
     same = np.ones(v.size, dtype=bool)
     same[1:] = (gs[:-1] == g[1:]) & (off_s[:-1] == off[1:])
+    dE = dI2s = dQs = 0.0
+    use = _mean_use(win, v_mean, same, at_end)
+    if use is not None:
+        use &= g[1:] != 0.0
+        h = _mean_overlap(win, use)
+        gk, o = g[1:][use], off[1:][use]
+        ia, ic = i_s[:-1][use], i[1:][use]
+        im = gk * (v_mean[1:][use] - o)
+        isq = _quad_sq(ia, ic, im)
+        if v_sq is not None:
+            # v_sq: mean v² (an off step, o = 0); vo_sq: mean (v − V_f)² (an on step at the
+            # device's V_f), each exact; any other offset keeps the quadratic
+            isq = np.where(np.isfinite(v_sq[1:][use]) & (o == 0.0), gk * gk * v_sq[1:][use], isq)
+        if vo_sq is not None and vo_sq[1] is not None:
+            vo, ok = vo_sq[1][1:][use], o == vo_sq[0]
+            isq = np.where(np.isfinite(vo) & ok & (o != 0.0), gk * gk * vo, isq)
+        dI2 = isq - (ia * ia + ia * ic + ic * ic) / 3.0
+        dQ = im - 0.5 * (ia + ic)
+        dE = float(np.dot(h, o * dQ + dI2 / gk))
+        dI2s, dQs = float(np.dot(h, dI2)), float(np.dot(h, dQ))
     if win.whole:
-        return (win.times, i, i_s,
-                _branch_energy(win.times, v, g, vs, gs, off, off_s),
-                _branch_i2(win.times, i, i_s, i * i, i_s * i_s, same[1:]))
+        out = (win.times, i, i_s,
+               _branch_energy(win.times, v, g, vs, gs, off, off_s),
+               _branch_i2(win.times, i, i_s, i * i, i_s * i_s, same[1:]))
+        if use is None:
+            return out
+        return (*out[:3], out[3] + dE, out[4] + dI2s,
+                _views.pl_integral(win.times, i, i_s) + dQs)
     t = win.times
     i_w, i_s_w = win.cont(i, i_s)
     if t.size < 2:
@@ -612,7 +735,8 @@ def _window_offset_branch(win, v, g, vs, gs, off, off_s, i, i_s):
     trap = 0.5 * (p_s_w[:-1] + p_w[1:])
     E = float(np.dot(np.diff(t), np.where(same_w, lin, trap)))
     i2_w, i2_s_w = win.cont(i * i, i_s * i_s)
-    return t, i_w, i_s_w, E, _branch_i2(t, i_w, i_s_w, i2_w, i2_s_w, same_w)
+    return (t, i_w, i_s_w, E + dE, _branch_i2(t, i_w, i_s_w, i2_w, i2_s_w, same_w) + dI2s,
+            _views.pl_integral(t, i_w, i_s_w) + dQs)
 
 
 def _window_vi_branch(win: "_views.TimeWindow", v: np.ndarray,
@@ -1079,6 +1203,7 @@ def _diode_turn_offs(trace, times: np.ndarray,
     n = closed.size
     if n < 2:
         return []
+    stamp = np.asarray(trace.closed, dtype=bool)
     t = np.asarray(times, dtype=float)
     ks = np.nonzero(closed[:-1] & ~closed[1:])[0] + 1
     v = np.asarray(trace.v, dtype=float)
@@ -1131,7 +1256,14 @@ def _diode_turn_offs(trace, times: np.ndarray,
                       v0 + (v1 - v0) * min(max((t_eval - float(t[j - 1])) / dt_j, 0.0), 1.0))
             flat = None
         else:
-            v_read, flat = _reverse_voltage_at(t, v, k, end, t_eval,
+            # trbdf2: a row still under the ON stamp that no longer conducts (the diode
+            # held on with reverse current to its located turn-off, now that the source
+            # edge's right limit starts that step reversed) is no blocking sample: a
+            # pulsed charger read V_R 0.35 V for 0.5 V
+            kb = k
+            while controlled and kb < end - 1 and stamp[kb]:
+                kb += 1
+            v_read, flat = _reverse_voltage_at(t, v, kb, end, t_eval,
                                                flat_atol)
         # Reverse bias only: a diode that stopped conducting inside its
         # 0 < v_D < V_th band blocks no voltage yet.
@@ -1992,7 +2124,15 @@ def impulse_losses(builder, result, *, t_from: Optional[float] = None,
     a record counts when its step starts inside ``[t_from, t_to)`` (the rule
     of the switching events). Engines without records give ``{}``. The exact
     engine's ``start_projection`` record (a given initial state the start mode
-    cannot keep) is caused by no device and is not booked here.
+    cannot keep) is caused by no device and is not booked here. A record
+    that carries per-device shares (``rec.energies``, ``engine='dsed'``: a
+    projected collapse split by each switch / diode's law) books each share
+    to its device and the rest of ``dW`` to the cause. A share at or below
+    ``1e-6·|dW|`` in size is left to the cause. A negative share (the
+    cause's rest included) is not an impulse: the device dissipated less during the collapse than its
+    collapsed (sampled) state does, so it corrects that device's sampled
+    conduction (``"E_cond_correction"``, which ``device_loss_summary`` adds
+    to ``E_total`` / ``P_avg``) and is not counted in ``n_impulses``.
     """
     out: Dict[str, Dict[str, Any]] = {}
     lo = -np.inf if t_from is None else float(t_from)
@@ -2000,11 +2140,21 @@ def impulse_losses(builder, result, *, t_from: Optional[float] = None,
     for rec in getattr(result, "reinit_records", None) or []:
         if not (lo <= float(rec.t) < hi) or getattr(rec, "kind", "") == "start_projection":
             continue
-        name = _impulse_cause(builder, result, rec)
-        e = out.setdefault(name, {"E_impulse_total": 0.0, "n_impulses": 0, "records": []})
-        e["E_impulse_total"] += float(rec.dW)
-        e["n_impulses"] += 1
-        e["records"].append(rec)
+        # dsed's per-device split of a projected collapse; the rest of dW is the cause's
+        shares = dict(zip(getattr(rec, "energy_devices", None) or (),
+                          getattr(rec, "energies", None) or ()))
+        cause = _impulse_cause(builder, result, rec)
+        floor = 1e-6 * abs(float(rec.dW))
+        shares = {k: float(v) for k, v in shares.items() if k != cause and abs(v) > floor}
+        shares[cause] = float(rec.dW) - sum(shares.values())
+        for name, E in shares.items():
+            e = out.setdefault(name, {"E_impulse_total": 0.0, "n_impulses": 0, "records": []})
+            if E < 0:
+                e["E_cond_correction"] = e.get("E_cond_correction", 0.0) + E
+                continue
+            e["E_impulse_total"] += E
+            e["n_impulses"] += 1
+            e["records"].append(rec)
     return out
 
 
@@ -2065,7 +2215,8 @@ def device_loss_summary(
       energy was booked to it. When a device with a kernel loss port has
       impulsive energy booked to it, the kernel deposited that energy in
       the port's junction too (``impulse_in_junction=True``; the port's
-      ``device_energy(...)["E_impulse"]``).
+      ``device_energy(...)["E_impulse"]``), a ``dsed`` split collapse's
+      share included (a negative share lowers the port's conduction).
     * **shockley_diode** (``add_shockley_diode``) — the current is the
       kernel's exponential law at each stored state
       (``static_device_readings``). Reports ``i_avg``,
@@ -2302,6 +2453,8 @@ def device_loss_summary(
         One entry per known device in branch-id order. Unknown
         kinds (sources, capacitors, ...) are skipped silently.
     """
+    from ._recorders import refuse_decimated
+    refuse_decimated(result, "device_loss_summary")
     # The window every statistic is taken over (the whole run by
     # default), checked against the run as simulated.
     # The events inside stored steps as rows (the fixed engine's event
@@ -2424,6 +2577,11 @@ def device_loss_summary(
     # rule's quadrature starts where stored (the same arrays otherwise);
     # edges and peaks keep the state values above
     states_q, masks_q = _views.quadrature_overlay(result, states_s, masks_s)
+    # the interval means (esdirk43, exact) per step: the conductance
+    # branches read each one-stamp step as the quadratic through it
+    states_m = _row_means(result, np.asarray(times, dtype=float), states.shape[1])
+    states_q, masks_q, mean_starts = _views.mean_step_right_limits(
+        result, states_q, masks_q, states_m)
     # The fixed engine's steps that start from a sample solved under another
     # mask (no right limit stored there): its trapezoidal rule takes such a
     # step half under each mask, so every current in it jumps at the step's
@@ -2478,6 +2636,36 @@ def device_loss_summary(
                 q_w = win.cont(states, q)[1]
             _edge_cache.update(e=e, q=q, q_w=q_w)
         return _edge_cache["e"], _edge_cache["q"], _edge_cache["q_w"]
+
+    _sq_fn = getattr(result, "_interval_sq_fn", None) if states_m is not None else None
+    _sq_cache: Dict[Tuple[int, int, float], np.ndarray] = {}
+
+    def _branch_vsq(desc_nodes, off: float = 0.0) -> "Optional[np.ndarray]":
+        """Per sample the exact mean of ``(v - off)²`` over its step, ``v`` the branch
+        voltage (grid runs on engine='dsed'; NaN where none), or None. One native pass
+        for every two-terminal branch of the circuit, and every diode / switch at its
+        V_f, on first use. With the offset inside the square there is no cancellation
+        (mean v² − 2·V_f·mean v + V_f² lost the 1 mV over a 0.7 V drop)."""
+        if _sq_fn is None:
+            return None
+        key = (int(desc_nodes[0]), int(desc_nodes[1]), float(off))
+        if key not in _sq_cache:
+            comps = builder.components() if hasattr(builder, "components") else ()
+            keys = {(int(c["nodes"][0]), int(c["nodes"][1]), 0.0) for c in comps
+                    if len(c.get("nodes") or ()) == 2 and None not in c["nodes"]}
+            keys |= {(int(c["nodes"][0]), int(c["nodes"][1]), float(c["params"]["V_f"]))
+                     for c in comps if len(c.get("nodes") or ()) == 2
+                     and None not in c["nodes"] and (c.get("params") or {}).get("V_f")}
+            keys = sorted((keys | {key}) - set(_sq_cache))
+            got = _sq_fn([[(c, w) for c, w in ((a, 1.0), (b, -1.0)) if c >= 0]
+                          + ([(-1, -o)] if o else []) for a, b, o in keys],
+                         [(j, j) for j in range(len(keys))])
+            if got is None:
+                return None
+            rows = _rows_of_intervals(np.asarray(times, dtype=float), got[0], got[1],
+                                      np.asarray(got[2], dtype=float))
+            _sq_cache.update({pq: rows[:, j] for j, pq in enumerate(keys)})
+        return _sq_cache[key]
 
     def _branch_v(st: np.ndarray, desc_nodes) -> np.ndarray:
         f, to = desc_nodes
@@ -2635,7 +2823,9 @@ def device_loss_summary(
             br = _window_conductance(
                 win, v_R, g_R, v_R_s, g_R, i=i_R,
                 i_start=_probes.law_current(builder, name, bid, states_q, times),
-                flip=flip, at_end=at_end)
+                flip=flip, at_end=at_end,
+                v_mean=None if states_m is None else _branch_v(states_m, nodes),
+                v_sq=_branch_vsq(nodes))
             stats = _conduction_stats(v_R, g_R, times, v_R_s, g_R, branch=br)
             if states_q is not states_s:   # the peak: state values only
                 stats.update(_peak_at(br[0], *win.cont(i_R, _probes.law_current(
@@ -2849,7 +3039,7 @@ def device_loss_summary(
             g_D = np.where(d_trace.closed, g_on_d, g_off)
             v_q, c_q, i_q = _diode_integral_starts(
                 builder, result, d_trace, int(bid), (from_id, to_id),
-                switch_bits.get(int(bid), -1), states_q, masks_q, times)
+                switch_bits.get(int(bid), -1), states_q, masks_q, times, mean_starts)
             g_D_s = np.where(c_q, g_on_d, g_off)
             if has_fb_d:
                 br = _window_vi_branch(
@@ -2861,8 +3051,14 @@ def device_loss_summary(
                               if V_f_d else (None, None))
                 br = _window_conductance(win, v_D, g_D, v_q,
                                          g_D_s, o_D, o_D_s, i=d_trace.current,
-                                         i_start=i_q, at_end=at_end)
-            _, i_D, i_D_s, _, _ = br
+                                         i_start=i_q, at_end=at_end,
+                                         v_mean=None if states_m is None
+                                         else _branch_v(states_m, (from_id, to_id)),
+                                         v_sq=_branch_vsq((from_id, to_id)),
+                                         vo_sq=None if not np.isscalar(V_f_d) or not V_f_d
+                                         else (float(V_f_d), _branch_vsq((from_id, to_id),
+                                                                         float(V_f_d))))
+            i_D, i_D_s = br[1], br[2]
             stats = _conduction_stats(v_D, g_D, times, v_q,
                                       g_D_s, branch=br)
             if states_q is not states_s:   # the peak: state values only
@@ -3035,8 +3231,11 @@ def device_loss_summary(
                                        closed, c_q_eff, at_end=at_end)
             else:
                 br = _window_conductance(win, v_SW, g_SW, v_q, g_q,
-                                         i=i_SW, i_start=i_q, at_end=at_end)
-            _, i_w, i_s_w, _, _ = br
+                                         i=i_SW, i_start=i_q, at_end=at_end,
+                                         v_mean=None if states_m is None
+                                         else _branch_v(states_m, nodes),
+                                         v_sq=_branch_vsq(nodes))
+            i_w, i_s_w = br[1], br[2]
             stats = _conduction_stats(v_SW, g_SW, times, v_q, g_q,
                                       branch=br)
             if i_q is not i_SW_s:   # the peak: state values only
@@ -3113,6 +3312,10 @@ def device_loss_summary(
                 entry["E_impulse_total"] = E_imp
                 entry["n_impulses"] = int(imp.get("n_impulses", 0))
                 entry["P_impulse_avg"] = E_imp / T if T > 0 else 0.0
+                corr = float(imp.get("E_cond_correction", 0.0))
+                if corr and "E_total" in entry:   # dsed: the collapse below the sampled state
+                    entry["E_total"] = float(entry["E_total"]) + corr
+                    entry["P_avg"] = float(entry["E_total"]) / T if T > 0 else 0.0
         # A loss port (set_device_losses) books the impulsive energy of the
         # records caused by its device into its junction in the kernel
         # (E_impulse of device_energy; add-in-kernel-event-losses item 3).
@@ -3121,7 +3324,13 @@ def device_loss_summary(
         for entry in summary:
             if entry.get("name") in ported and entry.get("E_impulse_total"):
                 entry["impulse_in_junction"] = True
+        # a source charging a capacitor at the start (dsed / trbdf2 list the
+        # source): no device carries that energy, so there is no entry to miss
+        sources = {c.get("name") for c in builder.components()
+                   if str(c.get("kind", "")).endswith("voltage_source")}
         for name, imp in impulses.items():
+            if name in sources:
+                continue
             warnings.warn(
                 f"device_loss_summary: {imp['E_impulse_total']:.6g} J of impulsive "
                 f"re-initialisation booked to {name!r}, which has no entry here.",

@@ -93,14 +93,14 @@ def test_an_island_of_two_fast_modes_keeps_its_charge(R2, nl, split):
     _check_island(R2, nl, split)
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "OPEN, release finding F-Y-5 (measured here 2026-11-25, release defaults explicit): the "
-    "island's charge over the event's step moves by 1.7205e-17 C of 1.0e-7 C (bound 1e-19 + "
-    "the 1e-18 C leak), with and without the split; the conductance form holds"))
 @pytest.mark.parametrize("split", [False, True])
 def test_f_y_5_the_island_keeps_its_charge_under_the_release_defaults(split):
     """Release finding F-Y-5 with the release defaults passed explicitly (branch-form
-    switches, mode_selection='auto', ...): the one-mode island (R2 = 1 uOhm), linear."""
+    switches, mode_selection='auto', ...): the one-mode island (R2 = 1 uOhm), linear.
+    It was an xfail: the charge over the event's step moved by 1.72e-17 C of 1.0e-7 C against
+    1.1e-18 C. That is inside the solve's round-off through R2's 1e6 S stamp (1.5e-16 C, the
+    derivation in _check_island); the conductance form's 6.1e-19 C reads 2.86e-17 C under
+    8-ulp draws of the same circuit. Closed as round-off, not a defect."""
     _check_island(1e-6, False, split, release=True)
 
 
@@ -127,7 +127,14 @@ def _check_island(R2, nl, split, release=False):
     # law's stages are Newton solves of the charge (tolerance 1e-9); over the rest of the
     # run the steps' own KCL rounding and that leakage
     leak = 1e-12 * V1 * DT
-    assert abs(qsum(kb + 1) - qsum(kb)) < (1e-9 if nl else 1e-12) * float(q0) + leak
+    # and the solve's own round-off through R2: its stamp's terms in n2's and n3's KCL rows are
+    # each G_R2·|v| (1e6 S x 33.3 V = 3.3e7 A at R2 = 1 uOhm) and cancel; a direct solve leaves
+    # a backward error of eps·G_R2·|v| A in each row, h·2·eps·G_R2·v_inf C on the island's charge
+    # (1.5e-16 C at 1 uOhm, 7e-21 C at 0.05 Ohm). Measured, R2 = 1 uOhm linear, fuzz seeds
+    # 0..60: 6.1e-19 C nominal, worst 2.86e-17 C (8 ulp on the C's and R's; the old band,
+    # 1.1e-18 C, failed it). R2 = 0.05 Ohm / 1 GOhm keep the 1.1e-18 C band (worst 7.5e-19 C).
+    roundoff = 2 * np.finfo(float).eps * vinf / R2 * DT
+    assert abs(qsum(kb + 1) - qsum(kb)) < (1e-9 if nl else 1e-12) * float(q0) + leak + roundoff
     assert abs(qsum(len(t) - 1) - qsum(kb)) < 1e-7 * float(q0)
     for n in names:   # after the step (both modes dead) and at the end
         assert vs[n][kb + 1] == pytest.approx(vinf, abs=1e-6 * V1), (n, vs[n][kb + 1], vinf)
@@ -257,13 +264,12 @@ def test_a_jump_whose_stage_1_also_turns_a_diode_is_recorded():
     _check_stage_1_diode(False)
 
 
-@pytest.mark.xfail(strict=True, raises=p.UnsupportedError, reason=(
-    "OPEN, release finding F-Y-6 (measured here 2026-11-25, release defaults explicit): "
-    "mode_selection='auto' refuses at t = 2.002928932e-06 s, 'no conduction state of the "
-    "diodes (Dl) is consistent (secondary ray)' (stage 1 after the jump); legacy records it"))
 def test_f_y_6_a_jump_whose_stage_1_turns_a_diode_under_the_release_defaults():
     """Release finding F-Y-6 with the release defaults passed explicitly (branch-form
-    switches and diode, mode_selection='auto', ...): the same circuit, the same truth."""
+    switches and diode, mode_selection='auto', ...): the same circuit, the same truth.
+    'auto' refused here (no resistor: the LCP's iscale sat at its 1e-12 A floor); the
+    diodes' and switches' g_off now enter it as a resistor's G. Record dW 9.26949999715e-8 J
+    against the closed form 9.2695e-8 J."""
     _check_stage_1_diode(True)
 
 

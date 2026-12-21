@@ -78,7 +78,7 @@ writing into it.
 | `DeprecationWarning` | `make_thyristor_switch_fn`, `BlockChain.add_thyristor` | `CircuitBuilder.add_thyristor` |
 | `DeprecationWarning` | `run_periodic_shooting`, `run_harmonic_balance` | `p.periodic_steady_state(..., engine='pwl', dt=dt)` |
 | `DeprecationWarning` | a Python callable as `measured=` / `setpoint=` of a control helper, `add_c_block(fn=)` | a node name (`measured="vout"`), `code=` or `lib=` |
-| `FutureWarning` | `add_igbt(...)` without `reverse_blocking` | pass `reverse_blocking=True` or `False` explicitly; the default becomes `True` in a later release |
+| `FutureWarning` | `add_igbt(...)` without `reverse_blocking` | pass `reverse_blocking=True` or `False` explicitly; the default becomes `True` in 4.0 (it stays `False` in every 3.x release) |
 
 ```python
 import warnings
@@ -493,7 +493,7 @@ returns a single float. Use `rng.normal`, `rng.uniform`,
 | `pulsim.sweep.Distribution.uniform(a, b)` | `lambda rng: rng.uniform(a, b)` |
 | `pulsim.sweep.Distribution.lognormal(μ, σ)` | `lambda rng: rng.lognormal(μ, σ)` |
 | `pulsim.sweep.Cartesian({...})` | `params={...}` kwarg on `p.sweep` |
-| `pulsim.sweep.metrics.rms_voltage(name)` | KPI lambda — extract the trace, compute RMS yourself |
+| `pulsim.sweep.metrics.rms_voltage(name)` | KPI lambda — `res.rms(f"v({name})")` (time-weighted) |
 | `pulsim.sweep.metrics.peak_current(name)` | KPI lambda — `np.max(np.abs(res.i(name)))` |
 | `pulsim.sweep.metrics.settling_time(...)` | KPI lambda — your own first-time-below-2 %-band logic |
 
@@ -508,7 +508,9 @@ def kpi(res, params):
     iL = np.asarray(res.i("L1"))
     return {
         "V_out_ss": float(vout[-1]),
-        "V_out_rms": float(np.sqrt(np.mean(vout ** 2))),
+        # time-weighted: np.sqrt(np.mean(vout**2)) weights samples, and
+        # without dt they cluster at events
+        "V_out_rms": res.rms("v(vout)"),
         "I_L_peak": float(np.max(np.abs(iL))),
     }
 ```

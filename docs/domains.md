@@ -12,7 +12,7 @@ and report the right unit.
 ```python
 b = pulsim.CircuitBuilder()
 b.node("tj", "thermal")        # "electrical" (default), "thermal", "mechanical"
-b.add_current_source("P", "gnd", "tj", 10.0)    # 10 W into the junction
+b.add_current_source("P", "tj", "gnd", 10.0)    # 10 W into the junction (a source drives OUT of its first node)
 b.add_resistor("Rjc", "tj", "ta", 0.5)          # 0.5 K/W
 c = b.build()
 c.node_domain("tj"), c.unit_of("tj")            # ("thermal", "degC")

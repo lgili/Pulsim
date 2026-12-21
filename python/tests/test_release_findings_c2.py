@@ -49,7 +49,8 @@ def test_a_gate_jump_inside_a_restart_step_is_landed_by_the_release_profile(monk
     "(t_from + gamma h, t] of a restart step is not a landing; the step is solved from t_from, "
     "the probe's moved reading stops at the jump's left limit and the frozen one never "
     "reaches it: no record, i_L -> +0.478 A held by the FWD (truth 0, 5 J). The release "
-    "turns the split on with the rule (test above); this configuration opts out of landings"))
+    "turns the split on with the rule (test above); this configuration opts out of landings. "
+    "docs/known-limitations.md, 'Non-default configurations: open marks', row 'Restart rule on, split off (release group C2, task 3)'"))
 @pytest.mark.parametrize("t_off", [5.6e-9, 5.95e-9])
 def test_a_gate_jump_inside_a_restart_step_without_the_split(t_off):
     _assert_cut_recorded(_igbt_gate(t_off, 0.0, enable_substep_state_correction=False), t_off)
@@ -61,7 +62,8 @@ def test_a_gate_jump_inside_a_restart_step_without_the_split(t_off):
     "the IGBT level 1 off inside the step; without the split the gate ramp is not sub-stepped "
     "and a smooth Newton device's region change is no event: no record, i_L -> +0.478 A "
     "(truth 0), 4.97 J of the 5 J booked nowhere. With the split the cut is resolved in the "
-    "devices (test below)"))
+    "devices (test below). "
+    "docs/known-limitations.md, 'Non-default configurations: open marks', row 'Restart rule on, split off (release group C2, task 3)'"))
 def test_a_continuous_gate_fall_inside_a_restart_step_without_the_split():
     # the release's behaviour (no record, the devices carry the cut): the current is cut
     r = _igbt_gate(1.5e-9, 1e-12, enable_substep_state_correction=False)

@@ -171,6 +171,10 @@ def test_kinds_with_a_stored_charge_read_the_kernel_table(kind, run):
     v0, v1, i0, i1 = v[:-1], v[1:], i_ref[:-1], i_ref[1:]
     e_pl = np.sum(np.diff(t) * (2 * v0 * i0 + 2 * v1 * i1 + v0 * i1 + v1 * i0) / 6)
     e_abs = np.trapezoid(np.abs(v * i_ref), t)
+    if run == "pwl_store5":   # the summary integrates the stored rows: refused on a decimated pwl run
+        with pytest.raises(p.UnsupportedError, match="store_every"):
+            p.device_loss_summary(b, r)
+        return
     e = [d for d in p.device_loss_summary(b, r) if d["name"] == "X"]
     assert len(e) == 1 and e[0]["kind"] == ("igbt_level1" if kind == "igbt_tail" else kind)
     assert abs(e[0]["E_total"] - e_pl) <= 1e-6 * e_abs, (e[0], e_pl, e_abs)

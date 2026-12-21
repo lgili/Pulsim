@@ -10,6 +10,12 @@ shipped.
 - **BREAKING** Remove the 2.x run-option values and the code paths they keep:
   `control_tick='label'` and `device_path='legacy'` with the hand stamps (device-interface
   DECISIONS 25) (from `update-number-changing-release` 3.4 and R3.1).
+- **BREAKING** `compute_dc_op`'s default `device_path='legacy'` becomes `'interface'` in the same
+  release that removes `'legacy'` (decided 2026-12-11 by the maintainer under the owner's
+  delegation). 3.2 does not warn on the default, since the warning would fire on every call; the
+  migration page tells users to pass `device_path='interface'` to get 4.0's numbers now. On five
+  circuits with Newton devices the two paths' operating points are bit-identical; in general they
+  agree to the last bit (at most 1 ulp measured, task 2.1).
 - Remove two private switches and the branches they guard, which no public keyword reaches
   (not breaking for a user of the public API): the per-engine undriven-switch behaviour,
   reachable today only by setting the private constant `pulsim._plan.DEFAULT_UNDRIVEN` (now
@@ -37,12 +43,17 @@ shipped.
   `core/include/pulsim/integrators/`, `dopri5_solve`, `radau_iia3_solve`,
   `python/pulsim/integrators.py`, `python/pulsim/adaptive.py` and `run_transient.hpp`'s V0
   overload (`refactor-unified-transient-stepper` 11.1, 11.2, 11.4, 11.5).
-- Not decided here (task 1.3): names that already warn but whose warning sets no removal date —
-  `run_harmonic_balance`, `run_periodic_shooting`, the motor observers (`add_dc_motor`,
-  `make_dc_motor_observer` and the other observers; "kept until a later release"),
-  `make_thyristor_switch_fn` and `BlockChain.add_thyristor`, and the Python-callable adapters of
-  `add_c_block(fn=...)` and the control helpers. The tree does not say whether they go in the
-  next major; the owner decides in 1.3.
+- **BREAKING** Remove names that already warn but whose warning set no removal date (task 1.3,
+  decided 2026-12-10: removed when a kernel-side replacement covers everything they do):
+  `run_harmonic_balance` and `run_periodic_shooting` (after `update-3.0-follow-ups` group 1 is
+  closed), `make_thyristor_switch_fn` and `BlockChain.add_thyristor` (`add_thyristor`), and the
+  DC, BLDC and induction-motor observers (replaced by `add_dc_machine`, `add_bldc_mna`,
+  `add_induction_machine_mna`; the motor-observer outcome confirmed by the owner on 2026-12-11). Kept, with the reason in task 1.3: the PMSM observer (no initial
+  stator current on `add_pmsm_mna`), and the Python-callable adapters of `add_c_block(fn=...)`
+  and the control helpers (a feature with a speed caveat, not a legacy path).
+- **BREAKING** Flip the `add_igbt` default to `reverse_blocking=True` (`add-pwl-igbt-and-thyristor`
+  8.1; decided 2026-12-10: it does not flip in a 3.x minor, and the 3.x `FutureWarning` names
+  4.0).
 - Not removed: `form='conductance'` and `mode_selection=None` / `'legacy'` (the settle). R3.1 of
   the release change listed them, but the owner's decision of 2026-12-02 kept them as the 3.0
   defaults (`form='branch'` and `mode_selection='auto'` stayed opt-in), so they are not legacy

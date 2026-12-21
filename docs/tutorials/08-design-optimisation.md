@@ -202,8 +202,17 @@ Without the restart rule the fixed engine puts each diode commutation on
 its grid, so an event-dependent KPI is a staircase in the parameters and
 its gradient is noise. With the 3.0 defaults the commutation is taken at
 its own instant and the finite difference is good to 1e-5 on this KPI
-(third row); on the variable-step engine the step sequence still changes
-with the parameter. The evaluator offers no finite differences: use a
+(third row). On the variable-step engine the end value carries a noise
+floor of the variable-step engine whose source is not yet located.
+Changing `L` by one ulp moves `v_C(40 T)` by up to 7e-8 V (3e-8 V at
+`rtol=1e-8`; on `pwl` 2e-12 V, the round-off level; a smooth value would
+move 2e-17 V). The central-difference signal at the 1e-6 step is
+3.5e-7 V, hence the −5.9e-2. At these defaults the step sequence does not
+change between the two runs (same rows, only the diode turn-off instants
+move, in proportion to the step). With `rtol=1e-8` it does change, and the
+1e-6 entry is worse (+0.62). The floor is far below the run's own
+tolerance, so the answer is good to that tolerance. It does make
+small-step differences on this engine noise. The evaluator offers no finite differences: use a
 derivative-free optimiser (NSGA-II, CMA-ES, a Latin-hypercube sample),
 which needs no smoothness from any engine or option set.
 

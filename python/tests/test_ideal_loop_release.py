@@ -351,13 +351,31 @@ def test_trbdf2_lcp_and_loop_release_diagnostics(trbdf2_runs):
         "chosen": "legacy",
         "reason": "engine 'trbdf2' (no 'auto' rule there yet)",
     }
-    assert np.array_equal(np.asarray(r_auto.times), np.asarray(r_leg.times))
-    assert np.array_equal(y_auto, y_leg)
-    # legacy vs lcp parity on a uniform grid
+    # ... and takes legacy's steps. Not bit for bit: each run builds its own circuit, and under
+    # 1e-12 input fuzz (tools/fuzzplug.py) the two differ by a few ulp per element, which moved
+    # clamp's v(n) by <= 9.7e-8 V of 25.4 V (3.8e-9 relative, seeds 1-13 read) with the same step
+    # count; 61 of 61 seeds pass the bound (2026-12-18; bit equality failed 55 of 61).
+    # Bound 1e-7 relative, derivation: fuzz spread 3.8e-9 (26x under it); on clamp the lcp path
+    # sits 4.4e-6 V (1.74e-7) off legacy's, so the band tells the two paths apart there. On leg
+    # the two paths differ by only 1.3e-8, inside the band: there the "chosen" assertion above is
+    # the real guard, not this band.
     t_grid = np.linspace(0.0, float(r_leg.times[-1]), 2001)
+    assert len(r_auto.times) == len(r_leg.times)
+    y_a = np.interp(t_grid, np.asarray(r_auto.times), y_auto)
+    y_l = np.interp(t_grid, np.asarray(r_leg.times), y_leg)
+    assert np.max(np.abs(y_a - y_l)) <= 1e-7 * np.max(np.abs(y_leg)), name
+    # legacy vs lcp parity on a uniform grid
     y0 = np.interp(t_grid, np.asarray(r_leg.times), y_leg)
     y1 = np.interp(t_grid, np.asarray(r_lcp.times), y_lcp)
-    tol_grid = 2e-4 if name == "leg" else 1e-7
+    # clamp: the two selections take different steps since TR-BDF2's stage-point
+    # interpolation test (3.2): legacy's settle leaves v(n) a 1e-10 V residue as
+    # it leaves 0 V, which the test resolves at atol 1e-12 (28 rejects; lcp reads
+    # 0 V, none). Both read the closed form to 7.5065e-6 V as before; the parity
+    # is two interpolations of one solution, measured 4.43e-6 V, bound 10x. The
+    # 1e-7 before was grid identity, not accuracy: with the test's absolute floor
+    # raised 10-1000x atol (no rejects) the grids still differ (the accepted
+    # step's ratio bounds the next h) and parity read 2.1e-4 .. 3.7e-4 V.
+    tol_grid = 2e-4 if name == "leg" else 4.5e-5 if name == "clamp" else 1e-7
     assert np.max(np.abs(y1 - y0)) <= tol_grid, name
 
     ms = r_lcp.diagnostics["mode_selection"]
@@ -507,3 +525,16 @@ def test_trbdf2_lcp_resume_at_singular_loop_closing_boundary_raises_cleanly(mode
     with pytest.raises(p.SimulationAborted, match="numerically singular"):
         _sim(b2, mode, engine="trbdf2", t_start=Tb, t_end=2 * Tb, switch_fn=fn2,
              resume_from=r1.final_snapshot)
+
+
+def test_trbdf2_clamp_start_files_no_round_off_record():
+    # the round-off draw that filed a t = 0 capacitor_loop of 2.4e-28 C (loop residual
+    # 2.4e-23 V at 0 V): a residual under the solve's round-off moves nothing
+    I0, C, R = 1.0, 10e-6 * (1 - 7 * 2.2e-16), 100.0 * (1 - 3 * 2.2e-16)
+    b = p.CircuitBuilder()
+    b.add_sine_current_source("I", "n", "gnd", 0.0, I0, F)
+    b.add_diode("D", "n", "gnd", form="branch", R_on=0.0, g_off=0.0)
+    b.add_capacitor("C", "n", "gnd", C, 0.0)
+    b.add_resistor("R", "n", "gnd", R)
+    r = _sim(b, "lcp", engine="trbdf2", t_end=3 * T)
+    assert len(r.reinit_records) == 0

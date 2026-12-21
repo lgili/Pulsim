@@ -283,10 +283,20 @@ def test_a_branch_diode_with_r_on_is_the_conductance_diode():
     """R_on > 0: ON is read on the solved current, decided on the conductance twin's
     band (tol_w / R_on). On tol_i alone, D2's turn-on (the located root's -1e-8 V
     residue / 5 mOhm = -2.1 uA) chattered 32 times at 3.4557 ms."""
-    rb, rc = (_run(_doubler(f), 0.05, None, dt=50e-6) for f in ("branch", "conductance"))
-    tb, tc = np.asarray(rb.times), np.asarray(rc.times)
-    vb = np.interp(tc, tb, np.asarray(rb.v("out")))
-    np.testing.assert_allclose(vb, np.asarray(rc.v("out")), rtol=0, atol=1e-6)
+    ref = _run(_doubler("conductance"), 0.05, None)   # the oracle: no grid
+    tr, vr = np.asarray(ref.times), np.asarray(ref.v("out"))
+    # each form's dt run against the oracle at the rows both store (within 1 ps: 790).
+    # The conductance diode takes the no-grid rule with dt: measured 3.3e-12 V. The branch
+    # form keeps 100/dt_max (scheduler.hpp, rule_off_exact_) and collapses the post-event
+    # transient the oracle resolves: measured 1.52e-6 V at 39.90052 ms (p99 9.6e-7 V)
+    for form, atol in (("conductance", 1e-9), ("branch", 2e-6)):
+        r = _run(_doubler(form), 0.05, None, dt=50e-6)
+        t, v = np.asarray(r.times), np.asarray(r.v("out"))
+        k = np.clip(np.searchsorted(tr, t), 1, len(tr) - 1)
+        j = np.where(np.abs(tr[k] - t) < np.abs(tr[k - 1] - t), k, k - 1)
+        m = np.abs(tr[j] - t) <= 1e-12
+        assert m.sum() > 500, form
+        np.testing.assert_allclose(v[m], vr[j[m]], rtol=0, atol=atol, err_msg=form)
 
 
 def _clamp(form):

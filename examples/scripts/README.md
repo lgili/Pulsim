@@ -79,7 +79,7 @@ These use the `step_observer(t, x)` kernel callback + the
 | `run_ac_sweep_rc.py` | 1st-order RC low-pass H(jω) = 1/(1+jωRC) | 0.005 dB / 0.7° vs analytical across 4 decades ✓ |
 | `run_ac_sweep_buck.py` | Buck control-to-output G_vd(s) at D_op=0.5 | rms 0.3 dB, DC −0.05 dB; resonance peak 1.2 dB low (ε = 0.05 is large-signal there) |
 | `debug_buck_bode_offset.py` | Single-freq sanity check + the +10 dB story | Shows the remaining −0.41 dB is dt-grid duty quantisation (4 levels); the sweep uses `dt ≤ ε·T_PWM/16` |
-| `run_ac_sweep_nonlinear.py` | Saturable boost at two duty points | Qualitative only — see its KNOWN LIMITATION (unsettled, large-signal) |
+| `run_ac_sweep_nonlinear.py` | Saturable boost at two duty points | Qualitative only — every point settles; see LIMITS in its docstring (coarse grid, D = 0.5 above I_sat) |
 
 Powered by `pulsim.run_ac_sweep(...)` — swept-sine technique
 (works for any plant the kernel can simulate, including nonlinear

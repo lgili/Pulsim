@@ -136,12 +136,18 @@ def test_pid_derivative_acts_on_the_error():
         [2.0, -1.0, 4.0, 0.0]
 
 
-def test_integrator_holds_when_pushed_past_its_limit():
-    # gain 1, dt 1, limits +-1: 0.75; 0.75 + 0.5 = 1.25 > 1 with x > 0
-    # holds 0.75 (a clamp would give 1.0); 0.75 - 0.25 = 0.5.
-    seq = [dict(x=0.75, dt=1.0), dict(x=0.5, dt=1.0), dict(x=-0.25, dt=1.0)]
+def test_integrator_reaches_its_limit_and_holds_there():
+    # gain 1, dt 1, limits +-1: 0.75; 0.75 + 0.5 = 1.25 is clamped to the limit 1.0 (it
+    # held 0.75 below the limit before update-3.0-follow-ups N6); pushed further out it
+    # holds 1.0; 1.0 - 0.25 = 0.75. The Python class, the kernel and CxxIntegrator agree.
+    seq = [dict(x=0.75, dt=1.0), dict(x=0.5, dt=1.0), dict(x=0.5, dt=1.0), dict(x=-0.25, dt=1.0)]
     blk = p.Integrator(gain=1.0, output_min=-1.0, output_max=1.0)
-    assert _kernel(blk, ("x", "dt"), seq) == [0.75, 0.75, 0.5]
+    assert _kernel(blk, ("x", "dt"), seq) == [0.75, 1.0, 1.0, 0.75]
+    py = p.Integrator(gain=1.0, output_min=-1.0, output_max=1.0)
+    assert [py.update(**s) for s in seq] == [0.75, 1.0, 1.0, 0.75]
+    cx = p._pulsim.CxxIntegrator()
+    cx.gain, cx.output_min, cx.output_max = 1.0, -1.0, 1.0
+    assert [cx.update(s["x"], s["dt"]) for s in seq] == [0.75, 1.0, 1.0, 0.75]
 
 
 def test_sum_applies_its_weights():

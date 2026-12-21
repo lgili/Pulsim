@@ -247,6 +247,17 @@ public:
         Real  I_H = Real{0};
         bool  g = true;   // gate bit of the latest apply_gates
         bool  ideal = false;   // branch form with R_on = 0
+        /// The turn-off band's scale (events::held_tolerance; trbdf2 only,
+        /// `note_on_peak`): the largest forward signal v_D - V_f an ON
+        /// conductance-form diode was committed at since its turn-on or the
+        /// last mode change (`on_max`), published in `on_peak` once a
+        /// committed signal fell below half of the largest since its turn-on
+        /// (`on_top`, not restarted by mode changes). 0 = none: a fresh diode
+        /// keeps the leakage band until it has shown its scale.
+        Real  on_peak = Real{0};
+        Real  on_max = Real{0};
+        Real  on_top = Real{0};
+        bool  on_settle = false;   // on_max restarts at each commit (note_on_peak)
 
         /// The voltage the diode law reads for state `on`: v_a - v_k; for
         /// an ON branch-form diode V_f + i_s (see the constructor).
@@ -266,6 +277,66 @@ public:
     entries() const noexcept {
         return std::span<const DiodeEntry>{
             diodes_.data(), diodes_.size()};
+    }
+
+    /// trbdf2: records each ON conductance-form diode's forward signal at a
+    /// committed state (`DiodeEntry::on_peak`). `mode_changed` (a switch or
+    /// diode bit moved since the previous commit) restarts every peak, so
+    /// the band follows what the diode carries in the present topology. A
+    /// published band is never dropped back to the leakage band by a mode
+    /// change: it takes the present signal's magnitude, or is kept while that is 0;
+    /// and "past its peak" is judged against the peak since the turn-on. A
+    /// PWM switch not connected to the diode (100 kHz, edge just before the
+    /// current zero) kept it on until the next edge, 3.5 us late: restarted
+    /// every 5 us, the peak was never fallen below half of, so never published.
+    void note_on_peak(const Vector& x, bool mode_changed) noexcept {
+        for (auto& d : diodes_) {
+            if (!d.is_on || d.var >= 0) { d.on_peak = d.on_max = d.on_top = Real{0}; d.on_settle = false; continue; }
+            const Real s = d.law_voltage(x, true) - d.V_f;
+            // past its peak: below half of it, which a fall to zero crosses and
+            // a turn-on transient does not (a clamp relaxes 9.8e-12 -> 8.0e-12 V)
+            const bool falling = s < Real{0.5} * d.on_top;
+            d.on_top = std::max(d.on_top, s);
+            // the restart goes on while each commit more than halves the signal: an
+            // edge's transient faster than the steps (a 10 Ohm load dropped while an
+            // ideal switch shares 1 pF with 10 pF: the diode recharges them in ~11 ps,
+            // a commit 22 ps in read 7.3 A for a 0.5 uA load and the turn-off was
+            // 237 us late). A published band restarts at |s|: a diode already reversed
+            // by the new mode carries that current's scale, not the old peak's (an
+            // 11 pF output pulling -7e-8 A kept a 1e-4 A band: 231 us late).
+            const bool restart = mode_changed || (d.on_settle && s < Real{0.5} * d.on_max);
+            d.on_settle = restart;
+            d.on_max = !restart ? std::max(d.on_max, s)
+                       : d.on_peak > Real{0} ? std::abs(s) : std::max(s, Real{0});
+            if ((falling || d.on_peak > Real{0}) && d.on_max > Real{0}) d.on_peak = d.on_max;
+        }
+    }
+
+    /// The turn-off band state for a snapshot: (on_peak, on_max, on_top) per
+    /// diode; empty when no diode has any (a run that never recorded one).
+    [[nodiscard]] std::vector<Real> save_band() const {
+        std::vector<Real> v;
+        for (const auto& d : diodes_) {
+            if (d.on_peak > Real{0} || d.on_max > Real{0} || d.on_top > Real{0}) {
+                for (const auto& e : diodes_) v.insert(v.end(), {e.on_peak, e.on_max, e.on_top});
+                break;
+            }
+        }
+        return v;
+    }
+    /// Restores save_band's vector; empty leaves every band unset.
+    void restore_band(const std::vector<Real>& v) {
+        if (v.empty()) return;
+        if (v.size() != 3 * diodes_.size()) {
+            throw std::invalid_argument(
+                "DiodeEventState::restore_band: size mismatch — expected " +
+                std::to_string(3 * diodes_.size()) + ", got " + std::to_string(v.size()));
+        }
+        for (Size i = 0; i < diodes_.size(); ++i) {
+            diodes_[i].on_peak = v[3 * i];
+            diodes_[i].on_max = v[3 * i + 1];
+            diodes_[i].on_top = v[3 * i + 2];
+        }
     }
 
     /// Reset all diodes to OFF.

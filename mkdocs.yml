@@ -122,6 +122,7 @@ nav:
       - 'Using Pulsim with AI Assistants': ai-guide.md
       - Mental Model: mental-model.md
       - 'Parameters and Value Updates': parameters.md
+      - 'Parameter Sweeps and Monte Carlo': sweeps.md
       - 'Node Domains': domains.md
       - 'Tutorial 01 — RC Charging': tutorials/01-rc-charging.md
       - 'Tutorial 02 — Buck Converter': tutorials/02-buck-converter.md
@@ -146,6 +147,7 @@ nav:
       - 'Transmission Line (Bergeron)': transmission-line.md
       - 'Custom Code Blocks (C / C++ / Python)': c-block.md
       - 'Numerical Solvers (Phase 2)': solvers.md
+      - 'Choosing an integrator': integrators.md
       - API Reference: api-reference.md
       - 'Result Reference': result-reference.md
       - 'Probes': probes.md

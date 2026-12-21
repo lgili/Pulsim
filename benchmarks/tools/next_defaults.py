@@ -33,6 +33,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import sys
+import warnings
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -205,7 +206,12 @@ def legacy():
         if (engine_key(eng) == "pwl" and "split_snap" not in kw
                 and {**add, **kw}.get("enable_substep_state_correction")):
             add["split_snap"] = LEGACY_SPLIT_SNAP
-        return orig(*args, **add, **kw)
+        with warnings.catch_warnings():
+            # the 2.x values' own profile (removed with them in 4.0, 3.1-3.3)
+            warnings.filterwarnings(
+                "ignore", r"simulate\((device_path='legacy'|control_tick='label')\)",
+                DeprecationWarning)
+            return orig(*args, **add, **kw)
 
     def add_switch(self, *a, **k):
         return sw(self, *a, **{**LEGACY_BUILDER, **k})

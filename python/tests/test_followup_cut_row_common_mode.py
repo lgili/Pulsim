@@ -154,7 +154,19 @@ def test_flyback_non_floating_controls_remain_clean(kw):
 def test_flyback_trbdf2_keeps_secondary_common_mode(tie):
     res, msgs = _run(5e-4, tie=tie, engine="trbdf2")
     view = p.with_event_limits(res)
-    assert np.abs(np.asarray(res.v("sec_gnd"))).max() <= 1e-6
+    # 1e-6 V, or at a probe-sized step h eps·(2 L_s/h)·max|i(Dout)| (5.8e-5 V at 5e-15 s):
+    # an envelope, not a derivation. What it covers is the weak-tie island's common-mode
+    # round-off on turn-off rows at 5e-15 s, which the full refinement of a weakly held
+    # mask (sw_pri held by 1e-9 S leaks) enlarges: measured 2026-12-17 by tie 1 kOhm
+    # 1.4e-17 V, 1 MOhm 9.5e-7 V, 1 GOhm (auto) 1.9e-6 V, 1 TOhm 6e-8 V; 5.8e-11 V
+    # (auto) with only the trapezoidal solves refined. Not monotone in the tie, so no
+    # r/G_tie bound is claimed (review 2026-12-17h, item C: open).
+    t = np.asarray(res.times)
+    sg = np.abs(np.asarray(res.v("sec_gnd")))[1:]
+    h = np.diff(t)
+    i_max = float(np.abs(np.asarray(res.i("Dout"))).max())
+    bound = np.maximum(1e-6, np.finfo(float).eps * 2 * 200e-6 / np.where(h > 0, h, np.inf) * i_max)
+    assert np.all(sg <= bound)
     assert np.abs(np.asarray(view.v("sec_gnd"))).max() <= 1e-3
     assert np.abs(np.asarray(view.v("vout"))).max() <= 12.0
     assert not [m for m in msgs if "sec_gnd reached" in m or "sec_pos reached" in m]
@@ -920,3 +932,61 @@ def test_a_push_pull_collapse_the_jump_does_not_resolve_is_not_published_as_a_va
             # on the cut primary (and 35 V on the other: that row is no value, as in 3.0.1)
             if max(abs(y) for y in x) < 1e6:
                 assert max(abs(y - 24.0) for y in x) <= 1e-3, (te, x)
+
+
+def test_a_source_edge_without_its_right_limit_is_named_in_the_warning():
+    """Review 2026-12-18: n_right_limit_fallbacks 1 with no warning when the failed row is a
+    pulse source's edge beside floating capacitor islands (the warning only looked at switch
+    changes; this circuit has none). Such an edge is an inner event, and a failed right limit
+    leaves its row NaN in res.inner_events: the warning now names it. The values below are
+    draw 160 of seed 1 of the drawn loop above (1 of 300 draws drops the 2 us row on macOS,
+    2026-12-18; pyline_work3/r6.py, r6v.py); another platform's round-off may keep the row,
+    and then nothing is said."""
+    vals = dict(Cia=0.0020000000000000005, Rqr=999.9999999999982, Rq=1000000.0000000009,
+                Rr=1000000.0, Cib=0.002000000000000002, Rpb=1000000.0000000005,
+                Rnb=999999.9999999993, Rgb=1000000.0000000015, Ru=10.000000000000002,
+                Cw=1e-07)
+    b = p.CircuitBuilder()
+    b.add_capacitor("Cia", "pa", "na", vals["Cia"], 100.0)
+    b.add_inductor("L1", "pa", "qa", 1.0)
+    b.add_inductor("L2", "na", "ra", 1.0)
+    for n, a, c in (("Rqr", "qa", "ra"), ("Rq", "qa", "gnd"), ("Rr", "ra", "gnd")):
+        b.add_resistor(n, a, c, vals[n])
+    b.add_capacitor("Cib", "pb", "nb", vals["Cib"], 100.0)
+    for n, a in (("Rpb", "pb"), ("Rnb", "nb")):
+        b.add_resistor(n, a, "gnd", vals[n])
+    b.add_inductor("Lb", "pb", "qb", 1.0)
+    b.add_resistor("Rgb", "qb", "gnd", vals["Rgb"])
+    b.add_pulse_voltage_source("Vp", "u", "gnd", 0.0, 10.0, t_start=2e-6 - 3e-12, pulse_width=1.0)
+    b.add_resistor("Ru", "u", "w", vals["Ru"])
+    b.add_capacitor("Cw", "w", "gnd", vals["Cw"])
+    with warnings.catch_warnings(record=True) as rec:
+        warnings.simplefilter("always")
+        r = p.simulate(b, t_end=4e-6, dt=1e-7)
+    said = [str(w.message) for w in rec if "event right limit(s) could not" in str(w.message)]
+    ie = r.inner_events
+    nan = [t for t, row in zip(ie["times"], ie["right_states"]) if np.isnan(row).any()] if ie else []
+    assert bool(said) == bool(r.n_right_limit_fallbacks)
+    if r.n_right_limit_fallbacks:
+        assert nan and abs(nan[0] - 2e-6) < 1e-11, nan
+        assert "inner event(s) (a source edge" in said[0] and "t = 2e-06" in said[0], said
+
+
+def test_the_right_limit_warning_names_an_inner_event_left_nan():
+    """The same check on a stand-in result (deterministic on every platform): no switch, one
+    inner event whose right states are NaN, the counter at 1."""
+    from types import SimpleNamespace
+    res = SimpleNamespace(
+        n_right_limit_fallbacks=1, store_every=1, times=[0.0, 1e-7, 2e-7],
+        switch_states=np.zeros((3, 0), dtype=bool), right_limit_index=None,
+        inner_events={"times": [1.5e-7], "right_states": [[np.nan, np.nan]]})
+    with warnings.catch_warnings(record=True) as rec:
+        warnings.simplefilter("always")
+        p._warn_right_limit_fallbacks(res)
+    (m,) = [str(w.message) for w in rec]
+    assert "Where to look: 1 inner event(s) (a source edge" in m and "1.5e-07" in m
+    res.inner_events = {"times": [1.5e-7], "right_states": [[1.0, 2.0]]}
+    with warnings.catch_warnings(record=True) as rec:
+        warnings.simplefilter("always")
+        p._warn_right_limit_fallbacks(res)
+    assert not rec   # every change has its row: silent, as before

@@ -123,6 +123,28 @@ These kick in only when needed — most tame circuits converge in 2-5 plain Newt
 
 Diodes and ideal switches change state when a current/voltage crosses zero. The kernel detects the crossing within a sample step and **bisects** to find the exact `t_event`, then restarts the integration from that instant with the new switch state. This keeps the simulation accurate even when commutations happen between samples.
 
+## 5. The run object — `Simulation`
+
+`simulate()` is a thin layer: on `pwl` and `trbdf2` it plans the run and
+hands it to a kernel object, `pulsim.Simulation(circuit, RunOptions)`.
+You can drive that object yourself; with the same circuit and keywords
+the run equals `simulate()`'s, row for row:
+
+```python
+c = b.build()
+sim = pulsim.Simulation(c, pulsim.RunOptions(t_end=2e-4, dt=2e-7, engine="pwl"))
+sim.set_switch_fn(pwm)             # a native schedule, e.g. make_pwm_switch_fn
+res = sim.run()                    # same times and states as simulate(c, ..., switch_fn=pwm)
+sim.plan["engine"]                 # 'pwl'
+```
+
+The constructor does the planning (preflight ties on its own copy,
+routing, refusals); the run is then the steps of sections 2–4. The
+attachments (`set_switch_fn`, `add_tick`, `set_step_observer`, ...),
+`run_until` and `snapshot()` / `restore()` are listed in the
+[API reference](api-reference.md#simulationcircuit-options-the-kernel-run-object).
+The exact engine (`'dsed'`) is not run through it.
+
 ## YAML pathway
 
 For circuits that don't need programmatic generation, you can author a YAML file and load it:
