@@ -2643,11 +2643,9 @@ def device_loss_summary(
             return None
         key = (int(desc_nodes[0]), int(desc_nodes[1]))
         if key not in _sq_cache:
-            try:
-                pairs = {(int(c["nodes"][0]), int(c["nodes"][1])) for c in builder.components()
-                         if len(c.get("nodes") or ()) == 2 and None not in c["nodes"]}
-            except Exception:  # noqa: BLE001 — a duck-typed builder
-                pairs = set()
+            comps = builder.components() if hasattr(builder, "components") else ()
+            pairs = {(int(c["nodes"][0]), int(c["nodes"][1])) for c in comps
+                     if len(c.get("nodes") or ()) == 2 and None not in c["nodes"]}
             pairs = sorted(pairs | {key})
             got = _sq_fn(pairs)
             if got is None:

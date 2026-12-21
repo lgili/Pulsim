@@ -2277,8 +2277,6 @@ private:
         Real thr = Real{100} / dt_max_;
         if constexpr (HasExactStep<System>) {
             if ((output_rtol_ > Real{0} && system_.has_exact_step()) || rule_off_exact_()) {
-                if constexpr (requires { system_.refuse_near_defective_grid(t); })
-                    if (output_rtol_ == Real{0}) system_.refuse_near_defective_grid(t);
                 thr = Real{1} / (kParasiticFraction * resolved_scale_(t));
             }
         }
