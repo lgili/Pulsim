@@ -1463,7 +1463,14 @@ flybacks now step at most 3.1e-6 V against `dsed` after a gate edge over 61 one-
 - Three interleaved flybacks at `rtol=1e-6` on the default integrator: 6 of 244 runs step
   above 3e-6 V, the worst 3.3e-6 V.
 - An island whose output capacitor is tiny (100 pF in place of 94 uF) steps 2.8e-2 V on
-  the default integrator and 2.94 V on `esdirk43`.
+  the default integrator and 5.9e-2 V on `esdirk43` (3.7e-2 V at `rtol=1e-6`); the rule
+  does not fire there.
+- The rule costs steps on some circuits and is not a gain everywhere: a half-bridge LLC
+  takes 2.8 % more steps on average (7 of 21 draws more than 10 %), a flyback island with
+  an LC output filter 14.5 % more on one draw with its worst step going from 1.61e-4 to
+  1.79e-4 V, and an isolated centre-tapped full bridge at `rtol=1e-6` reads its average
+  1.03e-4 V off on one draw (9.0e-5 V before) while its worst step improves from 5.1e-5
+  to 1.7e-5 V.
 
 Use `engine="dsed"` when per-step island waveforms matter. Measured 2026-12-21.
 

@@ -107,8 +107,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   at most 3.1e-6 V over 61 one-ulp value draws (13 of them were above 1e-5 V, now none).
   The island's re-read probe also tries its longest length last, so a retry no longer
   stops short of it: three interleaved flybacks at `rtol=1e-6` step at most 3.3e-6 V
-  (was 6.3e-5 V). A half-bridge LLC takes 2.8 % more steps on average (worst of 21 draws
-  +21 %) and its average output error goes from 5.25e-4 to 5.12e-4 V.
+  (was 6.3e-5 V). The cost: a half-bridge LLC takes 2.8 % more steps on average (worst of
+  21 draws +21 %) with no accuracy change beyond noise, and a flyback island with an LC
+  output filter up to 14.5 % more steps on one draw.
   `integrator="esdirk43"` is unchanged, bit for bit; what stays open is in "trbdf2:
   floating islands" in `docs/known-limitations.md`.
 
