@@ -3353,8 +3353,13 @@ inline SimulationResult run_transient_trbdf2(
         const Real d_cap = std::min(span_ref * Real{1e-6}, Real{0.01} * h_max);
         Real d = dtp;
         bool clean = false;
-        while (!clean && d * Real{100} <= d_cap) {
-            d *= Real{100};
+        // plain trbdf2: the last try is d_cap itself (x100 past it stopped at 2.65e-11 s on a
+        // 2.65e-15 s probe: three flybacks' 22 uF output kept that probe's slot, 6.5e-6 V off
+        // dsed next step; with it 7.6e-7 V). Not esdirk43: there it moved a snubbed island's
+        // worst step 3.0e-3 -> 1.9e-2 V. probe_solve never shortens d, so the loop ends.
+        const bool to_cap = opts.integrator != 1;
+        while (!clean && (to_cap ? d < d_cap : d * Real{100} <= d_cap)) {
+            d = to_cap ? std::min(d * Real{100}, d_cap) : d * Real{100};
             x_isl = x_trial;
             bool ok = false;
             try {

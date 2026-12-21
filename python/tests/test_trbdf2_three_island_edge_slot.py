@@ -8,12 +8,10 @@ defects of that re-read, both on the slots-from-probe path:
   22 uF output kept the noisy slot and moved 4.1e-3 V against dsed in one step (ulp draw 3);
 - a slot read at t + d alone is off by O(d) (a 2e-15 s probe read at d = 2e-9 s: the 47 uF
   output's slot 1.3e-3 A off, its next step 1.4e-6 V; ulp draw 4).
-Known limitation (both defects are in the shipped build): trying d_cap last and extrapolating a
-slow island current back to the probe's dtp (with the committed-probe rule) measured, worst step
-over ulp draws 0..20, 7.7e-7 V (this build: 6.5e-6 V on draw 11; the committed-probe rule alone:
-6.0e-5 V on draw 3), but it moved other cells of the review battery the wrong way (esdirk43 flyback
-steps up to 2.6x, LLC draws +20..28 % steps, a forward-reset esdirk43 run to max_steps), so it was
-taken out. Oracle: engine='dsed'.
+Plain trbdf2 now tries d_cap last: worst step over ulp draws 0..20, 7.6e-7 V (before: 6.5e-6 V
+on draw 11). The O(d) read stays (extrapolating it back to the probe's dtp, with the committed-probe
+rule, moved other cells of the review battery the wrong way), and esdirk43 keeps the old ladder
+(trying d_cap there moved a snubbed island's worst step 3.0e-3 -> 1.9e-2 V). Oracle: engine='dsed'.
 """
 
 import hashlib
@@ -70,10 +68,7 @@ def _fly3(seed):
     return b, Fn()
 
 
-# draws 3 and 4 hit the two defects on macOS (which draw does is decided at round-off elsewhere)
-# strict=False: whether a draw lands above the bound is decided at round-off
-@pytest.mark.xfail(strict=False, reason="island slot re-read stops short of d_cap and reads O(d) "
-                   "late: vo3 6.5e-6 V off dsed in one step on draw 11")
+# draws 3, 4 and 11 hit the two defects on macOS (which draw does is decided at round-off elsewhere)
 @pytest.mark.parametrize("seed", [0, 3, 4, 11])
 def test_three_island_outputs_follow_dsed_step_by_step(seed):
     b, fn = _fly3(seed)
@@ -86,6 +81,6 @@ def test_three_island_outputs_follow_dsed_step_by_step(seed):
     for j in (1, 2, 3):
         d = (np.asarray(r.v(f"vo{j}")) - np.asarray(r.v(f"sg{j}"))
              - np.interp(t, te, np.asarray(ex.v(f"vo{j}")) - np.asarray(ex.v(f"sg{j}"))))
-        # 3e-6 V: 4x the worst draw (7.7e-7); a stale or short-read slot moved an output
-        # 1.4e-6 .. 4.1e-3 V in one step
+        # 3e-6 V: 4x the worst draw (7.6e-7); a stale slot moved an output 6.5e-6 .. 4.1e-3 V
+        # in one step (the O(d) read alone: 1.4e-6 V, inside the bound)
         assert np.abs(np.diff(d))[steps].max() <= 3e-6, f"vo{j}"
