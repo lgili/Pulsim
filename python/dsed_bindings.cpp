@@ -826,6 +826,7 @@ struct ModalQuad {
     std::vector<std::array<C, kD>> q;             // per form: Q's coefficients
     std::vector<std::vector<C>> al;               // per form, per fast mode: α
     Eigen::MatrixXcd G;                           // φ1(μ_i + μ_k), fast × fast
+    std::vector<Real> amp;                        // per form: Σ|modal terms| / Σ|w_c y_c|
 
     template <class AdapterT>
     bool flow(AdapterT& adapter, Real ta, const pulsim::Vector& x0) {
@@ -861,6 +862,7 @@ struct ModalQuad {
             P_of_pf = P;
         }
         fast.clear(); mu.clear(); A.clear(); B.clear(); Cl.clear();
+        amp.assign(J, Real{0});
         q.assign(J, std::array<C, kD>{});
         std::array<C, kD> t{};
         for (Eigen::Index k = 0; k < N; ++k) {
@@ -903,9 +905,11 @@ struct ModalQuad {
             const Real r1 = fval[j][2] - model(j, Real{1});
             const Real rm = fval[j][1] - model(j, Real{0.5});
             // the terms' own size (a branch voltage is a small difference of two node voltages)
-            Real scale = fabs_[j];
-            for (const C& a : al[j]) scale += std::abs(a);
-            for (const C& c : q[j]) scale += std::abs(c);
+            const Real scale = fabs_[j];
+            Real terms = Real{0};   // the modal terms' size: an ill-conditioned basis cancels
+            for (const C& a : al[j]) terms += std::abs(a);
+            for (const C& c : q[j]) terms += std::abs(c);
+            amp[j] = terms;   // divided by the form's own size below
             if (!std::isfinite(r0) || !std::isfinite(r1) || !std::isfinite(rm)
                 || !(std::abs(rm - Real{0.5} * (r0 + r1)) <= Real{1e-9} * scale))
                 return false;
@@ -940,6 +944,10 @@ struct ModalQuad {
                 G(static_cast<Eigen::Index>(a), static_cast<Eigen::Index>(b))
                     = G(static_cast<Eigen::Index>(b), static_cast<Eigen::Index>(a))
                     = pulsim::dsed::phi1(mu[a] + mu[b]);
+        // a form's size over the interval: its rms (a fast ring can sit near a zero crossing
+        // at all three sampled points), else its largest sampled term
+        for (std::size_t j = 0; j < J; ++j)
+            amp[j] /= std::max(std::sqrt(std::max(mean2(j, j), Real{0})), fabs_[j]);
         return true;
     }
 
@@ -1010,16 +1018,25 @@ struct ModalQuad {
 
     /// The exact mean over the interval of the product of the forms in `pq`.
     [[nodiscard]] Real mean(const std::vector<long>& pq) const {
+        // a product's rounding grows as Π amp (a near-critically damped mode: cond ~ 1/sqrt(2z)
+        // read rms p() 370x at z = 1e-11): past u·Π amp = 1e-8, NaN (the quadrature takes it)
+        Real g = std::numeric_limits<Real>::epsilon();
+        for (const long j : pq) g *= amp[static_cast<std::size_t>(j)];
+        if (!(g <= Real{1e-8})) return std::numeric_limits<Real>::quiet_NaN();
         if (pq.size() > 2) return mean_many(pq);
+        if (pq.size() == 2) return mean2(static_cast<std::size_t>(pq[0]), static_cast<std::size_t>(pq[1]));
         const std::size_t nf = fast.size();
-        if (pq.size() == 1) {
+        {
             const auto j = static_cast<std::size_t>(pq[0]);
             C s{0};
             for (std::size_t f = 0; f < nf; ++f) s += al[j][f] * pulsim::dsed::phi1(mu[f]);
             for (int i = 0; i < kD; ++i) s += q[j][static_cast<std::size_t>(i)] / static_cast<Real>(i + 1);
             return s.real();
         }
-        const auto a = static_cast<std::size_t>(pq[0]), b = static_cast<std::size_t>(pq[1]);
+    }
+
+    [[nodiscard]] Real mean2(std::size_t a, std::size_t b) const {
+        const std::size_t nf = fast.size();
         C s{0};
         for (std::size_t f = 0; f < nf; ++f) {
             C r{0};
