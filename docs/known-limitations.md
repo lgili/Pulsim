@@ -1406,9 +1406,14 @@ A flyback with an RCD clamp and coupling 0.999, run on `dsed` without `dt`: up t
 to 1.75 million rows). With `t_end=2e-4` the run stores 4904 rows, warns only about its
 output grid, and records 513 of the clamp diode's 666 turn-offs; one of 22 is already
 missing in the first 30 us. `trbdf2` at `rtol=1e-8` and `1e-10` agrees with the `dt=1e-9`
-run within 0.08 and 0.03 ns, so that run is the right one. Until this is cured, give `dsed`
-a `dt` when a diode conducts in short blips on a fast ring, and compare the event count
-with a shorter run. Measured 2026-12-21.
+run within 0.08 and 0.03 ns, so that run is the closer one (it misses events too: 666
+where a corrected build finds 700). The cause: `dsed` judges a mode's eigenbasis over the
+whole run, so a longer `t_end` can move a mode to its Pade step; that step is accurate,
+but the event scan between two scan points then loses its certificate and a grazing
+turn-on is missed (the first one 53 ns late, at 5.75 us). None of the 104 benchmark
+references that `dsed` runs has such a mode. Until this is cured, compare the event count
+of a long `dsed` run with a shorter one when a diode conducts in short blips on a fast
+ring. Measured 2026-12-21.
 
 ## `dsed` losses on an output grid
 
@@ -1474,10 +1479,11 @@ with output averages within 1.3e-4 V of `dsed`. What they still read wrong:
   samples); a 5 ns gate pulse (0.05 % duty), where the output reads 5.1e-4 V
   against 1.45e-3 V on `dsed` and `p(D1)` hundreds of times `dsed`'s, because `trbdf2`
   dissipates the dump in the diode and `dsed` books it in its capacitor-loop record.
-- The in-loop `Recorder` and a run with `store_every` still integrate from that row: the
-  recorder reads the diode's loss 0.5 % above `res.avg` at 45 % duty, 6 % at 10 %, 62 % at
-  1 %, and `store_every=50` reads it 9.4 times `dsed`'s. Use `res.avg` or
-  `device_loss_summary` on a run that stores every row.
+- A run with `store_every` loses the rows that show the hold: `res.avg("p(D1)")` on the
+  decimated rows is 2.8 % low to 4.9 % high, at 1 % duty and `store_every=50` the in-loop
+  `Recorder` is not corrected, and a recorder's `i(D1)` reads the decimated rows (+12 % at
+  10 % duty). Use `res.avg`, `device_loss_summary` or a `Recorder` on a run that stores
+  every row.
 - A snubberless switch: `dsed` removes the leakage energy as a current cut (with a
   warning), `trbdf2` dissipates it in the switch's off-conductance (14.5 W against
   3.9e-3 W on `dsed` at 45 % duty). `trbdf2` at `rtol=1e-10` agrees with itself to 4e-4;
