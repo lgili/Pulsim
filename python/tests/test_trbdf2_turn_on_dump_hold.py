@@ -87,12 +87,7 @@ def test_held_bridge_diode_turns_off_where_dsed_does():
     assert abs(ra - ea) <= 5e-3, (ra, ea)   # <= 1.24e-3 V over the draws; a miss 0.020, the chatter 0.358
 
 
-def test_held_diode_loss_average_skips_the_pre_dump_right_limit():
-    # The right limit stored at each held D1 turn-on is the state BEFORE the 10 pF dump (700 A
-    # through 1 mOhm); res.avg's line from it over the next 0.7 ps step booked 1.6e-10 J per
-    # turn-on (the dump itself holds 2.45e-12 J, which dsed keeps in its capacitor_loop record,
-    # not in p()). An ideal switch with no snubber, 10 % duty: p(D1) read +6.3 % against dsed's
-    # 3.92697e-4 W (+5.4e-3 at 45 % duty); it now reads the stored samples' trapezoid, +9.4e-4.
+def _fly_snubberless():
     b = p.CircuitBuilder()
     b.add_voltage_source("Vin", "vin", "gnd", 24.0)
     b.add_transformer("T1", "vin", "sw1", "sg1", "sp1", L_p=200e-6, L_s=200e-6, k=0.95)
@@ -117,8 +112,36 @@ def test_held_diode_loss_average_skips_the_pre_dump_right_limit():
                     if e > t * (1 + 1e-15) + 1e-18:
                         return e
                 j += 1
+    return b, Fn()
 
+
+def test_held_diode_loss_average_skips_the_pre_dump_right_limit():
+    # The right limit stored at each held D1 turn-on is the state BEFORE the 10 pF dump (700 A
+    # through 1 mOhm); res.avg's line from it over the next 0.7 ps step booked 1.6e-10 J per
+    # turn-on (the dump itself holds 2.45e-12 J, which dsed keeps in its capacitor_loop record,
+    # not in p()). An ideal switch with no snubber, 10 % duty: p(D1) read +6.3 % against dsed's
+    # 3.92697e-4 W (+5.4e-3 at 45 % duty); it now reads the stored samples' trapezoid, +9.4e-4.
+    b, fn = _fly_snubberless()
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        r = p.simulate(b, t_end=2e-4, switch_fn=Fn(), engine="trbdf2")
+        r = p.simulate(b, t_end=2e-4, switch_fn=fn, engine="trbdf2")
         assert abs(r.avg("p(D1)", 1e-4, 2e-4) / 3.92697e-4 - 1) < 3e-3   # was +6.3e-2
+
+
+def test_in_loop_recorder_skips_the_pre_dump_right_limit_too():
+    # The in-loop Recorder integrates the line between steps from that same pre-dump limit:
+    # p(D1) read +6.2 % above res.avg here; on store_every=50 it took the stored rows, whose
+    # line from a sample inside the dump over a merged interval read 8.4x. It now adds the
+    # stored rows' local difference at the dump step to its line: both read res.avg of the
+    # run that stores every row (measured 1e-14 apart; a miss is >= 6e-2)
+    W = (1e-4, 2e-4)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        b, fn = _fly_snubberless()
+        ref = p.simulate(b, t_end=2e-4, switch_fn=fn, engine="trbdf2").avg("p(D1)", *W)
+        for se in (1, 50):
+            b, fn = _fly_snubberless()
+            rec = [p.Recorder("w", ["p(D1)", "i(D1)"], keep="none", windows=[W])]
+            r = p.simulate(b, t_end=2e-4, switch_fn=fn, engine="trbdf2", store_every=se, recorders=rec)
+            got = float(r.recorded["w"].windows["p(D1)"]["avg"][0])
+            assert abs(got / ref - 1) < 1e-3, (se, got, ref)

@@ -607,12 +607,13 @@ def _reading(res, atom: str) -> np.ndarray:
 
 
 def record_result(res, recs: "list[Recorder]", stream: bool = True,
-                  flips: bool = False) -> dict:
+                  flips: bool = False, dumps: bool = True) -> dict:
     """Run the kernel recorders over a finished result. ``flips``: a
     ``pwl`` step that flips a mask without the restart rule is integrated
     as its midpoint jump (:func:`_flip_pass`; ``res.avg`` / ``res.rms`` /
     ``res.integral``). Off for the stored-array recorder pass, which
-    matches the in-loop feed (it integrates the line there)."""
+    matches the in-loop feed (it integrates the line there). ``dumps``
+    False keeps a held diode's pre-dump right limit (``flips`` only)."""
     from . import _pulsim
     from ._result_views import with_inner_events, with_right_limits
 
@@ -656,7 +657,7 @@ def record_result(res, recs: "list[Recorder]", stream: bool = True,
             q = (t, *q)
         elif flips and not idx.size:
             q = _flip_pass(res, t, left)
-        if flips and idx.size:
+        if flips and dumps and idx.size:
             from ._diode_state import dump_right_limits
             kr = dump_right_limits(res, idx)
             if kr is not None:   # integrals skip a held diode's pre-dump limit; peaks keep it
@@ -1330,7 +1331,10 @@ def _loop_interval_means(res, recs) -> None:
     pass reads (a capacitor's i() / p() is loop-only). A11 (review
     2026-12-17n): the window read 23.825 V where res.avg reads 23.9994 V."""
     import dataclasses
-    if getattr(res, "interval_means", None) is None:
+    from ._diode_state import dump_right_limits
+    idx = getattr(res, "right_limit_index", None)
+    held = idx is not None and dump_right_limits(res, np.asarray(idx, dtype=np.int64)) is not None
+    if getattr(res, "interval_means", None) is None and not held:
         return
     left = []   # (recorder, probe) still on the line: warned by name, never silent
     for r in recs:
@@ -1341,12 +1345,13 @@ def _loop_interval_means(res, recs) -> None:
             one = [dataclasses.replace(r, probes=[pr])]
             try:
                 a = record_result(res, one, stream=False)[r.name]
-                m = record_result(res, one, stream=False, flips=True)[r.name]
+                m = record_result(res, one, stream=False, flips=True, dumps=False)[r.name]
+                md = record_result(res, one, stream=False, flips=True)[r.name] if held else m
             except (UnsupportedError, ValueError):
                 left.append(f"{r.name}:{pr}")
                 continue
             for kind in ("windows", "periods"):
-                g, x, y = (getattr(o, kind)[pr] for o in (got, a, m))
+                g, x, y0, y = (getattr(o, kind)[pr] for o in (got, a, m, md))
                 if g["avg"].shape != x["avg"].shape:
                     left.append(f"{r.name}:{pr}")
                     continue
@@ -1354,6 +1359,12 @@ def _loop_interval_means(res, recs) -> None:
                 # the stored pass with the means outright, what res.avg reads (store_every
                 # 2: 23.8250 -> 23.9994 V)
                 ok = np.abs(g["avg"] - x["avg"]) <= 1e-9 * np.abs(x["rms"])
+                if held:
+                    # a held diode's dump step (dump_right_limits): the loop's line plus the
+                    # stored rows' local difference, also on a decimated run where the means
+                    # leave the probe on the line (p(): the stored line runs from a sample
+                    # inside the dump over the merged interval, 8.4x at store_every 50)
+                    ok |= (y0["avg"] == x["avg"]) & (y0["rms"] == x["rms"])
                 for f in ("integral", "avg"):
                     g[f] = np.where(ok, g[f] + (y[f] - x[f]), y[f])
                 g["rms"] = np.where(ok, np.sqrt(np.maximum(
