@@ -59,16 +59,19 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `output_rtol=0` within 2.3e-5 (it read +2.4 %). The rows that resolve a fast transient
   after an event now start at 1/8 of the fastest resolved time constant: a synchronous
   buck with 1 nF across each switch at `output_rtol=0` reads its diodes within 4.2e-5 of
-  the run without a grid (they read 3 times high). Such runs can store up to twice the
-  rows. Runs without a grid are bit for bit as before. Kept as before, and still
+  the run without a grid (they read 3 times high). Such runs store more rows: up to
+  twice with `dt`, 4.0 and 4.5 times at `output_rtol=0` on the forward reference and the
+  synchronous buck (peak memory and wall time unchanged). Runs without a grid are bit for bit as before. Kept as before, and still
   grid-dependent: `dt_out` grids, branch-form circuits, and the time a run spends in a
   mode without an exact eigenbasis; see "`dsed` losses on an output grid" in
   `docs/known-limitations.md`.
 - `engine="dsed"`: a circuit with a mode at or within 1e-11 of critical damping (a
-  repeated eigenvalue with one eigenvector) is refused with a typed `UnsupportedError`
-  instead of crashing the process with a segmentation fault (the forward converter
-  reference with an exactly critically damped RLC beside it did). At 1e-10 from critical
-  the run agrees with a tight `trbdf2` run to 1.5e-7 of range.
+  repeated eigenvalue with one eigenvector), run without a grid or with `output_rtol=0`,
+  is refused with a typed `UnsupportedError` instead of crashing the process with a
+  segmentation fault (the forward converter reference with an exactly critically damped
+  RLC beside it did). At 1e-10 from critical the run agrees with a tight `trbdf2` run to
+  1.5e-7 of range. With `dt` such a run is not refused and keeps the old collapse; see
+  the same section of `docs/known-limitations.md`.
 
 ### Fixed (wave 45, variable step)
 

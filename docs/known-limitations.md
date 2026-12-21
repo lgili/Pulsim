@@ -1407,16 +1407,23 @@ Without a grid option `dsed`'s per-device losses are its reference values. With 
   Losses agree with it to 7e-4 on the forward converter reference, 1e-4 on the flyback,
   4.2e-5 on a synchronous buck with 1 nF across each switch, better on a buck and a
   three-phase inverter. They are still summed over rows: a loss carried by a time constant
-  near or below the row spacing can be percent off (a switch charging 30 nF through 1 Ohm
-  reads its resistor loss +3.7 % at `dt=1e-7`).
+  near or below the row spacing can be tens of percent off. Three switched 30 nF / 1 Ohm
+  circuits read their resistor loss +3.7 % to +14 % at `dt=1e-7`; one of them reads +37 %
+  at `dt=1e-6` and +210 % at `output_rtol=0` (as before this change).
 - `dt_out`: fast modes are still collapsed at 100/`dt_out`, so the split between devices
   can be wrong although the total is right: the forward converter reference's rectifier
   reads -98 %.
 - Branch-form circuits (`form: branch`), and any stretch a run spends in a mode without an
   exact eigenbasis, keep the old collapse with `dt` / `output_rtol=0` (a branch-form
   voltage doubler is 1.5e-6 V off the exact state after events).
-- A mode at or within 1e-11 of critical damping is refused (`UnsupportedError`); with
-  `allow_implicit_segments=True` the run stops with a `ConvergenceError`. Use `trbdf2`.
+- A mode at or within 1e-11 of critical damping is refused (`UnsupportedError`) without a
+  grid and with `output_rtol=0`; with `allow_implicit_segments=True` the run stops with a
+  `ConvergenceError`. With `dt` the run is not refused: it keeps the old collapse and says
+  nothing, and the split between devices can be wrong (the forward reference beside an
+  exactly critically damped RLC at `dt=1e-7`: rectifier -99.6 %, switch +18.6 %). Use
+  `trbdf2` for such a circuit.
+- A run with `dt` resumed from a snapshot taken between two grid rows can end 8.9e-9 of
+  range from the uninterrupted run (flyback reference, `dt=1e-6`).
 
 For per-device losses on `dsed`, run without a grid option and read
 `device_loss_summary`; resample afterwards if a grid is needed. Measured 2026-12-21.
