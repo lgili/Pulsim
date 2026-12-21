@@ -797,6 +797,7 @@ struct QuadSpec {
     using Forms = std::vector<std::vector<std::pair<long, double>>>;
     Forms forms;
     std::vector<std::vector<long>> prods;   // each: the forms multiplied (any count >= 1)
+    std::vector<std::pair<long, double>> cut = {};   // (row, length): only these, in part
 };
 
 /// wave 60: the exact interval mean of a product of one or two affine forms of the full
@@ -804,13 +805,19 @@ struct QuadSpec {
 /// oscillation periods and any stiffness inside the interval. In u = s/h each modal
 /// coordinate is z(u) = e^{μu}z0 + uφ1(μu)W0 + u²φ2(μu)W1 (μ = λh, W0 = w0·h,
 /// W1 = w1·h²): a fast mode (|μ| > kSlow) as A e^{μu} + B + C u, a slow one as its
-/// Taylor polynomial (kSlow^kD/kD! < 1e-17, no cancellation either way). A form is
+/// Taylor polynomial (cut where |μ|^d/d! < 1e-17, no cancellation either way). A form is
 /// then F(u) = Σ_fast α_k e^{μ_k u} + Q(u), plus the sources' affine share, fitted at
-/// u = 0 and 1 and checked at 1/2 (else false: the caller keeps its quadrature), and
+/// u = 0 and 1 and checked at 1/2 against the modal terms' size (else false: the caller
+/// keeps its quadrature), and
 ///   ∫₀¹ e^{μ_i u} e^{μ_k u} du = φ1(μ_i + μ_k)  (expm1: no cancellation as μ_i + μ_k → 0),
-///   ∫₀¹ e^{μu} u^m du = I_m(μ)  (series for |μ| < 1, else I_m = (e^μ − m I_{m−1})/μ; the
-///   recurrence's growth m!/|μ|^m meets only slow coefficients, ≤ kSlow^m/m!),
+///   ∫₀¹ e^{μu} u^m du = I_m(μ)  (|μ| < 1: I_15 by its series, then down by
+///   I_{m−1} = (e^μ − μ I_m)/m; else up by I_m = (e^μ − m I_{m−1})/μ, whose growth
+///   m!/|μ|^m meets only slow coefficients, ≤ kSlow^m/m!),
 ///   ∫₀¹ u^{m+n} du = 1/(m+n+1).
+/// wave 61: what depends on μ alone (I, φ1(μ_i + μ_k), the Taylor weights) is kept while
+/// the mode and the interval length repeat (a grid's rows), and per row only the
+/// amplitudes and the forms' coefficients are formed (the review measured 31x the
+/// release's reading time with all of it per row).
 struct ModalQuad {
     using C = std::complex<Real>;
     static constexpr int kD = 16;            // polynomial coefficients u^0 .. u^15
@@ -820,13 +827,22 @@ struct ModalQuad {
     const Eigen::MatrixXcd* P = nullptr;
     const Eigen::MatrixXcd* P_of_pf = nullptr;   // the P that pf was built from
     Eigen::MatrixXcd pf;                          // forms × modes: Σ_c w_c P(c, :)
-    std::vector<Eigen::Index> fast;
-    std::vector<C> mu, A, B, Cl;                  // per fast mode
+    // per (λ, h)
+    Eigen::VectorXcd lam_of;                      // the λ the tables below were built for
+    Real h_of = -1;
+    std::vector<Eigen::Index> fast, slow;
+    std::vector<C> mu, inv, emh, emu;             // per fast mode: μ, 1/μ, e^{μ/2}, e^μ
     std::vector<std::array<C, kD>> I;             // per fast mode: I_m(μ)
-    std::vector<std::array<C, kD>> q;             // per form: Q's coefficients
-    std::vector<std::vector<C>> al;               // per form, per fast mode: α
+    std::vector<std::array<C, kD>> T0, T1, T2;    // per slow mode: Taylor weights of z0, W0, W1
+    std::vector<int> sdeg;                        // per slow mode: coefficients used
     Eigen::MatrixXcd G;                           // φ1(μ_i + μ_k), fast × fast
-    std::vector<Real> amp;                        // per form: Σ|modal terms| / Σ|w_c y_c|
+    // per row
+    std::vector<C> A, B, Cl;                      // per fast mode
+    std::vector<std::array<Real, kD>> q;          // per form: Q's coefficients (real: conjugate
+                                                  // modes share a class, their terms pair up)
+    std::vector<int> qdeg;                        // per form: Q's coefficients used
+    std::vector<C> al, Gal, E;                    // per form × fast mode: α, (Gα), ∫e^{μu}Q
+    std::vector<Real> amp;                        // per form: Σ|modal terms| / the form's size
 
     template <class AdapterT>
     bool flow(AdapterT& adapter, Real ta, const pulsim::Vector& x0) {
@@ -837,18 +853,67 @@ struct ModalQuad {
         }
     }
 
-    /// The model F_j(u) of form j, without the sources' affine share.
-    [[nodiscard]] Real model(std::size_t j, Real u) const {
-        C v{0};
-        for (std::size_t f = 0; f < fast.size(); ++f) v += al[j][f] * std::exp(mu[f] * u);
-        C p{0};
-        for (int m = kD - 1; m >= 0; --m) p = p * u + q[j][static_cast<std::size_t>(m)];
-        return (v + p).real();
+    void prepare_(Real h) {
+        const auto N = lam->size();
+        if (h == h_of && lam_of.size() == N && (lam_of.array() == lam->array()).all()) return;
+        lam_of = *lam;
+        h_of = h;
+        fast.clear(); slow.clear(); mu.clear(); inv.clear(); emh.clear(); emu.clear();
+        I.clear(); T0.clear(); T1.clear(); T2.clear(); sdeg.clear();
+        for (Eigen::Index k = 0; k < N; ++k) {
+            const C m = (*lam)[k] * h;
+            if (std::abs(m) > kSlow) {
+                fast.push_back(k);
+                mu.push_back(m);
+                const C iv = Real{1} / m, em = std::exp(m);
+                inv.push_back(iv);
+                emu.push_back(em);
+                emh.push_back(std::exp(Real{0.5} * m));
+                std::array<C, kD> In{};
+                if (std::abs(m) < Real{1}) {
+                    C s{0}, pw{1};   // I_15 = Σ_j μ^j / (j! (16 + j))
+                    for (int jj = 0; jj < 30; ++jj) {
+                        s += pw / static_cast<Real>(kD + jj);
+                        pw *= m / static_cast<Real>(jj + 1);
+                    }
+                    In[kD - 1] = s;
+                    for (int i = kD - 1; i > 0; --i)
+                        In[static_cast<std::size_t>(i - 1)] = (em - m * In[static_cast<std::size_t>(i)]) / static_cast<Real>(i);
+                } else {
+                    In[0] = pulsim::dsed::phi1(m);
+                    for (int i = 1; i < kD; ++i)
+                        In[static_cast<std::size_t>(i)] = (em - static_cast<Real>(i) * In[static_cast<std::size_t>(i - 1)]) * iv;
+                }
+                I.push_back(In);
+                continue;
+            }
+            slow.push_back(k);
+            std::array<C, kD> t0{}, t1{}, t2{};
+            C pw{1};   // μ^i / i!
+            int d = kD;
+            for (int i = 0; i < kD; ++i) {
+                if (std::abs(pw) < Real{1e-17}) { d = i; break; }
+                t0[static_cast<std::size_t>(i)] = pw;
+                if (i + 1 < kD) t1[static_cast<std::size_t>(i + 1)] = pw / static_cast<Real>(i + 1);
+                if (i + 2 < kD) t2[static_cast<std::size_t>(i + 2)] = pw / static_cast<Real>((i + 1) * (i + 2));
+                pw *= m / static_cast<Real>(i + 1);
+            }
+            T0.push_back(t0); T1.push_back(t1); T2.push_back(t2);
+            sdeg.push_back(std::min(kD, d + 2));
+        }
+        const auto nf = static_cast<Eigen::Index>(fast.size());
+        G.resize(nf, nf);
+        for (Eigen::Index a = 0; a < nf; ++a)
+            for (Eigen::Index b = a; b < nf; ++b)
+                G(a, b) = G(b, a) = pulsim::dsed::phi1(mu[static_cast<std::size_t>(a)] + mu[static_cast<std::size_t>(b)]);
     }
+
+    static Real l1_(const C& c) { return std::abs(c.real()) + std::abs(c.imag()); }
 
     /// Build the per-interval data; `fval[j][0..2]` the forms' values at u = 0, 1/2, 1.
     bool build(Real h, const QuadSpec& spec, const std::vector<std::array<Real, 3>>& fval,
                const std::vector<Real>& fabs_) {
+        prepare_(h);
         const auto N = z0.size();
         const std::size_t J = spec.forms.size();
         if (P_of_pf != P || pf.rows() != static_cast<Eigen::Index>(J)) {
@@ -861,54 +926,71 @@ struct ModalQuad {
                     }
             P_of_pf = P;
         }
-        fast.clear(); mu.clear(); A.clear(); B.clear(); Cl.clear();
-        amp.assign(J, Real{0});
-        q.assign(J, std::array<C, kD>{});
-        std::array<C, kD> t{};
-        for (Eigen::Index k = 0; k < N; ++k) {
-            const C m = (*lam)[k] * h, W0 = w0[k] * h, W1 = w1[k] * (h * h);
-            if (std::abs(m) > kSlow) {
-                fast.push_back(k);
-                mu.push_back(m);
-                const C b = -W0 / m - W1 / (m * m);
-                A.push_back(z0[k] - b);
-                B.push_back(b);
-                Cl.push_back(-W1 / m);
-                continue;
-            }
-            t.fill(C{0});
-            C pw{1};   // μ^i / i!
-            for (int i = 0; i < kD; ++i) {
-                t[static_cast<std::size_t>(i)] += pw * z0[k];
-                if (i + 1 < kD) t[static_cast<std::size_t>(i + 1)] += pw * W0 / static_cast<Real>(i + 1);
-                if (i + 2 < kD) t[static_cast<std::size_t>(i + 2)] += pw * W1 / static_cast<Real>((i + 1) * (i + 2));
-                pw *= m / static_cast<Real>(i + 1);
+        const std::size_t nf = fast.size();
+        A.resize(nf); B.resize(nf); Cl.resize(nf);
+        for (std::size_t f = 0; f < nf; ++f) {
+            const auto k = fast[f];
+            const C W0 = w0[k] * h, W1 = w1[k] * (h * h), iv = inv[f];
+            const C b = -(W0 + W1 * iv) * iv;
+            A[f] = z0[k] - b;
+            B[f] = b;
+            Cl[f] = -W1 * iv;
+        }
+        q.resize(J);
+        qdeg.assign(J, 2);   // u^0, u^1: the fast modes' B + C u and the sources' share
+        for (auto& qj : q) qj.fill(Real{0});
+        std::array<C, kD> sk{};
+        for (std::size_t s = 0; s < slow.size(); ++s) {
+            const auto k = slow[s];
+            const int d = sdeg[s];
+            const C W0 = w0[k] * h, W1 = w1[k] * (h * h);
+            for (int i = 0; i < d; ++i) {
+                const auto ii = static_cast<std::size_t>(i);
+                sk[ii] = T0[s][ii] * z0[k] + T1[s][ii] * W0 + T2[s][ii] * W1;
             }
             for (std::size_t j = 0; j < J; ++j) {
                 const C c = pf(static_cast<Eigen::Index>(j), k);
                 if (c == C{0}) continue;
-                for (int i = 0; i < kD; ++i) q[j][static_cast<std::size_t>(i)] += c * t[static_cast<std::size_t>(i)];
+                for (int i = 0; i < d; ++i) q[j][static_cast<std::size_t>(i)] += (c * sk[static_cast<std::size_t>(i)]).real();
+                qdeg[j] = std::max(qdeg[j], d);
             }
         }
-        const std::size_t nf = fast.size();
-        al.assign(J, std::vector<C>(nf));
+        al.resize(J * nf);
         for (std::size_t j = 0; j < J; ++j)
             for (std::size_t f = 0; f < nf; ++f) {
                 const C c = pf(static_cast<Eigen::Index>(j), fast[f]);
-                al[j][f] = c * A[f];
-                q[j][0] += c * B[f];
-                q[j][1] += c * Cl[f];
+                al[j * nf + f] = c * A[f];
+                q[j][0] += (c * B[f]).real();
+                q[j][1] += (c * Cl[f]).real();
             }
         // the sources' affine share: fitted at the ends, checked at the middle
+        amp.assign(J, Real{0});
         for (std::size_t j = 0; j < J; ++j) {
-            const Real r0 = fval[j][0] - model(j, Real{0});
-            const Real r1 = fval[j][2] - model(j, Real{1});
-            const Real rm = fval[j][1] - model(j, Real{0.5});
-            // the terms' own size (a branch voltage is a small difference of two node voltages)
-            const Real scale = fabs_[j];
+            C m0{0}, m1{0}, mh{0};
             Real terms = Real{0};   // the modal terms' size: an ill-conditioned basis cancels
-            for (const C& a : al[j]) terms += std::abs(a);
-            for (const C& c : q[j]) terms += std::abs(c);
+            for (std::size_t f = 0; f < nf; ++f) {
+                const C a = al[j * nf + f];
+                m0 += a;
+                m1 += a * emu[f];
+                mh += a * emh[f];
+                terms += l1_(a);
+            }
+            Real p{0};
+            for (int i = qdeg[j] - 1; i >= 0; --i) {
+                const Real c = q[j][static_cast<std::size_t>(i)];
+                p = p * Real{0.5} + c;
+                m1 += c;
+                terms += std::abs(c);
+            }
+            m0 += q[j][0];
+            mh += p;
+            const Real r0 = fval[j][0] - m0.real();
+            const Real r1 = fval[j][2] - m1.real();
+            const Real rm = fval[j][1] - mh.real();
+            // against the larger of the sampled terms (a branch voltage is a small difference of
+            // two node voltages) and the modal terms (a ring or a transient can vanish at all
+            // three sampled points: the review read such forms 3e-6..6e-4 off by the quadrature)
+            const Real scale = std::max(fabs_[j], terms);
             amp[j] = terms;   // divided by the form's own size below
             if (!std::isfinite(r0) || !std::isfinite(r1) || !std::isfinite(rm)
                 || !(std::abs(rm - Real{0.5} * (r0 + r1)) <= Real{1e-9} * scale))
@@ -916,46 +998,23 @@ struct ModalQuad {
             q[j][0] += r0;
             q[j][1] += r1 - r0;
         }
-        I.assign(nf, std::array<C, kD>{});
-        for (std::size_t f = 0; f < nf; ++f) {
-            const C m = mu[f];
-            auto& In = I[f];
-            if (std::abs(m) < Real{1}) {
-                for (int i = 0; i < kD; ++i) {   // Σ_j μ^j / (j! (i + j + 1))
-                    C s{0}, pw{1};
-                    for (int jj = 0; jj < 40; ++jj) {
-                        const C term = pw / static_cast<Real>(i + jj + 1);
-                        s += term;
-                        if (std::abs(term) <= Real{1e-18} * std::abs(s)) break;
-                        pw *= m / static_cast<Real>(jj + 1);
-                    }
-                    In[static_cast<std::size_t>(i)] = s;
-                }
-            } else {
-                const C em = std::exp(m);
-                In[0] = pulsim::dsed::phi1(m);
-                for (int i = 1; i < kD; ++i)
-                    In[static_cast<std::size_t>(i)] = (em - static_cast<Real>(i) * In[static_cast<std::size_t>(i - 1)]) / m;
+        E.resize(J * nf);
+        Gal.resize(J * nf);
+        for (std::size_t j = 0; j < J; ++j)
+            for (std::size_t f = 0; f < nf; ++f) {
+                C s{0}, g{0};
+                for (int i = 0; i < qdeg[j]; ++i) s += q[j][static_cast<std::size_t>(i)] * I[f][static_cast<std::size_t>(i)];
+                for (std::size_t r = 0; r < nf; ++r)
+                    g += G(static_cast<Eigen::Index>(f), static_cast<Eigen::Index>(r)) * al[j * nf + r];
+                E[j * nf + f] = s;
+                Gal[j * nf + f] = g;
             }
-        }
-        G.resize(static_cast<Eigen::Index>(nf), static_cast<Eigen::Index>(nf));
-        for (std::size_t a = 0; a < nf; ++a)
-            for (std::size_t b = a; b < nf; ++b)
-                G(static_cast<Eigen::Index>(a), static_cast<Eigen::Index>(b))
-                    = G(static_cast<Eigen::Index>(b), static_cast<Eigen::Index>(a))
-                    = pulsim::dsed::phi1(mu[a] + mu[b]);
         // a form's size over the interval: its rms (a fast ring can sit near a zero crossing
         // at all three sampled points), else its largest sampled term
         for (std::size_t j = 0; j < J; ++j)
-            amp[j] /= std::max(std::sqrt(std::max(mean2(j, j), Real{0})), fabs_[j]);
+            if (amp[j] > Real{0})
+                amp[j] /= std::max(std::sqrt(std::max(mean2(j, j), Real{0})), fabs_[j]);
         return true;
-    }
-
-    /// ∫₀¹ e^{μ_f u} Q_j(u) du
-    [[nodiscard]] C eq(std::size_t f, std::size_t j) const {
-        C s{0};
-        for (int i = 0; i < kD; ++i) s += q[j][static_cast<std::size_t>(i)] * I[f][static_cast<std::size_t>(i)];
-        return s;
     }
 
     /// ∫₀¹ e^{νu} Σ_m c_m u^m du (series below |ν| = 1, the recurrence above it).
@@ -990,10 +1049,11 @@ struct ModalQuad {
     static constexpr std::size_t kK = 32, kMaxTerms = 20000;
     [[nodiscard]] Real mean_many(const std::vector<long>& pq) const {
         using Term = std::pair<C, std::vector<C>>;
+        const std::size_t nf = fast.size();
         const auto terms_of = [&](std::size_t j) {
             std::vector<Term> t;
-            for (std::size_t f = 0; f < fast.size(); ++f) t.push_back({mu[f], {al[j][f]}});
-            t.push_back({C{0}, std::vector<C>(q[j].begin(), q[j].end())});
+            for (std::size_t f = 0; f < nf; ++f) t.push_back({mu[f], {al[j * nf + f]}});
+            t.push_back({C{0}, std::vector<C>(q[j].begin(), q[j].begin() + qdeg[j])});
             return t;
         };
         std::vector<Term> acc = terms_of(static_cast<std::size_t>(pq[0]));
@@ -1026,27 +1086,30 @@ struct ModalQuad {
         if (pq.size() > 2) return mean_many(pq);
         if (pq.size() == 2) return mean2(static_cast<std::size_t>(pq[0]), static_cast<std::size_t>(pq[1]));
         const std::size_t nf = fast.size();
-        {
-            const auto j = static_cast<std::size_t>(pq[0]);
-            C s{0};
-            for (std::size_t f = 0; f < nf; ++f) s += al[j][f] * pulsim::dsed::phi1(mu[f]);
-            for (int i = 0; i < kD; ++i) s += q[j][static_cast<std::size_t>(i)] / static_cast<Real>(i + 1);
-            return s.real();
-        }
+        const auto j = static_cast<std::size_t>(pq[0]);
+        C s{0};
+        for (std::size_t f = 0; f < nf; ++f) s += al[j * nf + f] * I[f][0];
+        for (int i = 0; i < qdeg[j]; ++i) s += q[j][static_cast<std::size_t>(i)] / static_cast<Real>(i + 1);
+        return s.real();
     }
 
     [[nodiscard]] Real mean2(std::size_t a, std::size_t b) const {
+        static constexpr auto kH = [] {   // 1/(n + 1)
+            std::array<Real, 2 * kD> o{};
+            for (int n = 0; n < 2 * kD; ++n) o[static_cast<std::size_t>(n)] = Real{1} / static_cast<Real>(n + 1);
+            return o;
+        }();
         const std::size_t nf = fast.size();
         C s{0};
-        for (std::size_t f = 0; f < nf; ++f) {
-            C r{0};
-            for (std::size_t g = 0; g < nf; ++g) r += G(static_cast<Eigen::Index>(f), static_cast<Eigen::Index>(g)) * al[b][g];
-            s += al[a][f] * r + al[a][f] * eq(f, b) + al[b][f] * eq(f, a);
+        for (std::size_t f = 0; f < nf; ++f)
+            s += al[a * nf + f] * (Gal[b * nf + f] + E[b * nf + f]) + al[b * nf + f] * E[a * nf + f];
+        Real o = s.real();
+        for (int i = 0; i < qdeg[a]; ++i) {
+            Real r{0};
+            for (int k = 0; k < qdeg[b]; ++k) r += q[b][static_cast<std::size_t>(k)] * kH[static_cast<std::size_t>(i + k)];
+            o += q[a][static_cast<std::size_t>(i)] * r;
         }
-        for (int i = 0; i < kD; ++i)
-            for (int k = 0; k < kD; ++k)
-                s += q[a][static_cast<std::size_t>(i)] * q[b][static_cast<std::size_t>(k)] / static_cast<Real>(i + k + 1);
-        return s.real();
+        return o;
     }
 };
 
@@ -1075,6 +1138,7 @@ py::object interval_means_compute(AdapterT& adapter, const IntervalMeanInputs<Ma
         if (restore_csig) end_csig = adapter.continuous_mode_signature();
     }
     std::vector<double> t0s, t1s, rows;
+    if (quad != nullptr) rows.reserve(n * quad->prods.size());   // no doubling copy of a wide answer
     pulsim::Vector x0, xm, xe, xl, yg, xs;
     std::vector<Real> cuts, fv;
     ModalQuad modal;
@@ -1088,10 +1152,19 @@ py::object interval_means_compute(AdapterT& adapter, const IntervalMeanInputs<Ma
     std::size_t next_pre = 0, mi = 0, si = 0;
     const MaskT* last = nullptr;
     pulsim::Size last_sig = 0;
+    // wave 61: quad->cut lists (row, length) pairs: only those rows, each read over its
+    // first `length` (a window bound inside a row interval), in increasing row order
+    const bool cutting = quad != nullptr && !quad->cut.empty();
+    std::size_t ci = 0;
     for (std::size_t i = 1; i < n && i < in.on.size(); ++i) {
         if (!in.on[i]) continue;
-        const Real ta = tp[i - 1], tb = tp[i], h = tb - ta;
-        if (!(h > Real{0})) continue;
+        const Real ta = tp[i - 1], tb_row = tp[i], h_row = tb_row - ta;
+        if (!(h_row > Real{0})) continue;
+        if (cutting) {
+            while (ci < quad->cut.size() && quad->cut[ci].first < static_cast<long>(i)) ++ci;
+            if (ci >= quad->cut.size()) break;
+            if (quad->cut[ci].first != static_cast<long>(i)) continue;
+        }
         while (mi + 1 < in.masks.size() && in.masks[mi + 1].first <= i) ++mi;
         if constexpr (requires { adapter.set_continuous_mode_signature(pulsim::Size{0}); }) {
             while (si + 1 < in.sigs.size() && in.sigs[si + 1].first <= i) ++si;
@@ -1112,12 +1185,19 @@ py::object interval_means_compute(AdapterT& adapter, const IntervalMeanInputs<Ma
         while (next_pre < in.pre_index.size() && in.pre_index[next_pre] < i) ++next_pre;
         if (next_pre < in.pre_index.size() && in.pre_index[next_pre] == i) xl = in.pre_states[next_pre];
         else xl = row(i);
-        if (xl.size() != x0.size() || !adapter.exact_mean_state_into(ta, x0, h, xm)) continue;
+        if (xl.size() != x0.size() || !adapter.exact_mean_state_into(ta, x0, h_row, xm)) continue;
         xe.resize(x0.size());
-        adapter.exact_advance_state_into(ta, x0, h, xe);
+        adapter.exact_advance_state_into(ta, x0, h_row, xe);
         if (x0.size() > 0) {   // a state-free circuit (sources and resistors only) lands trivially
             const Real scale = x0.cwiseAbs().maxCoeff() + xl.cwiseAbs().maxCoeff();
             if (!((xe - xl).cwiseAbs().maxCoeff() <= Real{1e-9} * scale)) continue;
+        }
+        Real h = h_row, tb = tb_row;
+        if (cutting) {
+            h = quad->cut[ci].second;
+            if (!(h > Real{0}) || !(h <= h_row)) continue;
+            tb = ta + h;
+            adapter.exact_advance_state_into(ta, x0, h, xe);
         }
         const std::size_t at = rows.size();
         if (quad != nullptr) {
@@ -1289,16 +1369,21 @@ void interval_means_into(AdapterT& adapter, const ResultT& res, py::dict& d) {
             return interval_means_compute(ad.cast<AdapterT&>(), *in);
         });
         d["interval_sq"] = py::cpp_function([in, ad](const QuadSpec::Forms& forms,
-                                                     const std::vector<std::vector<long>>& prods) -> py::object {
+                                                     const std::vector<std::vector<long>>& prods,
+                                                     const std::vector<std::pair<long, double>>& cut) -> py::object {
             for (const auto& pq : prods) {
                 if (pq.empty()) throw py::index_error("interval_sq: an empty product");
                 for (const long j : pq)
                     if (j < 0 || j >= static_cast<long>(forms.size()))
                         throw py::index_error("interval_sq: product names a missing form");
             }
-            const QuadSpec q{forms, prods};
+            for (std::size_t c = 1; c < cut.size(); ++c)
+                if (!(cut[c].first > cut[c - 1].first))
+                    throw py::value_error("interval_sq: cut rows must increase");
+            const QuadSpec q{forms, prods, cut};
             return interval_means_compute(ad.cast<AdapterT&>(), *in, &q);
-        });
+        }, py::arg("forms"), py::arg("prods"),
+           py::arg("cut") = std::vector<std::pair<long, double>>{});
     } else {
         (void)adapter; (void)res; (void)d;
     }

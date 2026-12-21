@@ -607,13 +607,15 @@ def _reading(res, atom: str) -> np.ndarray:
 
 
 def record_result(res, recs: "list[Recorder]", stream: bool = True,
-                  flips: bool = False, dumps: bool = True) -> dict:
+                  flips: bool = False, dumps: bool = True, sq: bool = True) -> dict:
     """Run the kernel recorders over a finished result. ``flips``: a
     ``pwl`` step that flips a mask without the restart rule is integrated
     as its midpoint jump (:func:`_flip_pass`; ``res.avg`` / ``res.rms`` /
     ``res.integral``). Off for the stored-array recorder pass, which
     matches the in-loop feed (it integrates the line there). ``dumps``
-    False keeps a held diode's pre-dump right limit (``flips`` only)."""
+    False keeps a held diode's pre-dump right limit (``flips`` only). ``sq`` False:
+    the caller reads no ``rms`` (engine='dsed' skips the exact mean square of p());
+    ``"rms"``: the caller reads only ``rms``."""
     from . import _pulsim
     from ._result_views import with_inner_events, with_right_limits
 
@@ -670,12 +672,15 @@ def record_result(res, recs: "list[Recorder]", stream: bool = True,
         # the engine's interval means (esdirk43, exact), over the lines above:
         # integral, avg and rms (_mean_pass's quadratic)
         if flips:
-            qm = _mean_pass(res, atoms, *(q if q is not None else (t, left, idx, right)))
-            if qm is not None and getattr(res, "_sq_nogrid", False):
-                # dsed without a grid option (wave 60): rms from the exact flow above,
-                # integral / avg from the pass that reads i() / v() as before (bit for bit)
-                qm = (qm, _mean_pass(res, atoms, *(q if q is not None else (t, left, idx, right)),
-                                     exact_affine=False))
+            qa = q if q is not None else (t, left, idx, right)
+            nogrid = getattr(res, "_sq_nogrid", False)
+            # dsed without a grid option (wave 60): rms from the exact flow, integral / avg
+            # from the pass that reads i() / v() as before (bit for bit); only one of them
+            # asked (sq False / "rms"): that pass only
+            qm = None if nogrid and not sq else _mean_pass(res, atoms, *qa, sq=bool(sq))
+            if nogrid and sq != "rms":
+                q0 = _mean_pass(res, atoms, *qa, exact_affine=False, sq=bool(sq))
+                qm = q0 if not sq else (qm, q0) if qm is not None else None
     out = {}
     for r in recs:
         head = (list(r.probes), r.keep, int(r.every),
@@ -746,7 +751,7 @@ _GL_S = (0.5 - 0.15 ** 0.5, 0.5, 0.5 + 0.15 ** 0.5)
 _GL_B = (5.0 / 18.0, 13.0 / 18.0)
 
 
-def _mean_pass(res, atoms, t, left, idx, right, exact_affine=True):
+def _mean_pass(res, atoms, t, left, idx, right, exact_affine=True, sq=True):
     """``(times, left, event_rows, right)`` for the integral-type fields of
     a result that stores interval means (``res.interval_means``: esdirk43's
     stage quadrature, the exact engine's closed form): on each interval
@@ -793,7 +798,7 @@ def _mean_pass(res, atoms, t, left, idx, right, exact_affine=True):
     affine = np.array([a[0] == "v" or (a[0] == "i" and builder is not None and (
         _descriptor(builder, a[2:-1]) or {}).get("kind") in _MEAN_KINDS) for a in atoms])
     from ._dsed_dispatch import exact_moments, exact_pieces   # dsed grid runs only
-    ex = exact_moments(res, atoms, affine, t, r, st, exact_affine) if r.size else None
+    ex = exact_moments(res, atoms, affine, t, r, st, exact_affine, sq) if r.size else None
     if not r.size or not (affine.any() or (ex is not None and np.isfinite(ex[0]).any())):
         return None
     mst = np.array(st, dtype=float, copy=True)
@@ -1715,7 +1720,13 @@ def _stat(res, probe: str, field: str, t0, t1) -> float:
     a, b = _window(res, t0, t1)
     rec = Recorder("_measure", [probe], keep="none", windows=[(a, b)])
     _refuse({}, [rec], *_window(res, None, None))
-    v = float(record_result(res, [rec], flips=True)["_measure"].windows[probe][field][0])
+    v = None
+    if getattr(res, "_interval_sq_fn", None) is not None:   # engine='dsed': exact inside a row
+        from ._dsed_dispatch import exact_window
+        v = exact_window(res, probe, field, a, b)
+    if v is None:
+        v = float(record_result(res, [rec], flips=True, sq="rms" if field == "rms" else False)["_measure"]
+                  .windows[probe][field][0])
     if field in ("integral", "avg"):   # impulses too (an impulse has no finite RMS: left out)
         q = _impulse_term(res, probe, a, b)
         if q:

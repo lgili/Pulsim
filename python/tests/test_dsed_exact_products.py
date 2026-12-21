@@ -121,8 +121,97 @@ def test_reading_cache_bounded_and_freed(monkeypatch):
         r.avg(f"p({nm})")
         r.rms(f"p({nm})")
     cache = r._dsed_quad_cache
-    assert len([k for k in cache if k != "\0t"]) <= 4
+    assert len([k for k in cache if k not in ("\0t", "\0std", "\0map")]) <= 4
     ref = weakref.ref(r)
     del r
     gc.collect()
     assert ref() is None
+
+
+def test_many_probes_take_one_native_pass():
+    # wave 61: the review measured 12 probes 4.5 s where the release took 0.11 s: one native
+    # pass per new probe (each walks every row interval). Now the first pass takes every
+    # standard reading's product, and avg of p() asks no product of three or four forms.
+    b, fn, te, _ = _ring_q500()
+    r = p.simulate(b, te / 4, engine="dsed", switch_fn=fn)
+    calls = []
+    fn0 = r._interval_sq_fn
+
+    def counted(forms, prods, *a):
+        calls.append(max(len(pq) for pq in prods))
+        return fn0(forms, prods, *a)
+    r._interval_sq_fn = counted
+    for nm in ("R", "L", "SH", "SL", "Vin"):
+        r.avg(f"p({nm})")
+        r.rms(f"i({nm})")
+    r.rms("v(n)")
+    assert len(calls) == 1 and calls[0] == 2
+
+
+def _free_rlc(zeta):
+    L = 1e-6
+    Cc = 1.0 / ((2 * math.pi * 1e6) ** 2 * L)
+    R = 2 * zeta * math.sqrt(L / Cc)
+    b = p.CircuitBuilder()
+    b.add_capacitor("C", "n", "gnd", Cc)
+    b.add_inductor("L", "n", "m", L)
+    b.add_resistor("R", "m", "gnd", R)
+    x0 = np.zeros(len(b.state_var_names()))
+    x0[b.state_var_names().index("V(n)")] = 10.0
+    return b, x0, R, Cc
+
+
+@pytest.mark.parametrize("zeta,wh", [(0.3, 2 * math.pi * 1e3), (3.0, 2 * math.pi * 1e5)])
+def test_decay_inside_one_row_reads_its_energy(zeta, wh):
+    # i(R) starts at 0 and has died by the row's middle: all three sampled points of the form
+    # vanish, and the fit check (scaled by them) handed the row to the quadrature. Review:
+    # -100 % with a warning (zeta 0.3, 1000 periods per row), -5.8e-4 silently (zeta 3).
+    # Energy identity R * int i^2 = C V^2 / 2 (closed form: measured within 1e-15)
+    b, x0, R, Cc = _free_rlc(zeta)
+    h = wh / (2 * math.pi * 1e6)
+    r = p.simulate(b, 4 * h, engine="dsed", initial_state=x0, dt=h)
+    E = 0.5 * Cc * 100.0
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        assert float(r.avg("p(R)")) * 4 * h == pytest.approx(E, rel=1e-6)
+        assert float(r.rms("i(R)")) ** 2 * R * 4 * h == pytest.approx(E, rel=1e-6)
+
+
+def _step_rlc_oracle(t, R, L, Cc):
+    """v(n), i(L) of 10 V switched onto a series RLC (C empty) at t = 0."""
+    a = R / (2 * L)
+    wd = math.sqrt(1.0 / (L * Cc) - a * a)
+    e = np.exp(-a * t)
+    v = 10.0 * (1.0 - e * (np.cos(wd * t) + a / wd * np.sin(wd * t)))
+    i = 10.0 / (wd * L) * e * np.sin(wd * t)
+    return v, i
+
+
+@pytest.mark.parametrize("kw", [{"dt": 1e-6}, {"output_rtol": 0.0}, {}])
+@pytest.mark.parametrize("win", [(0.25e-6, 0.65e-6), (0.37e-6, 3.71e-6), (1.13e-6, 9.4e-6)])
+def test_window_bound_inside_a_row_reads_the_flow(kw, win):
+    # a 10 MHz ring (Q = 50) on rows ~10 periods apart: a window bound inside a row interval
+    # was read from the row pieces' shape (review: a Q = 500 ring's window inside one row
+    # 11.9 V for 10.0 V, worse than the release's 11.3 V). Oracle: the closed form,
+    # integrated by Simpson on 400 001 points (error < 1e-12 of the reading)
+    L = 1e-6
+    Cc = 1.0 / ((2 * math.pi * 1e7) ** 2 * L)
+    R = 2 * math.pi * 1e7 * L / 50
+    b = p.CircuitBuilder()
+    b.add_voltage_source("Vin", "vin", "gnd", 10.0)
+    b.add_resistor("R", "vin", "m", R)
+    b.add_inductor("L", "m", "n", L)
+    b.add_capacitor("C", "n", "gnd", Cc)
+    r = p.simulate(b, 1e-5, engine="dsed", initial_state=np.zeros(len(b.state_var_names())), **kw)
+    a, c = win
+    t = np.linspace(a, c, 400001)
+    v, i = _step_rlc_oracle(t, R, L, Cc)
+
+    def mean(y):
+        w = np.ones(t.size)
+        w[1:-1:2], w[2:-1:2] = 4.0, 2.0
+        return float((w * y).sum() * (t[1] - t[0]) / 3.0) / (c - a)
+    assert float(r.avg("v(n)", a, c)) == pytest.approx(mean(v), rel=1e-6, abs=1e-9)
+    assert float(r.rms("i(L)", a, c)) == pytest.approx(math.sqrt(mean(i * i)), rel=1e-6)
+    assert float(r.avg("p(R)", a, c)) == pytest.approx(R * mean(i * i), rel=1e-6)
+    assert float(r.integral("v(n)", a, c)) == pytest.approx(mean(v) * (c - a), rel=1e-6, abs=1e-15)
