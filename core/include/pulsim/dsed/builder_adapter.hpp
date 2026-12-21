@@ -587,7 +587,7 @@ public:
 
     /// Whether the current mask has a tier-1 (eigenbasis) exact step.
     [[nodiscard]] bool has_tier1_step() const {
-        return has_exact_step() && current_entry_->exact.tier == 1;
+        return has_exact_step() && current_entry_->exact.basis;
     }
     /// Whether any switch or diode is in branch form.
     [[nodiscard]] bool any_branch_form() const {
@@ -969,7 +969,7 @@ public:
         const auto n = x.size();
         const auto ka = static_cast<Index>(le.aug_omegas.size());
         const Index N = n + 2 * ka;
-        if (!e.valid || e.tier != 1 || e.V_re.rows() != N) return nullptr;
+        if (!e.valid || !e.basis || e.V_re.rows() != N) return nullptr;
         if (ka == 0) {
             e.z_re.noalias() = e.Vinv_re * x;
             e.z_im.noalias() = e.Vinv_im * x;
@@ -1083,7 +1083,7 @@ public:
         // + the piecewise-linear sources' share (linear in τ: no chord error), so its chord
         // error is O·(the augmented state's), O = [R, R_osc], bounded in the same modal form
         if (w.ty.size() == e.recover_from_state.rows() && w.ty.size() > 0 && e.exact.valid
-            && e.exact.tier == 1) {
+            && e.exact.basis) {
             if (e.exact.chord_P_re.rows() != n + 2 * k + w.ty.size()) {
                 const auto m = w.ty.size();
                 DenseMatrix O = DenseMatrix::Zero(n + 2 * k + m, n + 2 * k);

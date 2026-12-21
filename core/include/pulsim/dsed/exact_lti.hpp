@@ -73,6 +73,8 @@ struct PhiGamma {
 struct ExactLTI {
     bool valid = false;        // tier 1, 2 or 4: an exact step exists
     int tier = 3;              // 4: the action of the exponential (D13), no eigenbasis
+    bool basis = false;        // V, lambda, w hold within one step (h_max): tier 1, or a tier 2
+                               // whose pairs miss only over the run horizon (the local reads)
     Real kappa = std::numeric_limits<Real>::infinity();  // κ₂(Ṽ)
     Real norm_A1 = Real{0};    // ‖Ã‖₁ (energy coordinates)
     std::string reason;        // why not tier 1 (empty on tier 1)
@@ -541,6 +543,7 @@ inline constexpr Real kPadeTheta13 = 5.371920351148152;
         // on an empty state (the samples are the mode's algebraic solve)
         out.kappa = Real{1};
         out.tier = 1;
+        out.basis = true;   // the empty basis: the chord step bounds the whole run
         out.valid = true;
         return out;
     }
@@ -599,24 +602,28 @@ inline constexpr Real kPadeTheta13 = 5.371920351148152;
     out.defect = q.defect;
     out.backward = q.backward / kExactRoundoff;
     if (ok) out.kappa = kappa2(Vt);   // unit columns (Eigen's, or normalised above)
+    const auto fill_basis = [&]() {
+        const Eigen::MatrixXcd Vt_inv = Vt.fullPivLu().inverse();
+        const Eigen::MatrixXcd V = dinv.asDiagonal() * Vt;
+        const Eigen::MatrixXcd V_inv = Vt_inv * out.d.asDiagonal();
+        out.V_re = V.real();
+        out.V_im = V.imag();
+        out.Vinv_re = V_inv.real();
+        out.Vinv_im = V_inv.imag();
+        out.w = V_inv * b.cast<std::complex<Real>>();
+        out.z_re.resize(n);
+        out.z_im.resize(n);
+        out.zn_re.resize(n);
+        out.zn_im.resize(n);
+        out.coef_ex.resize(n);
+        out.coef_g.resize(n);
+        out.basis = true;
+    };
     if (ok) {
         if (kExactRoundoff * out.kappa <= kExactTierBound && q.score() <= Real{1}) {
-            const Eigen::MatrixXcd Vt_inv = Vt.fullPivLu().inverse();
-            const Eigen::MatrixXcd V = dinv.asDiagonal() * Vt;
-            const Eigen::MatrixXcd V_inv = Vt_inv * out.d.asDiagonal();
-            out.V_re = V.real();
-            out.V_im = V.imag();
-            out.Vinv_re = V_inv.real();
-            out.Vinv_im = V_inv.imag();
-            out.w = V_inv * b.cast<std::complex<Real>>();
+            fill_basis();
             out.tier = 1;
             out.valid = true;
-            out.z_re.resize(n);
-            out.z_im.resize(n);
-            out.zn_re.resize(n);
-            out.zn_im.resize(n);
-            out.coef_ex.resize(n);
-            out.coef_g.resize(n);
             return out;
         }
         out.reason = kExactRoundoff * out.kappa > kExactTierBound
@@ -625,6 +632,13 @@ inline constexpr Real kPadeTheta13 = 5.371920351148152;
                   + " > 1e-10 over the run horizon (inaccurate eigenpairs"
                   + (out.backward <= Real{64} ? ": an ill-conditioned eigenvalue cluster" : "")
                   + "; backward error = " + detail::fmt_e(out.backward) + " u)";
+        // the pairs miss only over the run horizon: the step is Pade's, but the local reads
+        // (event scan certificate, chord step, projection) span one step at most, and without
+        // them a longer t_end lost diode events (RCD clamp k = 0.999: 925 for 1197 events)
+        if (kExactRoundoff * out.kappa <= kExactTierBound && H > h_max
+            && pair_quality(out.As, Vt, out.lambda, h_max).score() <= Real{1}) {
+            fill_basis();
+        }
     } else {
         out.reason = "eigensolver failed";
     }
@@ -1006,7 +1020,7 @@ inline constexpr Real kSettleTau = Real{40};
                                            const Vector* c0, const Vector* c1,
                                            const Vector& tol, Real h, bool& bounded,
                                            ChordWork& w) {
-    bounded = e.valid && e.tier == 1;
+    bounded = e.valid && e.basis;
     w.inconsistent = false;
     if (!bounded || !(h > Real{0})) return h;
     const auto n = x.size();
@@ -1253,7 +1267,7 @@ inline constexpr Real kSettleTau = Real{40};
 /// quasi-static value −w/λ. False when tier 1 is not available.
 inline bool exact_project_slow(const ExactLTI& e, Vector& x,
                                Real fast_threshold) {
-    if (e.tier != 1 || !(fast_threshold > Real{0})) {
+    if (!e.basis || !(fast_threshold > Real{0})) {
         return false;
     }
     const auto n = x.size();
