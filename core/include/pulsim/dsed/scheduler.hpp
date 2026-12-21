@@ -2979,6 +2979,7 @@ private:
             Real d = proj_tau_;
             for (int k = 0; k < 4; ++k, d *= Real{0.1}) {
                 system_.set_mask(cur);
+                if (!system_.has_exact_step()) return false;   // no eigenbasis to advance with
                 advance_(t, held_x_, d, x_tmp_);
                 for (std::size_t j = 0; j < diodes_.size(); ++j) {
                     if (mode[j]) continue;
@@ -3050,7 +3051,7 @@ private:
                 system_.set_mask(m);
                 // the mode's own cluster (proj_tau_ is the instant's largest, maybe another mode's)
                 const Real tau = system_.fast_cluster_tau(proj_thr_);
-                if (!(tau > Real{0})) return false;
+                if (!(tau > Real{0}) || !system_.has_exact_step()) return false;
                 // the flips' largest law signal along the mode (> 0: one reversed)
                 const auto signal = [&](Real d) {
                     advance_(t, xs, d, y);

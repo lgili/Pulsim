@@ -89,7 +89,7 @@ def test_a_dt_run_cuts_the_forward_converter_as_the_run_without_a_grid():
     transient. With dt the event projection used to collapse that transient too
     (100/dt_max = 1e9 /s) and book the whole transformer energy to the cut (1.65e-4 J
     for 1.15e-6 J at 8 us), so the rectifier's loss read 87 % low. Oracle: the same
-    circuit without a grid, whose records read the same dW to 7 digits (rel 1e-6 here).
+    circuit without a grid, whose records read the same dW (measured 2.6e-7; rel 1e-6 here).
     The first row after the cut is its first fast sample, 1.25 ps on."""
     pytest.importorskip("yaml")
     sys.path[:0] = [str(BENCH / "tools"), str(BENCH)]
