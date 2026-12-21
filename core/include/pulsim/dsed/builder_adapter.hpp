@@ -1047,6 +1047,14 @@ public:
         pulsim::dsed::exact_fast_samples(current_entry_->exact, t_e, h, out, k, r_cut);
     }
 
+    /// The largest |Im lambda| of the current mode's exact step (0 without eigenvalues).
+    [[nodiscard]] Real exact_max_imag() const {
+        ensure_current_resolved_();
+        ensure_exact_built_(*current_entry_);
+        const auto& l = current_entry_->exact.lambda;
+        return l.size() ? l.imag().cwiseAbs().maxCoeff() : Real{0};
+    }
+
     /// The output-grid rule's step from (t, x) (exact_chord_step) on the
     /// augmented state: `tol` per circuit state, `rtol` for each oscillator
     /// state (amplitude 1: a sine source's own chord). h when the mode has no

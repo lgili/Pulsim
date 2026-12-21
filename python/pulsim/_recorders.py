@@ -784,7 +784,9 @@ def _mean_pass(res, atoms, t, left, idx, right):
     builder = getattr(res, "_builder", None)
     affine = np.array([a[0] == "v" or (a[0] == "i" and builder is not None and (
         _descriptor(builder, a[2:-1]) or {}).get("kind") in _MEAN_KINDS) for a in atoms])
-    if not r.size or not affine.any():
+    from ._dsed_dispatch import exact_moments, exact_pieces   # dsed grid runs only
+    ex = exact_moments(res, atoms, affine, t, r, st) if r.size else None
+    if not r.size or not (affine.any() or (ex is not None and np.isfinite(ex[0]).any())):
         return None
     mst = np.array(st, dtype=float, copy=True)
     mst[r] = ms
@@ -802,6 +804,8 @@ def _mean_pass(res, atoms, t, left, idx, right):
     bq, cq = 6.0 * ybar - 4.0 * y0 - 2.0 * y1, 3.0 * y0 + 3.0 * y1 - 6.0 * ybar
     q = [np.where(affine, y0 + bq * s + cq * s * s, 0.0) for s in _GL_S]
     line = [y0 + (y1 - y0) * s for s in _GL_B]   # p(), nonlinear devices: no jump
+    if ex is not None:
+        q, line, affine = exact_pieces(ex, q, line, affine, y0, y1)
     newl, newr = left.copy(), rv.copy()
     newl[r] = np.where(affine, q[2], y1)
     newr[r - 1] = np.where(affine, q[0], y0)
