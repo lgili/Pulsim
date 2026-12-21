@@ -629,10 +629,7 @@ def _quad_cache(res, t, prods):
             if c.get("kind") in _rec._MEAN_KINDS:
                 std += [f"i({c['name']})", f"p({c['name']})"]
         for a in std:
-            try:
-                af = _atom_forms(builder, res, a, True)
-            except Exception:  # noqa: BLE001 - a reading the circuit does not have
-                af = None
+            af = _atom_forms(builder, res, a, True)   # None for a reading it has not
             if af is not None:
                 for pq in _products(af):
                     cache.setdefault(pq, None)
