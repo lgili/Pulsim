@@ -2253,18 +2253,21 @@ private:
     /// turn-off transient (ns) and booked it whole to the switch: the rectifier
     /// read 0.113 W for 0.841 W; the zero-is-root locator then left a
     /// phase-shifted bridge's freewheel diode OFF at +0.8 V (refused).
-    /// shortcut: branch-form circuits, and a mode without a tier-1 basis while
+    /// A Pade (tier-2) mode takes the rule as a tier-1 one does, as without a
+    /// grid: at critical damping dt makes the step exact (tier 2) where the
+    /// no-grid h refuses it, and 100/dt_max read the rectifier -99.6 %.
+    /// shortcut: branch-form circuits, and a mode without an exact step while
     /// the run is in it, keep 100/dt_max and the zero-is-root locator (the
     /// phase-shifted bridge's settle refused there: branch form also without a
-    /// grid, with C_oss on a Pade mode); dt_out keeps them (its rows draw a
-    /// resolved spike as one chord); upgrade when those settles hold
+    /// grid); dt_out keeps them (its rows draw a resolved spike as one chord);
+    /// upgrade when those settles hold
     [[nodiscard]] bool rule_off_exact_() {
         if (output_rtol_ > Real{0} || dt_out_ > Real{0}) return false;
         if constexpr (requires { system_.has_tier1_step(); system_.any_branch_form(); }) {
             if (branch_form_ < 0) branch_form_ = system_.any_branch_form() ? 1 : 0;
             // per mode, no latch (a resumed run starts where the first one stopped): a mode
-            // without a tier-1 basis keeps the release rule while the run is in it
-            return branch_form_ == 0 && system_.has_tier1_step();
+            // without an exact step keeps the release rule while the run is in it
+            return branch_form_ == 0 && system_.has_exact_step();
         }
         return false;
     }

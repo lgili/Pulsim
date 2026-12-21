@@ -223,3 +223,36 @@ def test_a_critically_damped_mode_is_refused_or_exact_never_a_crash(eps):
     xr = np.asarray(ref.states)
     sc = np.maximum(np.abs(xr).max(axis=0), 1e-30)
     assert float(np.max(np.abs(np.asarray(r.states)[-1] - xr[-1]) / sc)) < 1e-5
+
+
+_CRIT_REF = {}
+
+
+@pytest.mark.parametrize("opt", [{}, dict(output_rtol=0.0), dict(dt=1e-7), dict(dt=1e-6)],
+                         ids=["nogrid", "output_rtol_0", "dt1e-7", "dt1e-6"])
+@pytest.mark.parametrize("eps", [0.0, 1e-12, -1e-12, 1e-11, -1e-11, 1e-10, -1e-10, 1e-8, -1e-8])
+def test_critical_damping_is_refused_or_split_right_on_every_grid(eps, opt):
+    """At critical damping the run without a grid is refused (no exact step at its h);
+    with dt the mode has a Pade step (tier 2) and the dt rule kept 100/dt_max there:
+    the forward's rectifier read -99.6 % and the switch +18.6 % (eps 0, dt 1e-7), +48 %
+    on the rectifier at eps -1e-11. Oracle: the run without a grid at eps 1e-8 (exact,
+    tier 1); measured within 6.5e-5 (the rectifier's row quadrature) on every cell."""
+    win = (1e-4, 2e-4)
+
+    def run(e, **kw):
+        b, fn = _fwd_aux(2e-6, eps=e)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            r = p.simulate(b, win[1], engine="dsed", switch_fn=fn, **kw)
+            return {x["name"]: x["P_avg"] + (x.get("P_impulse_avg") or 0.0)
+                    for x in p.device_loss_summary(b, r, switch_fn=fn, t_from=win[0], t_to=win[1])
+                    if "P_avg" in x}
+    if not _CRIT_REF:
+        _CRIT_REF.update(run(1e-8))
+    try:
+        got = run(eps, **opt)
+    except p.UnsupportedError as e:
+        assert abs(eps) < 1e-10 and "no exact step" in str(e)
+        return
+    for name in ("D_rect", "SW", "D_fw"):
+        assert got[name] == pytest.approx(_CRIT_REF[name], rel=1e-3), name
