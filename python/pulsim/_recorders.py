@@ -670,6 +670,11 @@ def record_result(res, recs: "list[Recorder]", stream: bool = True,
         # integral, avg and rms (_mean_pass's quadratic)
         if flips:
             qm = _mean_pass(res, atoms, *(q if q is not None else (t, left, idx, right)))
+            if qm is not None and getattr(res, "_sq_nogrid", False):
+                # dsed without a grid option (wave 60): rms from the exact flow above,
+                # integral / avg from the pass that reads i() / v() as before (bit for bit)
+                qm = (qm, _mean_pass(res, atoms, *(q if q is not None else (t, left, idx, right)),
+                                     exact_affine=False))
     out = {}
     for r in recs:
         head = (list(r.probes), r.keep, int(r.every),
@@ -689,10 +694,13 @@ def record_result(res, recs: "list[Recorder]", stream: bool = True,
                 for f in ("integral", "avg", "rms"):
                     d[kind][f] = dq[kind][f]
         if qm is not None:
-            dm = _pulsim._record_pass(*head, *qm, times, None)
+            two = isinstance(qm[0], tuple)
+            dm = _pulsim._record_pass(*head, *(qm[0] if two else qm), times, None)
+            dm0 = (_pulsim._record_pass(*head, *qm[1], times, None) if two and qm[1] is not None
+                   else None)
             for kind in ("windows", "periods"):
                 for f in ("integral", "avg", "rms"):
-                    d[kind][f] = dm[kind][f]
+                    d[kind][f] = (dm0 if dm0 is not None and f != "rms" else dm)[kind][f]
         out[r.name] = _checked(r, d, t[0], t[-1], "stored-arrays")
     return out
 
@@ -737,7 +745,7 @@ _GL_S = (0.5 - 0.15 ** 0.5, 0.5, 0.5 + 0.15 ** 0.5)
 _GL_B = (5.0 / 18.0, 13.0 / 18.0)
 
 
-def _mean_pass(res, atoms, t, left, idx, right):
+def _mean_pass(res, atoms, t, left, idx, right, exact_affine=True):
     """``(times, left, event_rows, right)`` for the integral-type fields of
     a result that stores interval means (``res.interval_means``: esdirk43's
     stage quadrature, the exact engine's closed form): on each interval
@@ -784,7 +792,7 @@ def _mean_pass(res, atoms, t, left, idx, right):
     affine = np.array([a[0] == "v" or (a[0] == "i" and builder is not None and (
         _descriptor(builder, a[2:-1]) or {}).get("kind") in _MEAN_KINDS) for a in atoms])
     from ._dsed_dispatch import exact_moments, exact_pieces   # dsed grid runs only
-    ex = exact_moments(res, atoms, affine, t, r, st) if r.size else None
+    ex = exact_moments(res, atoms, affine, t, r, st, exact_affine) if r.size else None
     if not r.size or not (affine.any() or (ex is not None and np.isfinite(ex[0]).any())):
         return None
     mst = np.array(st, dtype=float, copy=True)

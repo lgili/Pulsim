@@ -608,14 +608,18 @@ def _products(af):
     return [(fl, fl)] if kind == "a" else [(fv, fl), (fv, fv, fl, fl), (fv, fv, fl), (fv, fv)]
 
 
+# the reading cache's bound: products beyond the newest four are dropped once the cache
+# holds more than this many bytes (32 MiB: 4 products of 1 M intervals, 100 of 40 000)
+_QUAD_CACHE_BYTES = 32 << 20
+
+
 def _quad_cache(res, t, prods):
     """Per stored row the exact interval mean of each product of forms in ``prods``
-    (native ``interval_sq``). Computed once per result for every standard reading of
-    the circuit (each node's square; each device's current squared and times its
-    branch voltage), plus what is asked: one native pass walks the flow of every
-    interval (0.57 s on 40 000 rows), so one per call made each res.avg 100x slower.
-    The cache holds plain arrays of the answer, never a view of the result."""
-    from . import _recorders as _rec
+    (native ``interval_sq``), or None. wave 60: only the products asked for are
+    computed (wave 59 computed every standard reading of the circuit on the first
+    call: 75 products, 240 MB on a 400 000-row run); the answers stay on the result,
+    bounded by ``_QUAD_CACHE_BYTES`` beyond the newest four products. The cache holds
+    plain arrays of the answer, never a view of the result."""
     base = res
     from ._result_views import _ResultView
     while isinstance(base, _ResultView):
@@ -623,39 +627,37 @@ def _quad_cache(res, t, prods):
     cache = getattr(base, "_dsed_quad_cache", None)
     if cache is None:
         cache = {}
-        builder = res._builder
-        std = [f"v({builder.graph.node_name(k)})" for k in range(builder.graph.num_nodes)]
-        for c in builder.components():
-            if c.get("kind") in _rec._MEAN_KINDS:
-                std += [f"i({c['name']})", f"p({c['name']})"]
-        for a in std:
-            af = _atom_forms(builder, res, a, True)   # None for a reading it has not
-            if af is not None:
-                for pq in _products(af):
-                    cache.setdefault(pq, None)
-    todo = [pq for pq in dict.fromkeys(list(prods) + list(cache)) if cache.get(pq) is None]
+    todo = [pq for pq in dict.fromkeys(prods) if pq not in cache]
     if todo:
         forms = list(dict.fromkeys(f for pq in todo for f in pq))
         got = res._interval_sq_fn([list(f) for f in forms],
                                   [[forms.index(f) for f in pq] for pq in todo])
         if got is None:
             return None
-        t0, t1 = _np.array(got[0], dtype=float), _np.array(got[1], dtype=float)
-        vals = _np.array(got[2], dtype=float)
+        t0, t1 = cache.get("\0t", (None, None))
+        if t0 is None or t0.shape != got[0].shape:
+            t0, t1 = _np.array(got[0], dtype=float), _np.array(got[1], dtype=float)
+            cache = {"\0t": (t0, t1)}   # another interval set: the old answers go
+        vals = _np.asarray(got[2], dtype=float)
         for j, pq in enumerate(todo):
-            cache[pq] = (t0, t1, vals[:, j].copy())
+            cache[pq] = vals[:, j].copy()
+        del vals, got
+        keys = [k for k in cache if k != "\0t"]
+        size = sum(cache[k].nbytes for k in keys)
+        for k in keys[:-4]:
+            if size <= _QUAD_CACHE_BYTES:
+                break
+            if k not in prods:
+                size -= cache.pop(k).nbytes
         try:
             base._dsed_quad_cache = cache
         except AttributeError:
             pass
-    out = _np.full((t.size, len(prods)), _np.nan)
-    for j, pq in enumerate(prods):
-        t0, t1, v = cache[pq]
-        out[:, j] = _rows_of(t, t0, t1, v[:, None])[:, 0]
-    return out
+    t0, t1 = cache["\0t"]
+    return _rows_of(t, t0, t1, _np.column_stack([cache[pq] for pq in prods]))
 
 
-def exact_moments(res, atoms, affine, t, r, st):
+def exact_moments(res, atoms, affine, t, r, st, exact_affine=True):
     """engine='dsed' on a grid (dt, dt_out, output_rtol=0; ``res._interval_sq_fn``):
     per interval ``r`` and atom the exact mean ``m`` and mean square ``S`` of the
     reading from the flow (NaN where none). Within an interval the mode is fixed, so
@@ -664,15 +666,16 @@ def exact_moments(res, atoms, affine, t, r, st):
     and ``p()`` is ``V(y) * (s * L(y) + o)``: ``m`` and ``S`` take the exact interval
     means of ``L``, ``V`` (``interval_means``) and of ``L*L``, ``V*L`` (native
     ``interval_sq``). The row reading of a transient faster than the rows was a
-    parabola or a line: p(Vin) of a synchronous buck at dt_out 1e-7 read 20x."""
+    parabola or a line: p(Vin) of a synchronous buck at dt_out 1e-7 read 20x.
+    ``exact_affine`` False: affine readings keep their row pass (only ``p()`` is read
+    here). An interval the native pass cannot read exactly (NaN) keeps the row reading,
+    with a RuntimeWarning naming the reading."""
     from . import _recorders as _rec
     builder = getattr(res, "_builder", None)
     if getattr(res, "_interval_sq_fn", None) is None or builder is None:
         return None
     import warnings
     from ._result_views import _ResultView
-    im = res.interval_means
-    lin = _rows_of(t, im["t0"], im["t1"], _np.asarray(im["states"], dtype=float))[r]
     n, k = st.shape, r.size
     zero, unit = _ResultView(res), _ResultView(res)
     zero.states = _np.zeros(n)
@@ -696,7 +699,7 @@ def exact_moments(res, atoms, affine, t, r, st):
     plan = {}
     for a_i, a in enumerate(atoms):
         af = _atom_forms(builder, res, a, bool(affine[a_i]))
-        if af is None:
+        if af is None or (af[0] == "a" and not exact_affine):
             continue
         so = law(f"i({a[2:-1]})" if af[0] == "p" else a, af[2])
         if so is not None:
@@ -708,6 +711,19 @@ def exact_moments(res, atoms, affine, t, r, st):
     if quad is None:
         return None
     quad = quad[r]
+    bad = [a for a_i, a in enumerate(atoms) if a_i in plan and _np.isnan(
+        quad[:, [want.index(pq) for pq in _products(plan[a_i][0])]]).any()]
+    if bad:
+        warnings.warn(
+            f"engine='dsed': {', '.join(bad)}: some row intervals hold an oscillation too fast "
+            "for the exact interval reading of a mode without an eigenbasis (or a power's "
+            "square); those intervals keep the reading between the stored rows, which can be "
+            "far off there. Pass dt with more rows per period, or use trbdf2.",
+            RuntimeWarning, stacklevel=6)
+    cols = sorted({c for af, _ in plan.values() for f in af[1:] for c, _ in f})
+    if cols:
+        im = res.interval_means
+        lin_c = _rows_of(t, im["t0"], im["t1"], _np.asarray(im["states"])[:, cols])[r]
 
     def E(*pq):
         return quad[:, want.index(pq)]
@@ -715,7 +731,7 @@ def exact_moments(res, atoms, affine, t, r, st):
     S = _np.full((k, len(atoms)), _np.nan)
 
     def mean(f):
-        return lin[:, [c for c, _ in f]] @ _np.array([w for _, w in f]) if f else _np.zeros(k)
+        return lin_c[:, [cols.index(c) for c, _ in f]] @ _np.array([w for _, w in f]) if f else _np.zeros(k)
     for a_i, ((kind, fv, fl), (sl, o)) in plan.items():
         if kind == "p":   # p = V (s L + o)
             m[:, a_i] = sl * E(fv, fl) + o * mean(fv)
@@ -751,7 +767,7 @@ def exact_pieces(ex, q, line, affine, y0, y1):
     from . import _recorders as _rec
     m, S = ex
     w = _np.array([5.0, 8.0, 5.0])[:, None, None] / 18.0
-    has = _np.isfinite(S) & _np.isfinite(m)
+    has = _np.isfinite(m)   # S NaN (warned): the row shape shifted to the exact mean
     Lg = _np.stack([y0 + (y1 - y0) * s for s in _rec._GL_S])
     Q = _np.where(affine, _np.stack(q), Lg)
     with _np.errstate(invalid="ignore", divide="ignore"):
@@ -760,6 +776,7 @@ def exact_pieces(ex, q, line, affine, y0, y1):
         vt = _np.maximum(S - m * m, 0.0)
         alt = _np.array([1.0, 0.0, -1.0])[:, None, None] * _np.sqrt(1.8 * vt)
         Y = _np.where(vq > 1e-24 * (m * m + vt), m + _np.sqrt(vt / vq) * d, m + alt)
+        Y = _np.where(_np.isfinite(S), Y, m + d)
     out = [_np.where(has, Y[i], q[i]) for i in range(3)]
     return out, line, affine | has
 
@@ -817,7 +834,7 @@ def _result_from_native(native_res, t_start: float, grid_rows: bool = False):
     if lz is not None:
         res._interval_means_lazy = functools.partial(_fill_interval_means, lz, float(t_start))
     # wave 58: the exact mean of a branch voltage's square per interval, for the loss
-    # summary of a run whose rows the user chose (dt, dt_out, output_rtol=0) only
+    # summary and res.avg / res.rms (wave 60: runs without a grid option too)
     sq = native_res.pop("interval_sq", None)
     if sq is not None and grid_rows:
         res._interval_sq_fn = functools.partial(_interval_sq, sq, float(t_start))
@@ -1752,7 +1769,9 @@ def run_dsed_from_builder(
             _rec.exact_closed_form(native_res["recorder_closed_form"])
     res = _result_from_native(
         native_res, 0.0 if resume_from is not None else opts.t_start,
-        grid_rows=opts.integrator != "bdf2" and not output_rtol)
+        grid_rows=opts.integrator != "bdf2")
+    if output_rtol and getattr(res, "_interval_sq_fn", None) is not None:
+        res._sq_nogrid = True   # wave 60: averages of i() / v() keep their pass (record_result)
     if "final_snapshot" in native_res and (
             resume_from is not None or not opts.t_start):
         # a fresh run with t_start runs on the engine's own clock from
