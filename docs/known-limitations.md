@@ -1479,11 +1479,13 @@ with output averages within 1.3e-4 V of `dsed`. What they still read wrong:
   samples); a 5 ns gate pulse (0.05 % duty), where the output reads 5.1e-4 V
   against 1.45e-3 V on `dsed` and `p(D1)` hundreds of times `dsed`'s, because `trbdf2`
   dissipates the dump in the diode and `dsed` books it in its capacitor-loop record.
-- A run with `store_every` loses the rows that show the hold: `res.avg("p(D1)")` on the
-  decimated rows is 2.8 % low to 4.9 % high, at 1 % duty and `store_every=50` the in-loop
-  `Recorder` is not corrected, and a recorder's `i(D1)` reads the decimated rows (+12 % at
-  10 % duty). Use `res.avg`, `device_loss_summary` or a `Recorder` on a run that stores
-  every row.
+- A run with `store_every` keeps the pre-dump row and loses the rows that show the hold,
+  so `res.avg("p(D1)")` on the decimated rows is useless there: with `store_every=50` it
+  reads 0.87 times the right value at 45 % duty, 9.4 times at 10 %, about a thousand times
+  at 2.4 % and ten thousand times at 1 %. The in-loop `Recorder` is right on such a run
+  except at 1 % duty. A run resumed exactly at a held turn-on reads the recorder's
+  `p(D1)` 0.5 % low. Use `res.avg` or `device_loss_summary` on a run that stores every
+  row, or a `Recorder`.
 - A snubberless switch: `dsed` removes the leakage energy as a current cut (with a
   warning), `trbdf2` dissipates it in the switch's off-conductance (14.5 W against
   3.9e-3 W on `dsed` at 45 % duty). `trbdf2` at `rtol=1e-10` agrees with itself to 4e-4;
