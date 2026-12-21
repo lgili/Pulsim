@@ -1338,7 +1338,8 @@ def _loop_interval_means(res, recs) -> None:
     from ._diode_state import dump_right_limits
     idx = getattr(res, "right_limit_index", None)
     held = idx is not None and dump_right_limits(res, np.asarray(idx, dtype=np.int64)) is not None
-    if getattr(res, "interval_means", None) is None and not held:
+    means = getattr(res, "interval_means", None) is not None
+    if not means and not held:
         return
     left = []   # (recorder, probe) still on the line: warned by name, never silent
     for r in recs:
@@ -1373,7 +1374,7 @@ def _loop_interval_means(res, recs) -> None:
                     g[f] = np.where(ok, g[f] + (y[f] - x[f]), y[f])
                 g["rms"] = np.where(ok, np.sqrt(np.maximum(
                     g["rms"] ** 2 + y["rms"] ** 2 - x["rms"] ** 2, 0.0)), y["rms"])
-    if left:
+    if left and means:   # held only: those probes keep the loop's line, as before
         import warnings
         warnings.warn(
             "in-loop recorders (interval means: esdirk43 or decimated trbdf2): the window / period statistics of "
