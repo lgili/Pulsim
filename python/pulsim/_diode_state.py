@@ -399,31 +399,31 @@ def dump_right_limits(result, idx: np.ndarray) -> "np.ndarray | None":
     rm = getattr(result, "right_limit_switch_states", None)
     if builder is None or rl is None or rm is None:
         return None
-    try:
+    try:   # a diagnostic reader: a result it cannot read keeps every limit
         held = [tr for tr in diode_state_traces(builder, result).values()
                 if tr.n_rule_violations]
+        if not held:
+            return None
+        st = _views.states_as_array(result)
+        rec = _views.recorded_switch_states(result, builder)[0]
+        rl = np.asarray(rl, dtype=float).reshape(idx.size, -1)
+        rm = np.asarray(rm, dtype=bool).reshape(idx.size, -1)
+        if rec is None or rl.shape[1] != st.shape[1] or rm.shape[1] != rec.shape[1]:
+            return None
+        bits = _views.switch_bits_by_branch(builder)
+        nv = _views.node_voltage_trace
+        drop = np.zeros(idx.size, dtype=bool)
+        for tr in held:
+            bit = bits.get(tr.branch_id, -1)
+            if bit < 0:
+                continue
+            br = builder.graph.branches[tr.branch_id]
+            vl = nv(st[idx], br["from_"]) - nv(st[idx], br["to"])
+            vr = nv(rl, br["from_"]) - nv(rl, br["to"])
+            drop |= (~rec[idx, bit] & rm[:, bit]
+                     & (np.abs(vr - vl) <= 1e-3 * np.abs(vl)))
     except (AttributeError, TypeError, ValueError, IndexError, KeyError):
         return None
-    if not held:
-        return None
-    st = _views.states_as_array(result)
-    rec = _views.recorded_switch_states(result, builder)[0]
-    rl = np.asarray(rl, dtype=float).reshape(idx.size, -1)
-    rm = np.asarray(rm, dtype=bool).reshape(idx.size, -1)
-    if rec is None or rl.shape[1] != st.shape[1] or rm.shape[1] != rec.shape[1]:
-        return None
-    bits = _views.switch_bits_by_branch(builder)
-    nv = _views.node_voltage_trace
-    drop = np.zeros(idx.size, dtype=bool)
-    for tr in held:
-        bit = bits.get(tr.branch_id, -1)
-        if bit < 0:
-            continue
-        br = builder.graph.branches[tr.branch_id]
-        vl = nv(st[idx], br["from_"]) - nv(st[idx], br["to"])
-        vr = nv(rl, br["from_"]) - nv(rl, br["to"])
-        drop |= (~rec[idx, bit] & rm[:, bit]
-                 & (np.abs(vr - vl) <= 1e-3 * np.abs(vl)))
     return ~drop if drop.any() else None
 
 

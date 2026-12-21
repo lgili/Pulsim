@@ -1714,7 +1714,11 @@ def result_avg(self, probe: str, t0=None, t1=None) -> float:
     ``engine='exact'``; on ``esdirk43`` (store_every 1) it adds these means'
     correction to its line after the run (23.825 -> 23.9994 V on a switched
     node stepped long), on plain ``trbdf2`` it is the line between steps,
-    as this is there. ``p()`` and nonlinear devices keep the
+    as this is there, except that this skips the right limit at the
+    turn-on of a diode trbdf2 held across a capacitor loop (the state before
+    the capacitor's dump: :func:`_diode_state.dump_right_limits`), which the
+    in-loop window keeps (``p(D1)`` of a flyback with 10 pF across its
+    secondary: 6 % apart). ``p()`` and nonlinear devices keep the
     line (O(h^2)). A window bound inside an interval that has a mean
     (a decimated run's merged interval, an exact-engine interval) cuts
     that interval's pieces: interpolated, not its exact part (store_every
