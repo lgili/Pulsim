@@ -50,6 +50,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Runs without `dt`, with `dt_out` or with an output rule keep their rows; a run with
   `output_rtol=0` and no `dt` gets the extra rows too. What is not covered is in
   "Flyback rectifier diode loss" in `docs/known-limitations.md`.
+- `engine="dsed"` with `dt` or `output_rtol=0` now follows the same trajectory as the run
+  without a grid. It used to collapse every mode faster than 100/`dt` in one instant, so a
+  nanosecond transient could be merged with the next event and its energy booked whole to
+  the switch: the forward converter reference's rectifier read -87 % at `dt=1e-7` and
+  +50 % at `dt=1e-8` (the total loss was right, the split between devices was not). Its
+  per-device losses at `dt` from 1e-9 to 1e-6 are now within 7e-4 of the run without a
+  grid; flyback 9e-5, buck 7e-10, three-phase inverter 5e-11. Such runs store up to 58 %
+  more rows. Runs without a grid are bit for bit as before. A phase-shifted full bridge
+  with `dt` no longer depends on the old collapse (24.07142 V, 24.071417 V without a
+  grid). Kept as before, and still grid-dependent: `dt_out` grids, branch-form circuits,
+  and runs that meet a mode without an exact eigenbasis; see "`dsed` losses on an output
+  grid" in `docs/known-limitations.md`.
 
 ### Fixed (wave 45, variable step)
 
