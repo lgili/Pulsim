@@ -68,13 +68,27 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     (switch and diode power), 99 % (RMS of a node voltage) to 2.5e-4, 1.2e-5; what stays
     above 1e-3 is a reading window that starts inside a row interval (buck reference at
     `output_rtol=0`, 166 rows: up to 7e-3, 7.5e-2 before).
-  The cost: the first such reading on a result makes one pass over the run (0.6 s on
-  40,000 rows; later ones 20 ms) and needs about 3.7 kB per row while it runs (a
-  400,000-row inverter run peaks at 1.7 GB for 0.5 GB before, and keeps a 240 MB cache);
-  `dt` and `output_rtol=0` runs store more rows (up to twice with `dt`, 4.5 times at
-  `output_rtol=0`); `dt_out` runs take longer (forward reference +16 % at 1e-7 and +37 %
-  at 1e-6, flyback +9 % and +19 %). Runs without a grid are bit for bit as before, at
-  the same speed. What stays open is in "`dsed` losses on an output grid" in
+  The cost: the first such reading of a probe makes a pass over the run (a 400,000-row
+  inverter run: 2.2 s for the first reading, about 0.8 s for each further probe, peak
+  memory 732 MB for 701 MB before; the cache on the result is bounded at 32 MiB beyond
+  the newest four products); `dt` and `output_rtol=0` runs store more rows (up to twice
+  with `dt`, 4.5 times at `output_rtol=0`); `dt_out` runs take longer (forward reference
+  +16 % at 1e-7 and +37 % at 1e-6, flyback +9 % and +19 %). The trajectory of a run
+  without a grid is bit for bit as before, at the same speed.
+- `engine="dsed"` without a grid option reads `res.avg` / `res.integral` /
+  `time_average` of `p(...)`, `res.rms` of `i(...)` / `v(...)` / `p(...)` and
+  `device_loss_summary` from the exact flow between the stored rows too (it drew lines
+  between them, and a ring the rows do not resolve was read wrong although the states
+  were right). A 5 MHz series RLC: resistor loss 0.0081161 -> 0.0085906 W, RMS current
+  0.090090 -> 0.092685 A, source power +0.04285 -> -0.008599 W, each now equal to
+  `trbdf2` at `rtol=1e-10`. A ring with Q = 500: resistor loss -83 % -> within 7e-6. The
+  three-phase inverter reference's inductor power 0.956586 -> 0.961174 W, its stored
+  energy change to 4e-14. Products of the state are integrated in closed form in the
+  mode's eigenbasis, for any number of oscillation periods in a row interval: a 1 GHz
+  ring on 1 us rows reads its resistor loss to 2e-12 (it read 0 W). Where no closed form
+  exists and the quadrature gives up, the reading warns and names the probe. Averages of
+  plain `i(...)` / `v(...)` on runs without a grid are unchanged bit for bit; reading
+  such a run takes 5 to 6 times longer than before. What stays open is in "`dsed` losses on an output grid" in
   `docs/known-limitations.md`.
 - `engine="dsed"`: a circuit with a mode at or within 1e-11 of critical damping (a
   repeated eigenvalue with one eigenvector), run without a grid or with `output_rtol=0`,

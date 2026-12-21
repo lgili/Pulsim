@@ -1431,12 +1431,6 @@ flyback, buck, synchronous buck and three-phase inverter references: device loss
   buck at `dt_out=1e-6`: low-side diode -0.0010 W for 0.0342 W, high-side diode
   -0.0060 W, low-side switch 0.0472 W for 0.0078 W). `res.avg("p(D)")` reads it right
   (0.03419 W). `i_rms` is within 2e-4.
-- An oscillation with more than about 40 periods inside one row interval falls back to
-  the row reading, without a notice: a 1 GHz ring at `output_rtol=0` reads its resistor
-  loss -16 %, and at `dt=1e-6` a ring above about 50 MHz loses its resistor loss
-  entirely.
-- The first reading on a large result needs about 3.7 kB of memory per stored row
-  (1.7 GB on a 400,000-row run) and keeps a cache on the result afterwards.
 - A probe that is an expression of several readings (`"v(a)*i(b)"`) keeps the row
   reading.
 - Branch-form circuits (`form: branch`) keep the old collapse with `dt` /
@@ -1452,14 +1446,14 @@ flyback, buck, synchronous buck and three-phase inverter references: device loss
 - A run resumed from a snapshot taken within 12 us after an event that drives a node to
   megavolts (the flyback reference at 0.168 ms: 1.29e7 V) ends 8.9e-9 of range from the
   uninterrupted run; other cut points resume bit for bit.
-- Without a grid, readings still draw lines between the stored rows, and a ring that the
-  rows do not resolve is read wrong: a 5 MHz series RLC reads its resistor loss 5.5 % to
-  30 % low and its RMS current 2.8 % low, with the source power of the wrong sign
-  (+0.0428 W for -0.0086 W); a ring with Q = 500 reads its resistor loss -87 %; the
-  three-phase inverter reference reads an inductor's power 0.5 % off its energy balance.
-  The states are right; the readings are not. For a loss carried by a fast oscillation
-  use `dt` with at least 40 rows per period (`dt_out` is refused on some such circuits),
-  or `trbdf2` at a tight `rtol`.
+- Reading is slower than it was: on a run without a grid 5 to 6 times, on a 400,000-row
+  grid run 2.2 s for the first reading and about 0.8 s for each further probe.
+- A mode without an eigenbasis (a Pade-step mode) and a product in which the basis
+  cancels (near critical damping) keep a quadrature; when that gives up as well the
+  reading raises a `RuntimeWarning` naming the probe and returns the row reading.
+- Averages of plain `i(...)` / `v(...)` on a grid run with a window bound inside a row
+  interval are interpolated: a ring with Q = 500 at `output_rtol=0` reads an average
+  current 1e-6 A off at 0.022 A RMS.
 
 Measured 2026-12-21.
 
