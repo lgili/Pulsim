@@ -1399,21 +1399,27 @@ What stays open on `dsed`:
 
 Measured 2026-12-20.
 
-## `dsed`: a long run without `dt` can skip short conduction intervals
+## `dsed`: a long run without `dt`
 
-A flyback with an RCD clamp and coupling 0.999, run on `dsed` without `dt`: up to
-`t_end=1.5e-4` the clamp diode's turn-offs equal those of a `dt=1e-9` run to 6e-18 s (0.84
-to 1.75 million rows). With `t_end=2e-4` the run stores 4904 rows, warns only about its
-output grid, and records 513 of the clamp diode's 666 turn-offs; one of 22 is already
-missing in the first 30 us. `trbdf2` at `rtol=1e-8` and `1e-10` agrees with the `dt=1e-9`
-run within 0.08 and 0.03 ns, so that run is the closer one (it misses events too: 666
-where a corrected build finds 700). The cause: `dsed` judges a mode's eigenbasis over the
-whole run, so a longer `t_end` can move a mode to its Pade step; that step is accurate,
-but the event scan between two scan points then loses its certificate and a grazing
-turn-on is missed (the first one 53 ns late, at 5.75 us). None of the 104 benchmark
-references that `dsed` runs has such a mode. Until this is cured, compare the event count
-of a long `dsed` run with a shorter one when a diode conducts in short blips on a fast
-ring. Measured 2026-12-21.
+A flyback with an RCD clamp, run on `dsed` without `dt`, used to lose clamp-diode
+turn-ons when the run got longer (coupling 0.999, 200 us: 513 turn-offs of 700). The mode
+now keeps its eigenbasis when it holds over one step, and the long run finds all 700, as a
+`dt=1e-9` run does. What is still off:
+
+- The cure sits on a threshold. With coupling 0.9999 over 50 us, changing each part value
+  by one part in 1e12 brings the old result back (44 events of 48) on 16 of 61 draws, and
+  15 more draws are refused with a message. `dt=1e-9` finds all 48 on those draws.
+- Such a run stores a row for every clamp ring, about 1e10 rows per simulated second, and
+  reaches the 2-million-row budget (at 165 us of the 200 us run). After that point the
+  rows are sparse and the clamp diode's loss reads 26 % high (1.31e-3 W for 1.04e-3 W over
+  the last 30 us; 8.24e-4 W for 8.25e-4 W before it). `dt_out=1e-9` gives the same
+  trajectory in 201,000 rows and reads 8.894e-4 W over the last 100 us, as `dt=1e-9` does;
+  `output_rtol=1e-3` stores 502,000 rows and reads 8.914e-4 W.
+- A run whose `t_end` is not on a gate edge treats its last interval differently: a later
+  diode turn-off moved 1.4 ns between a 50 us and a 100 us run of an LC-clamped flyback.
+
+Compare the event count of a long `dsed` run with a `dt` run when a diode conducts in
+short blips on a fast ring. Measured 2026-12-21.
 
 ## `dsed` losses on an output grid
 

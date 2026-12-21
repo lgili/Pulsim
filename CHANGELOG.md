@@ -84,6 +84,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   1.5e-7 of range. With `dt` such a run is not refused: it takes the same rule as without
   a grid and reads within 6.5e-5 of the exact run, except in the case listed in the same
   section of `docs/known-limitations.md`.
+- `engine="dsed"` without `dt`: a longer run could miss or delay diode turn-ons that a
+  shorter run of the same circuit found. The run's length decided whether a mode kept its
+  eigenbasis, and with it the event scan's certificate. A mode now keeps it when it holds
+  over one step. A flyback with an RCD clamp, coupling 0.9999, 50 us: 44 events -> 48, as
+  with `dt=1e-9` (a 10 ns clamp turn-on was 84 ns late). Coupling 0.999, 200 us: 513 clamp
+  turn-offs -> 700, as with `dt=1e-9`. The 104 benchmark references are unchanged in
+  states and events, at the same speed. Not a full cure, and such a run now stores as
+  many rows as a short one: see "`dsed`: a long run without `dt`" in
+  docs/known-limitations.md.
 
 ### Fixed (wave 45, variable step)
 
