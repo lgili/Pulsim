@@ -656,6 +656,16 @@ def record_result(res, recs: "list[Recorder]", stream: bool = True,
             q = (t, *q)
         elif flips and not idx.size:
             q = _flip_pass(res, t, left)
+        if flips and idx.size:
+            from ._diode_state import dump_right_limits
+            kr = dump_right_limits(res, idx)
+            if kr is not None:   # integrals skip a held diode's pre-dump limit; peaks keep it
+                if q is None:
+                    q = (t, left, [int(k) for k in idx], right)
+                ev = np.asarray(q[2], dtype=np.int64)
+                ok = ~np.isin(ev, idx[~kr])
+                q = (q[0], np.ascontiguousarray(q[1]), [int(k) for k in ev[ok]],
+                     np.ascontiguousarray(q[3][ok]))
         # the engine's interval means (esdirk43, exact), over the lines above:
         # integral, avg and rms (_mean_pass's quadratic)
         if flips:
@@ -1708,7 +1718,11 @@ def result_avg(self, probe: str, t0=None, t1=None) -> float:
     ``engine='exact'``; on ``esdirk43`` (store_every 1) it adds these means'
     correction to its line after the run (23.825 -> 23.9994 V on a switched
     node stepped long), on plain ``trbdf2`` it is the line between steps,
-    as this is there. ``p()`` and nonlinear devices keep the
+    as this is there, except that this skips the right limit at the
+    turn-on of a diode trbdf2 held across a capacitor loop (the state before
+    the capacitor's dump: :func:`_diode_state.dump_right_limits`), which the
+    in-loop window keeps (``p(D1)`` of a flyback with 10 pF across its
+    secondary: 6 % apart). ``p()`` and nonlinear devices keep the
     line (O(h^2)). A window bound inside an interval that has a mean
     (a decimated run's merged interval, an exact-engine interval) cuts
     that interval's pieces: interpolated, not its exact part (store_every

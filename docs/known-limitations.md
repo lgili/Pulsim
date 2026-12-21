@@ -1399,6 +1399,17 @@ What stays open on `dsed`:
 
 Measured 2026-12-20.
 
+## `dsed`: a long run without `dt` can skip short conduction intervals
+
+A flyback with an RCD clamp and coupling 0.999, run on `dsed` without `dt`: up to
+`t_end=1.5e-4` the clamp diode's turn-offs equal those of a `dt=1e-9` run to 6e-18 s (0.84
+to 1.75 million rows). With `t_end=2e-4` the run stores 4904 rows, warns only about its
+output grid, and records 513 of the clamp diode's 666 turn-offs; one of 22 is already
+missing in the first 30 us. `trbdf2` at `rtol=1e-8` and `1e-10` agrees with the `dt=1e-9`
+run within 0.08 and 0.03 ns, so that run is the right one. Until this is cured, give `dsed`
+a `dt` when a diode conducts in short blips on a fast ring, and compare the event count
+with a shorter run. Measured 2026-12-21.
+
 ## `dsed` losses on an output grid
 
 Without a grid option `dsed`'s per-device losses are its reference values. With one:
@@ -1436,14 +1447,27 @@ through its on-resistance in about 10 fs. Without a hold such runs chatter and s
 with output averages within 1.3e-4 V of `dsed`. What they still read wrong:
 
 - The dump itself is not resolved: the stored diode current peaks at hundreds of amperes
-  (683 A against 0.7 A on `dsed`) for one sample, the run warns "missed commutation", and
-  `res.avg("p(D1)")` over-reads the diode's loss by about 1e-11 J per turn-on: +1.7 % at
-  45 % duty, +38 % at 2.4 %, 2.5 times at 0.9 % on a snubbed flyback. A plain trapezoid
-  over the stored samples matches `dsed` there (2.557e-5 W both). Read that diode's loss
-  from `engine="dsed"`.
-- An RCD clamp on a transformer with coupling 0.999: about 21 of the clamp diode's 608
-  turn-offs are not recorded (about 10 without the hold); the turn-off instants are
-  2.05e-7 s off (1.97e-7 s without it) and every average is unchanged.
+  (700 A against 0.7 A on `dsed`) for one row, the run warns "missed commutation", and
+  peak readings (`res.minmax`, `i_peak`) show that row. Averages no longer integrate from
+  it: `res.avg("p(D1)")` on a snubberless flyback reads within 1e-3 of `dsed` at 45 %,
+  10 % and 1 % duty at the default `rtol` (a snubbed flyback: +3.1e-3 at 1 % duty,
+  +3.9e-3 at 0.9 %). Still off: 1 % duty at `rtol=1e-6` (+1.07e-2, in the stored
+  samples); a 5 ns gate pulse (0.05 % duty), where the output reads 5.1e-4 V
+  against 1.45e-3 V on `dsed` and `p(D1)` hundreds of times `dsed`'s, because `trbdf2`
+  dissipates the dump in the diode and `dsed` books it in its capacitor-loop record.
+- The in-loop `Recorder` and a run with `store_every` still integrate from that row: the
+  recorder reads the diode's loss 0.5 % above `res.avg` at 45 % duty, 6 % at 10 %, 62 % at
+  1 %, and `store_every=50` reads it 9.4 times `dsed`'s. Use `res.avg` or
+  `device_loss_summary` on a run that stores every row.
+- A snubberless switch: `dsed` removes the leakage energy as a current cut (with a
+  warning), `trbdf2` dissipates it in the switch's off-conductance (14.5 W against
+  3.9e-3 W on `dsed` at 45 % duty). `trbdf2` at `rtol=1e-10` agrees with itself to 4e-4;
+  the two engines model different circuits there. Add a snubber or a clamp.
+- An RCD clamp on a transformer with coupling 0.999: the clamp diode's late conduction
+  blips ride a 5 MHz ring, and at the default `rtol` their turn-offs are 27 ns off
+  (median; 98 ns worst) against `dsed` with `dt=1e-9`; 3 of 666 have no match within
+  1e-7 s (15 at `rtol=1e-6`). At `rtol=1e-8` they agree within 0.08 ns. Every average is
+  unchanged. The hold is not involved.
 - `integrator="esdirk43"` does not have the hold.
 
 Measured 2026-12-21.
@@ -1462,6 +1486,9 @@ flybacks now step at most 3.1e-6 V against `dsed` after a gate edge over 61 one-
   5.3e-4 V).
 - Three interleaved flybacks at `rtol=1e-6` on the default integrator: 6 of 244 runs step
   above 3e-6 V, the worst 3.3e-6 V.
+- On two interleaved flybacks the rule adds one 1e-13 s sample that overshoots a body
+  diode's voltage (a "held in a forbidden state" warning, 0.52 V; the diode's state
+  matches `dsed`) and moved one output's average from 6.8e-8 to 1.7e-5 V off on one draw.
 - An island whose output capacitor is tiny (100 pF in place of 94 uF) steps 2.8e-2 V on
   the default integrator and 5.9e-2 V on `esdirk43` (3.7e-2 V at `rtol=1e-6`); the rule
   does not fire there.
