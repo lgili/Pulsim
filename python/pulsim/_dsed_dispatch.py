@@ -568,9 +568,9 @@ def _fill_interval_means(compute, t_start: float, res) -> None:
 def _interval_sq(compute, t_start: float, forms, prods):
     """(t0, t1, (m, len(prods)) exact interval means of f_a(y) * f_b(y)) of the native
     ``interval_sq``: ``forms`` lists linear forms [(full column, coefficient), ...],
-    ``prods`` pairs of form indices (column -1: the constant 1); or None."""
+    ``prods`` tuples of form indices multiplied (column -1: the constant 1); or None."""
     im = compute([[(int(c), float(w)) for c, w in f] for f in forms],
-                 [(int(a), int(b)) for a, b in prods])
+                 [[int(j) for j in pq] for pq in prods])
     return None if im is None else (im["t0"] + t_start, im["t1"] + t_start, im["states"])
 
 
@@ -601,8 +601,15 @@ def _atom_forms(builder, res, atom: str, affine: bool):
     return "a", form(*lf), form(*lf)
 
 
+def _products(af):
+    """The form products an atom's exact moments need: ``L*L`` (affine); ``V*L``,
+    ``V*V*L*L``, ``V*V*L``, ``V*V`` (``p()``: its mean and mean square)."""
+    kind, fv, fl = af
+    return [(fl, fl)] if kind == "a" else [(fv, fl), (fv, fv, fl, fl), (fv, fv, fl), (fv, fv)]
+
+
 def _quad_cache(res, t, prods):
-    """Per stored row the exact interval mean of ``V*L`` for each (V, L) in ``prods``
+    """Per stored row the exact interval mean of each product of forms in ``prods``
     (native ``interval_sq``). Computed once per result for every standard reading of
     the circuit (each node's square; each device's current squared and times its
     branch voltage), plus what is asked: one native pass walks the flow of every
@@ -627,12 +634,13 @@ def _quad_cache(res, t, prods):
             except Exception:  # noqa: BLE001 - a reading the circuit does not have
                 af = None
             if af is not None:
-                cache.setdefault((af[1], af[2]), None)
+                for pq in _products(af):
+                    cache.setdefault(pq, None)
     todo = [pq for pq in dict.fromkeys(list(prods) + list(cache)) if cache.get(pq) is None]
     if todo:
         forms = list(dict.fromkeys(f for pq in todo for f in pq))
         got = res._interval_sq_fn([list(f) for f in forms],
-                                  [(forms.index(v), forms.index(lf)) for v, lf in todo])
+                                  [[forms.index(f) for f in pq] for pq in todo])
         if got is None:
             return None
         t0, t1 = _np.array(got[0], dtype=float), _np.array(got[1], dtype=float)
@@ -698,21 +706,26 @@ def exact_moments(res, atoms, affine, t, r, st):
             plan[a_i] = (af, so)
     if not plan:
         return None
-    quad = _quad_cache(res, t, [(af[1], af[2]) for af, _ in plan.values()])
+    want = list(dict.fromkeys(pq for af, _ in plan.values() for pq in _products(af)))
+    quad = _quad_cache(res, t, want)
     if quad is None:
         return None
     quad = quad[r]
+
+    def E(*pq):
+        return quad[:, want.index(pq)]
     m = _np.full((k, len(atoms)), _np.nan)
     S = _np.full((k, len(atoms)), _np.nan)
 
     def mean(f):
         return lin[:, [c for c, _ in f]] @ _np.array([w for _, w in f]) if f else _np.zeros(k)
-    for j, (a_i, ((kind, fv, fl), (sl, o))) in enumerate(plan.items()):
-        if kind == "p":
-            m[:, a_i] = sl * quad[:, j] + o * mean(fv)
+    for a_i, ((kind, fv, fl), (sl, o)) in plan.items():
+        if kind == "p":   # p = V (s L + o)
+            m[:, a_i] = sl * E(fv, fl) + o * mean(fv)
+            S[:, a_i] = sl * sl * E(fv, fv, fl, fl) + 2.0 * sl * o * E(fv, fv, fl) + o * o * E(fv, fv)
         else:
             m[:, a_i] = sl * mean(fl) + o
-            S[:, a_i] = sl * sl * quad[:, j] + 2.0 * sl * o * mean(fl) + o * o
+            S[:, a_i] = sl * sl * E(fl, fl) + 2.0 * sl * o * mean(fl) + o * o
     return m, S
 
 
@@ -733,26 +746,25 @@ def _rows_of(t, t0, t1, vals):
 
 def exact_pieces(ex, q, line, affine, y0, y1):
     """The three Gauss-Legendre piece values of every interval with exact moments
-    (:func:`exact_moments`): an affine reading keeps the shape of its quadratic,
-    shifted to the exact mean and scaled to the exact mean square (avg, integral and
-    rms exact over a whole interval); ``p()`` takes its line at the three points,
-    shifted to the exact mean (its rms stays the line's)."""
+    (:func:`exact_moments`): each reading keeps the shape of its row reading (an
+    affine one its quadratic, ``p()`` its line at the three points), shifted to the
+    exact mean and scaled to the exact mean square, so avg, integral and rms are exact
+    over a whole interval (the rms of ``p()`` too: its mean square is the exact mean of
+    ``V² (s L + o)²``)."""
     from . import _recorders as _rec
     m, S = ex
     w = _np.array([5.0, 8.0, 5.0])[:, None, None] / 18.0
-    has_s = _np.isfinite(S)
-    has_p = _np.isfinite(m) & ~has_s
-    Q = _np.stack(q)
+    has = _np.isfinite(S) & _np.isfinite(m)
     Lg = _np.stack([y0 + (y1 - y0) * s for s in _rec._GL_S])
+    Q = _np.where(affine, _np.stack(q), Lg)
     with _np.errstate(invalid="ignore", divide="ignore"):
         d = Q - (w * Q).sum(axis=0)
         vq = (w * d * d).sum(axis=0)
         vt = _np.maximum(S - m * m, 0.0)
         alt = _np.array([1.0, 0.0, -1.0])[:, None, None] * _np.sqrt(1.8 * vt)
         Y = _np.where(vq > 1e-24 * (m * m + vt), m + _np.sqrt(vt / vq) * d, m + alt)
-        P = Lg + (m - (w * Lg).sum(axis=0))
-    out = [_np.where(has_s, Y[i], _np.where(has_p, P[i], q[i])) for i in range(3)]
-    return out, line, affine | has_s | has_p
+    out = [_np.where(has, Y[i], q[i]) for i in range(3)]
+    return out, line, affine | has
 
 
 def _result_from_native(native_res, t_start: float, grid_rows: bool = False):

@@ -141,7 +141,8 @@ def test_sync_buck_readings_on_a_grid_are_the_exact_flow(kw):
     """res.avg of p() and res.rms of a current on a grid run take the exact interval
     means of the flow (products and squares), not the line / parabola through the
     rows: with dt_out following the 1 nF transients, p(Vin) read 20x (dt_out 1e-7) and
-    28x (1e-6) the run without a grid, rms i(DL) 15x. Oracle: the run without a grid
+    28x (1e-6) the run without a grid, rms i(DL) 15x, and rms p(DH) 120x once p()'s mean
+    alone was exact (its mean square is the exact mean of V^2 (s L + o)^2). Oracle: the run without a grid
     (measured within 3.4e-4 on every reading here: p(DH) / p(SH) -3.0e-4 / -3.3e-4 on
     every grid alike, the line's own error between its rows)."""
     import gc
@@ -153,7 +154,8 @@ def test_sync_buck_readings_on_a_grid_are_the_exact_flow(kw):
             warnings.simplefilter("ignore")
             r = p.simulate(b, 2e-4, engine="dsed", switch_fn=fn, **k)
             out = {pr: r.avg(pr, 1e-4, 2e-4) for pr in ("p(Vin)", "p(DH)", "p(SH)", "p(L)")}
-            out.update({"rms " + pr: r.rms(pr, 1e-4, 2e-4) for pr in ("i(Vin)", "i(DL)", "v(m)")})
+            out.update({"rms " + pr: r.rms(pr, 1e-4, 2e-4)
+                        for pr in ("i(Vin)", "i(DL)", "v(m)", "p(Vin)", "p(DH)", "p(SH)")})
         return out, weakref.ref(r)
 
     (ref, _), (got, w) = read(), read(**kw)

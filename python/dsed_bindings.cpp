@@ -796,11 +796,11 @@ struct IntervalMeanInputs {
 struct QuadSpec {
     using Forms = std::vector<std::vector<std::pair<long, double>>>;
     Forms forms;
-    std::vector<std::array<long, 2>> prods;
+    std::vector<std::vector<long>> prods;   // each: the forms multiplied (any count >= 1)
 };
 
-/// `quad` (wave 58, products wave 59): per interval and product (a, b) of two linear
-/// forms of the full vector the exact time mean of f_a(y) f_b(y) in place of the mean row: the flow from the
+/// `quad` (wave 58, products wave 59): per interval and product of forms of the full
+/// vector (f_a f_b, or f_a f_a f_b f_b for p()^2) its exact time mean in place of the mean row: the flow from the
 /// row before, read by 3-point Gauss-Legendre on pieces split at the mode's fast
 /// instants (exact_fast_samples, k = 0.5: every mode faster than 0.5/h is resolved
 /// from 1/8 of its time constant on, sqrt 2 apart). The row quadrature read a 30 ns
@@ -901,9 +901,11 @@ py::object interval_means_compute(AdapterT& adapter, const IntervalMeanInputs<Ma
                             }
                             fv[j] = v;
                         }
-                        for (std::size_t q = 0; q < np; ++q)
-                            rows[at + q] += gw[g] * (s1 - s0) / h * fv[static_cast<std::size_t>(quad->prods[q][0])]
-                                             * fv[static_cast<std::size_t>(quad->prods[q][1])];
+                        for (std::size_t q = 0; q < np; ++q) {
+                            Real pr = gw[g] * (s1 - s0) / h;
+                            for (const long j : quad->prods[q]) pr *= fv[static_cast<std::size_t>(j)];
+                            rows[at + q] += pr;
+                        }
                     }
                     s0 = s1;
                 }
@@ -992,10 +994,13 @@ void interval_means_into(AdapterT& adapter, const ResultT& res, py::dict& d) {
             return interval_means_compute(ad.cast<AdapterT&>(), *in);
         });
         d["interval_sq"] = py::cpp_function([in, ad](const QuadSpec::Forms& forms,
-                                                     const std::vector<std::array<long, 2>>& prods) -> py::object {
-            for (const auto& pq : prods)
-                if (pq[0] < 0 || pq[1] < 0 || pq[0] >= static_cast<long>(forms.size()) || pq[1] >= static_cast<long>(forms.size()))
-                    throw py::index_error("interval_sq: product names a missing form");
+                                                     const std::vector<std::vector<long>>& prods) -> py::object {
+            for (const auto& pq : prods) {
+                if (pq.empty()) throw py::index_error("interval_sq: an empty product");
+                for (const long j : pq)
+                    if (j < 0 || j >= static_cast<long>(forms.size()))
+                        throw py::index_error("interval_sq: product names a missing form");
+            }
             const QuadSpec q{forms, prods};
             return interval_means_compute(ad.cast<AdapterT&>(), *in, &q);
         });
