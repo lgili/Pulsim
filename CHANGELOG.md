@@ -131,6 +131,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   across its secondary, rectifier loss against `dsed`, default `rtol`: 45 % duty +5.4e-3
   -> +2.1e-4; 10 % +6.3e-2 -> +9.4e-4; 1 % +62 % -> +6.6e-4. Runs without a held diode
   read bit for bit as before. Peak readings still show the 700 A row.
+- The in-loop `Recorder` on such a run reads the same averages as `res.avg`: it read the
+  rectifier's loss +0.5 % (45 % duty), +6.2 % (10 %), +62 % (1 %) above it, and 9.4 times
+  it with `store_every=50` at 10 % duty; now equal to 1.5e-14, except at 1 % duty with
+  `store_every=50`, which is not corrected. The solver is untouched.
 
 ### Fixed (waves 52 to 54, variable step)
 
