@@ -77,6 +77,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <numbers>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -861,8 +862,23 @@ py::object interval_means_compute(AdapterT& adapter, const IntervalMeanInputs<Ma
                 rows.resize(at + np, 0.0);
                 adapter.exact_fast_samples(Real{0}, h, cuts, Real{0.5});
                 cuts.push_back(h);
+                // an oscillation: pieces of at most a sixth of its period (a lightly damped
+                // ring under one piece read a resistor +26 %); past 256 pieces: NaN (the
+                // row reading stays)
+                const Real om = adapter.exact_max_imag();
+                std::vector<Real> fine;
                 Real s0 = Real{0};
                 for (const Real s1 : cuts) {
+                    if (!(s1 > s0)) continue;
+                    const auto k = static_cast<std::size_t>(std::ceil((s1 - s0) * om * Real{6} / (Real{2} * std::numbers::pi_v<Real>)));
+                    const std::size_t kk = std::max<std::size_t>(1, std::min<std::size_t>(k, 257));
+                    for (std::size_t j = 1; j <= kk; ++j) fine.push_back(s0 + (s1 - s0) * static_cast<Real>(j) / static_cast<Real>(kk));
+                    s0 = s1;
+                }
+                const bool too_many = fine.size() > 256;
+                s0 = Real{0};
+                for (const Real s1 : fine) {
+                    if (too_many) break;
                     if (!(s1 > s0)) continue;
                     for (int g = 0; g < 3; ++g) {
                         const Real s = s0 + gx[g] * (s1 - s0);
@@ -876,6 +892,8 @@ py::object interval_means_compute(AdapterT& adapter, const IntervalMeanInputs<Ma
                     }
                     s0 = s1;
                 }
+                if (too_many)
+                    for (std::size_t q = 0; q < np; ++q) rows[at + q] = std::numeric_limits<double>::quiet_NaN();
                 t0s.push_back(ta);
                 t1s.push_back(tb);
             }

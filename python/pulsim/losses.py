@@ -695,10 +695,11 @@ def _window_offset_branch(win, v, g, vs, gs, off, off_s, i, i_s,
         ia, ic = i_s[:-1][use], i[1:][use]
         im = gk * (v_mean[1:][use] - o)
         isq = _quad_sq(ia, ic, im)
-        if v_sq is not None:   # i = g·(v − o): mean i² = g²·(mean v² − 2·o·mean v + o²)
-            vm = v_mean[1:][use]
-            isq = np.where(np.isfinite(v_sq[1:][use]),
-                           gk * gk * (v_sq[1:][use] - 2.0 * o * vm + o * o), isq)
+        if v_sq is not None:
+            # o = 0 only: with an offset, mean v (the 3-point row mean) and v_sq (the cut
+            # quadrature) differ at their own round-off times 2·o·g² (a 1e3 S, 0.7 V diode
+            # read its i_rms +102 %); shortcut: return mean v from the same pass to lift it
+            isq = np.where(np.isfinite(v_sq[1:][use]) & (o == 0.0), gk * gk * v_sq[1:][use], isq)
         dI2 = isq - (ia * ia + ia * ic + ic * ic) / 3.0
         dQ = im - 0.5 * (ia + ic)
         dE = float(np.dot(h, o * dQ + dI2 / gk))
