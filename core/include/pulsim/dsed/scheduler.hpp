@@ -2262,7 +2262,7 @@ private:
     /// grid); dt_out keeps them (its rows draw a resolved spike as one chord);
     /// upgrade when those settles hold
     [[nodiscard]] bool rule_off_exact_() {
-        if (output_rtol_ > Real{0} || dt_out_ > Real{0}) return false;
+        if (output_rtol_ > Real{0}) return false;
         if constexpr (requires { system_.has_tier1_step(); system_.any_branch_form(); }) {
             if (branch_form_ < 0) branch_form_ = system_.any_branch_form() ? 1 : 0;
             // per mode, no latch (a resumed run starts where the first one stopped): a mode

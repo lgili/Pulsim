@@ -256,3 +256,89 @@ def test_critical_damping_is_refused_or_split_right_on_every_grid(eps, opt):
         return
     for name in ("D_rect", "SW", "D_fw"):
         assert got[name] == pytest.approx(_CRIT_REF[name], rel=1e-3), name
+
+
+def _ref_case(path):
+    sys.path[:0] = [str(BENCH / "tools")]
+    import v1_reader
+    case = v1_reader.load(BENCH / f"circuits/switching/{path}.yaml")
+    return lambda: case.build()[:2], case.t_end
+
+
+@pytest.mark.parametrize("dt_out", [1e-8, 1e-7, 1e-6])
+@pytest.mark.parametrize("which", ["isolated/forward_converter", "isolated/flyback_converter",
+                                   "buck/buck_switching", "sync_buck"])
+def test_dt_out_device_losses_match_the_run_without_a_grid(which, dt_out):
+    """dt_out collapsed every mode faster than 100/dt_out: the forward's rectifier read
+    -99.6 % and the synchronous buck's diodes +217 % (total right, split wrong); the
+    no-grid rule alone read a resolved transient between two rows as a line (flyback
+    rectifier x139 at dt_out 1e-7, growing as dt_out). Now each row interval's mean
+    square of a branch voltage is the exact flow's (losses.py v_sq). Measured within
+    6.6e-7 of the run without a grid on every cell; rows stay on the grid."""
+    import numpy as np
+    if which == "sync_buck":
+        mk, te = _sync_buck, 2e-4
+    else:
+        mk, te = _ref_case(which)
+    win = (te / 2, te)
+
+    def run(**kw):
+        b, fn = mk()
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            r = p.simulate(b, te, engine="dsed", switch_fn=fn, **kw)
+            return r, {e["name"]: e["P_avg"] + (e.get("P_impulse_avg") or 0.0)
+                       for e in p.device_loss_summary(b, r, switch_fn=fn, t_from=win[0], t_to=win[1])
+                       if "P_avg" in e and e["kind"] in ("switch", "diode", "resistor")}
+    _, ref = run()
+    r, got = run(dt_out=dt_out)
+    tot = sum(abs(v) for v in ref.values())
+    for name, v in ref.items():
+        if abs(v) > 1e-6 * tot:
+            assert got[name] == pytest.approx(v, rel=1e-3), name
+    # every row is a grid instant or an event's (its two limits)
+    t = np.asarray(r.times)
+    k = np.round(t / dt_out)
+    on_grid = np.abs(t - k * dt_out) <= 1e-9 * dt_out + 1e-12 * t
+    ev = np.asarray(r.event_times) if r.event_times is not None else np.zeros(0)
+    at_ev = np.isin(t, ev)
+    assert np.all(on_grid | at_ev)
+
+
+@pytest.mark.parametrize("kw", [dict(dt=1e-7), dict(dt=1e-6), dict(output_rtol=0.0)],
+                         ids=["dt1e-7", "dt1e-6", "output_rtol_0"])
+def test_a_time_constant_below_the_row_spacing_carries_its_loss(kw):
+    """A switched 30 nF / 1 Ohm charge (tau 30 ns) read its resistor loss +14 % at
+    dt=1e-7, +37 % at dt=1e-6 and +210 % at output_rtol=0: the row quadrature drew the
+    charge as a parabola through its ends and mean. Measured within 2e-7 now."""
+    import numpy as np
+
+    def mk():
+        b = p.CircuitBuilder()
+        b.add_voltage_source("Vin", "vin", "gnd", 10.0)
+        b.add_switch("S", "vin", "a", 1e3, 1e-9)
+        b.add_resistor("R", "a", "c", 1.0)
+        b.add_capacitor("C", "c", "gnd", 30e-9)
+        b.add_resistor("Rd", "c", "gnd", 100.0)
+        b.add_switch("S2", "a", "gnd", 1e3, 1e-9)
+        n, T = b.graph.num_switches, 1e-5
+        iS, iS2 = b.switch_index_of("S"), b.switch_index_of("S2")
+
+        class F:
+            def __call__(self, t):
+                ph = (t / T) % 1.0 + 1e-12
+                m = p.SwitchStateMask(n)
+                m.set(iS, bool(ph < 0.5 or ph >= 1.0))
+                m.set(iS2, bool(0.5 <= ph < 1.0))
+                return m
+
+            def next_edge_after(self, t):
+                k = np.floor(t / (T / 2)) + 1
+                while k * T / 2 <= t * (1 + 1e-15) + 1e-18:
+                    k += 1
+                return float(k * T / 2)
+        return b, F()
+    _, ref = _losses(*mk(), 1e-4)
+    _, got = _losses(*mk(), 1e-4, **kw)
+    for name in ("R", "Rd"):
+        assert got[name] == pytest.approx(ref[name], rel=1e-5), name

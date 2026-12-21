@@ -506,10 +506,15 @@ def _row_means(result, times: np.ndarray, w: int) -> "Optional[np.ndarray]":
     im = getattr(result, "interval_means", None)
     if im is None or times.size < 2:
         return None
-    t0, t1 = np.asarray(im["t0"], dtype=float), np.asarray(im["t1"], dtype=float)
     ms = np.asarray(im["states"], dtype=float)
     if ms.ndim != 2 or ms.shape[1] != w:
         return None
+    return _rows_of_intervals(times, im["t0"], im["t1"], ms)
+
+
+def _rows_of_intervals(times, t0, t1, ms):
+    """Per sample ``k`` the row of ``ms`` whose interval is ``(t[k-1], t[k]]`` (NaN where none)."""
+    t0, t1, w = np.asarray(t0, dtype=float), np.asarray(t1, dtype=float), ms.shape[1]
     r = np.searchsorted(times, t1)
     ok = (r > 0) & (r < times.size)
     r, t0, t1, ms = r[ok], t0[ok], t1[ok], ms[ok]
@@ -527,7 +532,8 @@ def _window_conductance(win: "_views.TimeWindow", v: np.ndarray,
                         *, i: np.ndarray, i_start: np.ndarray,
                         flip: "Optional[np.ndarray]" = None,
                         at_end: "Optional[np.ndarray]" = None,
-                        v_mean: "Optional[np.ndarray]" = None):
+                        v_mean: "Optional[np.ndarray]" = None,
+                        v_sq: "Optional[np.ndarray]" = None):
     """``(times, i, i_start, E, I2)`` of a conductance branch (``i = g·v``,
     whole-run per-sample arrays) restricted to ``win``: the window's
     times, the branch current at each windowed sample and step start,
@@ -582,7 +588,11 @@ def _window_conductance(win: "_views.TimeWindow", v: np.ndarray,
     the whole run a one-stamp step that has one reads ``v`` and ``i`` as
     the quadratic through its two ends and that mean (as ``res.rms``:
     O(h^4) where the line is O(h^2)); the tuple then carries a sixth
-    entry, ``∫ i dt``."""
+    entry, ``∫ i dt``.
+
+    ``v_sq`` (per sample, NaN where none): the exact mean of ``v²`` over the step
+    (``result._interval_sq_fn``, grid runs): it replaces the quadratic's mean square,
+    which reads a transient faster than the step as a parabola."""
     v = np.asarray(v, dtype=float)
     g = np.asarray(g, dtype=float)
     vs = np.asarray(v_start, dtype=float)
@@ -600,7 +610,7 @@ def _window_conductance(win: "_views.TimeWindow", v: np.ndarray,
         return _window_offset_branch(win, v, g, vs, gs, v_off,
                                      v_off if v_off_start is None
                                      else v_off_start, i, i_s,
-                                     v_mean=v_mean, at_end=at_end)
+                                     v_mean=v_mean, at_end=at_end, v_sq=v_sq)
     same = np.ones(v.size, dtype=bool)
     same[1:] = gs[:-1] == g[1:]
     if flip is not None:
@@ -613,8 +623,13 @@ def _window_conductance(win: "_views.TimeWindow", v: np.ndarray,
         a, c, m = vs[:-1][use], v[1:][use], v_mean[1:][use]
         ia, ic = i_s[:-1][use], i[1:][use]
         im = gk * m   # i = g·v on a one-stamp step
-        dE = float(np.dot(h * gk, _quad_sq(a, c, m) - (a * a + a * c + c * c) / 3.0))
-        dI2 = float(np.dot(h, _quad_sq(ia, ic, im) - (ia * ia + ia * ic + ic * ic) / 3.0))
+        msq, isq = _quad_sq(a, c, m), _quad_sq(ia, ic, im)
+        if v_sq is not None:
+            ok = np.isfinite(v_sq[1:][use])
+            msq = np.where(ok, v_sq[1:][use], msq)
+            isq = np.where(ok, gk * gk * msq, isq)
+        dE = float(np.dot(h * gk, msq - (a * a + a * c + c * c) / 3.0))
+        dI2 = float(np.dot(h, isq - (ia * ia + ia * ic + ic * ic) / 3.0))
         dQ = float(np.dot(h, im - 0.5 * (ia + ic)))
     if win.whole:
         out = (win.times, i, i_s,
@@ -663,7 +678,7 @@ def _mean_overlap(win, use):
 
 
 def _window_offset_branch(win, v, g, vs, gs, off, off_s, i, i_s,
-                          v_mean=None, at_end=None):
+                          v_mean=None, at_end=None, v_sq=None):
     """:func:`_window_conductance` for ``i = g·(v − off)``; ``v_mean`` as
     there: a one-stamp step with a mean reads ``i = g·(q − o)`` through
     the quadratic ``q`` of ``v`` (``p = o·i + i²/g``)."""
@@ -679,7 +694,12 @@ def _window_offset_branch(win, v, g, vs, gs, off, off_s, i, i_s,
         gk, o = g[1:][use], off[1:][use]
         ia, ic = i_s[:-1][use], i[1:][use]
         im = gk * (v_mean[1:][use] - o)
-        dI2 = _quad_sq(ia, ic, im) - (ia * ia + ia * ic + ic * ic) / 3.0
+        isq = _quad_sq(ia, ic, im)
+        if v_sq is not None:   # i = g·(v − o): mean i² = g²·(mean v² − 2·o·mean v + o²)
+            vm = v_mean[1:][use]
+            isq = np.where(np.isfinite(v_sq[1:][use]),
+                           gk * gk * (v_sq[1:][use] - 2.0 * o * vm + o * o), isq)
+        dI2 = isq - (ia * ia + ia * ic + ic * ic) / 3.0
         dQ = im - 0.5 * (ia + ic)
         dE = float(np.dot(h, o * dQ + dI2 / gk))
         dI2s, dQs = float(np.dot(h, dI2)), float(np.dot(h, dQ))
@@ -2611,6 +2631,31 @@ def device_loss_summary(
             _edge_cache.update(e=e, q=q, q_w=q_w)
         return _edge_cache["e"], _edge_cache["q"], _edge_cache["q_w"]
 
+    _sq_fn = getattr(result, "_interval_sq_fn", None) if states_m is not None else None
+    _sq_cache: Dict[Tuple[int, int], np.ndarray] = {}
+
+    def _branch_vsq(desc_nodes) -> "Optional[np.ndarray]":
+        """Per sample the exact mean of the branch voltage's square over its step
+        (grid runs on engine='dsed'; NaN where none), or None. One native pass
+        for every two-terminal branch of the circuit on first use."""
+        if _sq_fn is None:
+            return None
+        key = (int(desc_nodes[0]), int(desc_nodes[1]))
+        if key not in _sq_cache:
+            try:
+                pairs = {(int(c["nodes"][0]), int(c["nodes"][1])) for c in builder.components()
+                         if len(c.get("nodes") or ()) == 2 and None not in c["nodes"]}
+            except Exception:  # noqa: BLE001 — a duck-typed builder
+                pairs = set()
+            pairs = sorted(pairs | {key})
+            got = _sq_fn(pairs)
+            if got is None:
+                return None
+            rows = _rows_of_intervals(np.asarray(times, dtype=float), got[0], got[1],
+                                      np.asarray(got[2], dtype=float))
+            _sq_cache.update({pq: rows[:, j] for j, pq in enumerate(pairs)})
+        return _sq_cache[key]
+
     def _branch_v(st: np.ndarray, desc_nodes) -> np.ndarray:
         f, to = desc_nodes
         return (_node_voltage_trace(st, int(f))
@@ -2768,7 +2813,8 @@ def device_loss_summary(
                 win, v_R, g_R, v_R_s, g_R, i=i_R,
                 i_start=_probes.law_current(builder, name, bid, states_q, times),
                 flip=flip, at_end=at_end,
-                v_mean=None if states_m is None else _branch_v(states_m, nodes))
+                v_mean=None if states_m is None else _branch_v(states_m, nodes),
+                v_sq=_branch_vsq(nodes))
             stats = _conduction_stats(v_R, g_R, times, v_R_s, g_R, branch=br)
             if states_q is not states_s:   # the peak: state values only
                 stats.update(_peak_at(br[0], *win.cont(i_R, _probes.law_current(
@@ -2996,7 +3042,8 @@ def device_loss_summary(
                                          g_D_s, o_D, o_D_s, i=d_trace.current,
                                          i_start=i_q, at_end=at_end,
                                          v_mean=None if states_m is None
-                                         else _branch_v(states_m, (from_id, to_id)))
+                                         else _branch_v(states_m, (from_id, to_id)),
+                                         v_sq=_branch_vsq((from_id, to_id)))
             i_D, i_D_s = br[1], br[2]
             stats = _conduction_stats(v_D, g_D, times, v_q,
                                       g_D_s, branch=br)
@@ -3172,7 +3219,8 @@ def device_loss_summary(
                 br = _window_conductance(win, v_SW, g_SW, v_q, g_q,
                                          i=i_SW, i_start=i_q, at_end=at_end,
                                          v_mean=None if states_m is None
-                                         else _branch_v(states_m, nodes))
+                                         else _branch_v(states_m, nodes),
+                                         v_sq=_branch_vsq(nodes))
             i_w, i_s_w = br[1], br[2]
             stats = _conduction_stats(v_SW, g_SW, times, v_q, g_q,
                                       branch=br)

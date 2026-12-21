@@ -790,8 +790,17 @@ struct IntervalMeanInputs {
     bool sigs_on = false;
 };
 
+/// `pairs` (wave 58): per interval and pair (p, n) of full-vector columns (-1: ground)
+/// the exact time mean of (y_p - y_n)^2 in place of the mean row: the flow from the
+/// row before, read by 3-point Gauss-Legendre on pieces split at the mode's fast
+/// instants (exact_fast_samples, k = 0.5: every mode faster than 0.5/h is resolved
+/// from 1/8 of its time constant on, sqrt 2 apart). The row quadrature read a 30 ns
+/// RC charge inside a 1 us row +37 %, a dt_out row after an edge 100x and more.
+/// shortcut: a mode without eigenvalues (Pade, tier 2) takes one piece; upgrade with a
+/// Van Loan block exponential if such a mode carries a loss faster than its rows.
 template <class AdapterT, class MaskT>
-py::object interval_means_compute(AdapterT& adapter, const IntervalMeanInputs<MaskT>& in) {
+py::object interval_means_compute(AdapterT& adapter, const IntervalMeanInputs<MaskT>& in,
+                                  const std::vector<std::array<long, 2>>* pairs = nullptr) {
     const auto n = static_cast<std::size_t>(in.times.shape(0));
     const auto w_red = static_cast<Eigen::Index>(in.states.ndim() == 2 ? in.states.shape(1) : 0);
     const Real* tp = in.times.data();
@@ -806,7 +815,8 @@ py::object interval_means_compute(AdapterT& adapter, const IntervalMeanInputs<Ma
         if (restore_csig) end_csig = adapter.continuous_mode_signature();
     }
     std::vector<double> t0s, t1s, rows;
-    pulsim::Vector x0, xm, xe, xl, yg;
+    pulsim::Vector x0, xm, xe, xl, yg, xs;
+    std::vector<Real> cuts;
     // Gauss-Legendre, 3 points on [0, 1]
     const Real r15 = std::sqrt(Real{0.15});
     const Real gx[3] = {Real{0.5} - r15, Real{0.5}, Real{0.5} + r15};
@@ -845,6 +855,32 @@ py::object interval_means_compute(AdapterT& adapter, const IntervalMeanInputs<Ma
             if (!((xe - xl).cwiseAbs().maxCoeff() <= Real{1e-9} * scale)) continue;
         }
         const std::size_t at = rows.size();
+        if (pairs != nullptr) {
+            if constexpr (requires(std::vector<Real>& o) { adapter.exact_fast_samples(ta, h, o, Real{1}); }) {
+                const std::size_t np = pairs->size();
+                rows.resize(at + np, 0.0);
+                adapter.exact_fast_samples(Real{0}, h, cuts, Real{0.5});
+                cuts.push_back(h);
+                Real s0 = Real{0};
+                for (const Real s1 : cuts) {
+                    if (!(s1 > s0)) continue;
+                    for (int g = 0; g < 3; ++g) {
+                        const Real s = s0 + gx[g] * (s1 - s0);
+                        adapter.exact_advance_state_into(ta, x0, s, xs);
+                        recover_as_full_(adapter, ta + s, xs, yg);
+                        for (std::size_t q = 0; q < np; ++q) {
+                            const long a = (*pairs)[q][0], b = (*pairs)[q][1];
+                            const Real v = (a >= 0 ? yg[a] : Real{0}) - (b >= 0 ? yg[b] : Real{0});
+                            rows[at + q] += gw[g] * (s1 - s0) / h * v * v;
+                        }
+                    }
+                    s0 = s1;
+                }
+                t0s.push_back(ta);
+                t1s.push_back(tb);
+            }
+            continue;
+        }
         for (int g = 0; g < 3; ++g) {
             recover_as_full_(adapter, ta + gx[g] * h, xm, yg);
             if (g == 0) rows.resize(at + static_cast<std::size_t>(yg.size()), 0.0);
@@ -858,7 +894,8 @@ py::object interval_means_compute(AdapterT& adapter, const IntervalMeanInputs<Ma
     }
     const auto m = static_cast<py::ssize_t>(t0s.size());
     if (m == 0) return py::none();
-    const auto w = static_cast<py::ssize_t>(rows.size()) / m;
+    const auto w = pairs != nullptr ? static_cast<py::ssize_t>(pairs->size())
+                                    : static_cast<py::ssize_t>(rows.size()) / m;
     py::array_t<double> a0(m), a1(m);
     py::array_t<double> st(std::vector<py::ssize_t>{m, w});
     std::copy(t0s.begin(), t0s.end(), a0.mutable_data());
@@ -920,6 +957,9 @@ void interval_means_into(AdapterT& adapter, const ResultT& res, py::dict& d) {
         py::object ad = py::cast(&adapter, py::return_value_policy::reference);
         d["interval_means"] = py::cpp_function([in, ad]() -> py::object {
             return interval_means_compute(ad.cast<AdapterT&>(), *in);
+        });
+        d["interval_sq"] = py::cpp_function([in, ad](const std::vector<std::array<long, 2>>& pairs) -> py::object {
+            return interval_means_compute(ad.cast<AdapterT&>(), *in, &pairs);
         });
     } else {
         (void)adapter; (void)res; (void)d;

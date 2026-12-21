@@ -565,7 +565,13 @@ def _fill_interval_means(compute, t_start: float, res) -> None:
         res._set_interval_means(im["t0"] + t_start, im["t1"] + t_start, im["states"])
 
 
-def _result_from_native(native_res, t_start: float):
+def _interval_sq(compute, t_start: float, pairs):
+    """(t0, t1, (m, len(pairs)) mean squares) of the native ``interval_sq``, or None."""
+    im = compute([(int(a), int(b)) for a, b in pairs])
+    return None if im is None else (im["t0"] + t_start, im["t1"] + t_start, im["states"])
+
+
+def _result_from_native(native_res, t_start: float, grid_rows: bool = False):
     """The result of a Bridge.11 run (``run_*_native_builder``). ``t_start``:
     the engine ran on its own clock from 0; every time it reports is
     relabelled here (the loss events in the binding, ``t_offset``)."""
@@ -617,6 +623,11 @@ def _result_from_native(native_res, t_start: float):
     lz = native_res.pop("interval_means", None)
     if lz is not None:
         res._interval_means_lazy = functools.partial(_fill_interval_means, lz, float(t_start))
+    # wave 58: the exact mean of a branch voltage's square per interval, for the loss
+    # summary of a run whose rows the user chose (dt, dt_out, output_rtol=0) only
+    sq = native_res.pop("interval_sq", None)
+    if sq is not None and grid_rows:
+        res._interval_sq_fn = functools.partial(_interval_sq, sq, float(t_start))
     res.diagnostics = {}
     for key in ("mode_shadow", "mode_selection", "mode_guard", "gauge_nodes"):
         if key in native_res:
@@ -1547,7 +1558,8 @@ def run_dsed_from_builder(
         if "recorder_closed_form" in native_res:
             _rec.exact_closed_form(native_res["recorder_closed_form"])
     res = _result_from_native(
-        native_res, 0.0 if resume_from is not None else opts.t_start)
+        native_res, 0.0 if resume_from is not None else opts.t_start,
+        grid_rows=opts.integrator != "bdf2" and not output_rtol)
     if "final_snapshot" in native_res and (
             resume_from is not None or not opts.t_start):
         # a fresh run with t_start runs on the engine's own clock from
