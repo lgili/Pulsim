@@ -98,7 +98,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   chatter-gap counts on `boost_pfc_open_loop` (D1/D4 108 -> 112, D2/D3 13 -> 10): over 61
   one-ulp draws their means are unchanged (D1 110.1 -> 110.3, D2 10.9 -> 10.5).
 
-### Fixed (waves 56 and 57, variable step)
+### Fixed (waves 56 to 58, variable step)
 
 - `engine="trbdf2"` (default integrator): a capacitor with both ends in one floating island
   (an isolated converter's output on a high-value tie) no longer keeps a round-off history
@@ -112,6 +112,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   output filter up to 14.5 % more steps on one draw.
   `integrator="esdirk43"` is unchanged, bit for bit; what stays open is in "trbdf2:
   floating islands" in `docs/known-limitations.md`.
+- `res.avg` / `res.integral` / `res.rms` on a `trbdf2` run with a held diode (one that
+  turned on across a small capacitor) no longer integrate from the row stored at that
+  turn-on, which holds the state before the capacitor's dump (700 A through 1 mOhm).
+  They now read what `device_loss_summary` already read. A snubberless flyback with 10 pF
+  across its secondary, rectifier loss against `dsed`, default `rtol`: 45 % duty +5.4e-3
+  -> +2.1e-4; 10 % +6.3e-2 -> +9.4e-4; 1 % +62 % -> +6.6e-4. Runs without a held diode
+  read bit for bit as before. Peak readings still show the 700 A row.
 
 ### Fixed (waves 52 to 54, variable step)
 
