@@ -1412,32 +1412,41 @@ with a shorter run. Measured 2026-12-21.
 
 ## `dsed` losses on an output grid
 
-Without a grid option `dsed`'s per-device losses are its reference values. With one:
+With `dt`, `dt_out` or `output_rtol=0`, `dsed` follows the trajectory of the run without a
+grid and reads losses, averages and RMS values from the exact flow between rows (forward,
+flyback, buck, synchronous buck and three-phase inverter references: device losses within
+7e-4 with `dt`, 6.6e-7 with `dt_out`). What is still off:
 
-- `dt` and `output_rtol=0`, conductance-form circuits: the trajectory is the no-grid one.
-  Losses agree with it to 7e-4 on the forward converter reference, 1e-4 on the flyback,
-  4.2e-5 on a synchronous buck with 1 nF across each switch, better on a buck and a
-  three-phase inverter. They are still summed over rows: a loss carried by a time constant
-  near or below the row spacing can be tens of percent off. Three switched 30 nF / 1 Ohm
-  circuits read their resistor loss +3.7 % to +14 % at `dt=1e-7`; one of them reads +37 %
-  at `dt=1e-6` and +210 % at `output_rtol=0` (as before this change).
-- `dt_out`: fast modes are still collapsed at 100/`dt_out`, so the split between devices
-  can be wrong although the total is right: the forward converter reference's rectifier
-  reads -98 %.
-- Branch-form circuits (`form: branch`), and any stretch a run spends in a mode without an
-  exact eigenbasis, keep the old collapse with `dt` / `output_rtol=0` (a branch-form
-  voltage doubler is 1.5e-6 V off the exact state after events).
-- A mode at or within 1e-11 of critical damping is refused (`UnsupportedError`) without a
-  grid and with `output_rtol=0`; with `allow_implicit_segments=True` the run stops with a
-  `ConvergenceError`. With `dt` the run is not refused: it keeps the old collapse and says
-  nothing, and the split between devices can be wrong (the forward reference beside an
-  exactly critically damped RLC at `dt=1e-7`: rectifier -99.6 %, switch +18.6 %). Use
-  `trbdf2` for such a circuit.
-- A run with `dt` resumed from a snapshot taken between two grid rows can end 8.9e-9 of
-  range from the uninterrupted run (flyback reference, `dt=1e-6`).
+- A reading window whose start or end falls inside a row interval interpolates that
+  interval: the buck reference at `output_rtol=0` (166 rows) reads averages and RMS values
+  up to 7e-3 off (1.8e-2 for the RMS of a diode's power). Put window bounds on rows, or
+  use `dt`.
+- A diode with a forward drop on a `dt_out` grid: `device_loss_summary` reads its `P_avg`
+  up to 118 % off, even negative (a synchronous buck's low-side diode: -0.0010 W for
+  0.0342 W), because the share of a collapsed transient is booked to it with the wrong
+  sign. `res.avg("p(D)")` reads it right (0.03419 W). Its `i_rms` is within 2e-4.
+- A probe that is an expression of several readings (`"v(a)*i(b)"`) keeps the row
+  reading.
+- Branch-form circuits (`form: branch`) keep the old collapse with `dt` /
+  `output_rtol=0` (a branch-form voltage doubler is 1.5e-6 V off the exact state after
+  events).
+- Critical damping: a mode at or within 1e-11 of critical damping is refused
+  (`UnsupportedError`) without a grid, with `dt_out` and with `output_rtol=0`. With `dt`
+  it runs and reads within 6.5e-5 of the exact run, except exactly at critical damping,
+  where a change of a few units in the last place of R or C can read the split between
+  devices +56 % off, silently. The acceptance itself depends on the platform: the same
+  circuit is accepted on macOS (estimated defect 7.96e-11 against a 1e-10 limit) and
+  refused on Linux and Windows (1.218e-10). Use `trbdf2` for a critically damped circuit.
+- A run resumed from a snapshot taken within 12 us after an event that drives a node to
+  megavolts (the flyback reference at 0.168 ms: 1.29e7 V) ends 8.9e-9 of range from the
+  uninterrupted run; other cut points resume bit for bit.
+- Without a grid, power readings still draw a line between the stored rows: a 5 MHz series
+  RLC reads its resistor loss 1.185e-4 W for 1.682e-4 W (every grid run and `trbdf2` at
+  `rtol=1e-9` agree on the latter), and the three-phase inverter reference reads an
+  inductor's power 0.5 % off its energy balance. For a loss carried by a fast oscillation,
+  a `dt_out` run is the more accurate reading.
 
-For per-device losses on `dsed`, run without a grid option and read
-`device_loss_summary`; resample afterwards if a grid is needed. Measured 2026-12-21.
+Measured 2026-12-21.
 
 ## trbdf2: a diode turning on across a small capacitor
 

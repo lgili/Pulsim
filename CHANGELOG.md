@@ -50,28 +50,38 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Runs without `dt`, with `dt_out` or with an output rule keep their rows; a run with
   `output_rtol=0` and no `dt` gets the extra rows too. What is not covered is in
   "Flyback rectifier diode loss" in `docs/known-limitations.md`.
-- `engine="dsed"` with `dt` or `output_rtol=0` now follows the same trajectory as the run
-  without a grid. It used to collapse every mode faster than 100/`dt` in one instant, so a
+- `engine="dsed"` with `dt`, `dt_out` or `output_rtol=0` now follows the same trajectory
+  as the run without a grid, and reads losses, averages and RMS values from the exact flow
+  between rows. It used to collapse every mode faster than 100/`dt` in one instant, so a
   nanosecond transient could be merged with the next event and its energy booked whole to
-  the switch: the forward converter reference's rectifier read up to -98 % (the total loss
-  was right, the split between devices was not). Its per-device losses at `dt` from 1e-9
-  to 1e-6 are now within 7e-4 of the run without a grid, and its switch at
-  `output_rtol=0` within 2.3e-5 (it read +2.4 %). The rows that resolve a fast transient
-  after an event now start at 1/8 of the fastest resolved time constant: a synchronous
-  buck with 1 nF across each switch at `output_rtol=0` reads its diodes within 4.2e-5 of
-  the run without a grid (they read 3 times high). Such runs store more rows: up to
-  twice with `dt`, 4.0 and 4.5 times at `output_rtol=0` on the forward reference and the
-  synchronous buck (peak memory and wall time unchanged). Runs without a grid are bit for bit as before. Kept as before, and still
-  grid-dependent: `dt_out` grids, branch-form circuits, and the time a run spends in a
-  mode without an exact eigenbasis; see "`dsed` losses on an output grid" in
+  the switch (the total was right, the split between devices was not), and it drew a line
+  or a parabola through the rows. Before -> after, against the run without a grid:
+  - forward converter reference, rectifier loss: up to -99.6 % -> within 7e-4 with `dt`
+    from 1e-9 to 1e-6 and within 6.6e-7 with `dt_out` from 1e-8 to 1e-6; its switch at
+    `output_rtol=0`: +2.4 % -> 2.3e-5;
+  - a synchronous buck with 1 nF across each switch: diodes 3 times high at
+    `output_rtol=0` and +217 % with `dt_out` -> within 4.2e-5 and 6.6e-7;
+  - a switched 30 nF / 1 Ohm charge (30 ns), resistor loss: +14 % (`dt=1e-7`), +37 %
+    (`dt=1e-6`), +210 % (`output_rtol=0`) -> within 2e-7;
+  - `res.avg` / `res.integral` / `time_average` of `p(...)` and `res.rms` of `i(...)`,
+    `v(...)`, `p(...)` on five references and six grid settings: worst cell from 100 %
+    (switch and diode power), 99 % (RMS of a node voltage) to 2.5e-4, 1.2e-5; what stays
+    above 1e-3 is a reading window that starts inside a row interval (buck reference at
+    `output_rtol=0`, 166 rows: up to 7e-3, 7.5e-2 before).
+  The first such reading on a result makes one pass over the run (0.6 s on 40,000 rows;
+  later ones 20 ms). `dt` and `output_rtol=0` runs store more rows (up to twice with
+  `dt`, 4.5 times at `output_rtol=0`); the flyback reference with `dt_out=1e-7` takes
+  7.7 % longer; peak memory grows by up to 9 %. Runs without a grid are bit for bit as
+  before. What stays open is in "`dsed` losses on an output grid" in
   `docs/known-limitations.md`.
 - `engine="dsed"`: a circuit with a mode at or within 1e-11 of critical damping (a
   repeated eigenvalue with one eigenvector), run without a grid or with `output_rtol=0`,
   is refused with a typed `UnsupportedError` instead of crashing the process with a
   segmentation fault (the forward converter reference with an exactly critically damped
   RLC beside it did). At 1e-10 from critical the run agrees with a tight `trbdf2` run to
-  1.5e-7 of range. With `dt` such a run is not refused and keeps the old collapse; see
-  the same section of `docs/known-limitations.md`.
+  1.5e-7 of range. With `dt` such a run is not refused: it takes the same rule as without
+  a grid and reads within 6.5e-5 of the exact run, except in the case listed in the same
+  section of `docs/known-limitations.md`.
 
 ### Fixed (wave 45, variable step)
 
