@@ -2219,6 +2219,8 @@ private:
             if (system_.has_exact_step()) {
                 // floor 1/dt_max where every step end is a row (no output rule, no dt_out)
                 if (output_rtol_ > Real{0} || dt_out_ > Real{0}) system_.exact_fast_samples(t_e, dt_max_, fast_t_);
+                else if (rule_off_exact_())   // the projected cluster is no sample; no 1e-5·h floor
+                    system_.exact_fast_samples(t_e, dt_max_, fast_t_, Real{1}, projection_threshold_(t_e));
                 else system_.exact_fast_samples(t_e, dt_max_, fast_t_, Real{1});
             }
         }
@@ -2251,8 +2253,8 @@ private:
     /// turn-off transient (ns) and booked it whole to the switch: the rectifier
     /// read 0.113 W for 0.841 W; the zero-is-root locator then left a
     /// phase-shifted bridge's freewheel diode OFF at +0.8 V (refused).
-    /// shortcut: branch-form circuits, and a run from its first mode without a
-    /// tier-1 basis on, keep 100/dt_max and the zero-is-root locator (the
+    /// shortcut: branch-form circuits, and a mode without a tier-1 basis while
+    /// the run is in it, keep 100/dt_max and the zero-is-root locator (the
     /// phase-shifted bridge's settle refused there: branch form also without a
     /// grid, with C_oss on a Pade mode); dt_out keeps them (its rows draw a
     /// resolved spike as one chord); upgrade when those settles hold
@@ -2260,9 +2262,9 @@ private:
         if (output_rtol_ > Real{0} || dt_out_ > Real{0}) return false;
         if constexpr (requires { system_.has_tier1_step(); system_.any_branch_form(); }) {
             if (branch_form_ < 0) branch_form_ = system_.any_branch_form() ? 1 : 0;
-            // latched: a run that met a mode without a tier-1 basis keeps the release rule
-            if (branch_form_ == 0 && !system_.has_tier1_step()) branch_form_ = 2;
-            return branch_form_ == 0;
+            // per mode, no latch (a resumed run starts where the first one stopped): a mode
+            // without a tier-1 basis keeps the release rule while the run is in it
+            return branch_form_ == 0 && system_.has_tier1_step();
         }
         return false;
     }
@@ -3160,6 +3162,9 @@ private:
     [[nodiscard]] bool split_breaks_law_(Real t, const Vector& x0, Real thr, Real horizon)
         requires HasNodePairVoltage<System> {
         if constexpr (requires { system_.fast_cluster_tau(Real{0}); system_.current_mask(); }) {
+            // no exact step (tier 3: a defective or near-defective mode): nothing to sample
+            // the laws with (advance_ read the missing eigenbasis: SIGSEGV)
+            if (!system_.has_exact_step()) return false;
             const Real tau = system_.fast_cluster_tau(thr);
             if (!(tau > Real{0})) return false;
             const auto& m = system_.current_mask();
@@ -5025,7 +5030,7 @@ private:
     Vector output_x_;   // push_output_samples_: the sample being read
     // 17.1: the output grid (dt_out_ = 0: off); the next instant is out_t0_ + out_k_·dt_out_
     Real dt_out_ = Real{0};
-    int branch_form_ = -1;   // rule_off_exact_: 0 exact rows, 1 branch form, 2 met a non-tier-1 mode, -1 not asked
+    int branch_form_ = -1;   // rule_off_exact_: 0 no branch form, 1 branch form, -1 not asked
     Real out_t0_ = Real{0};
     std::uint64_t out_k_ = 0;
     [[nodiscard]] Real out_next_() const noexcept {

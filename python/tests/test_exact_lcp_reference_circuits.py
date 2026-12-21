@@ -39,8 +39,8 @@ def test_lcp_selection_runs_and_agrees_with_the_default(rel):
     # the two selections are compared at their common rows: an interpolated L2 between two
     # row sets reads the forward converter's resolved ~ns turn-off spikes (375 kV on the
     # switch's g_off) as 1.3e-3 of the range, without a grid too, while the states at the
-    # common rows agree to 2e-9 (974 rows at dt = 1e-7; active_clamp_forward 1.5e-6, the
-    # largest). The bound is the harness's 1e-3, read pointwise at exact rows.
+    # common rows agree to 2.0e-9 (924 rows at dt = 1e-7; active_clamp_forward 1.9e-6,
+    # the largest). The bound is the harness's 1e-3, read pointwise at exact rows.
     c, ia, ib = np.intersect1d(ta, tb, return_indices=True)
     assert len(c) >= 100
     for j in range(xa.shape[1]):

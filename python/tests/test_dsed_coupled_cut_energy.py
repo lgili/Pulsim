@@ -85,13 +85,12 @@ def test_cut_set_dW_matches_the_stored_energy_drop(windings):
 
 def test_a_dt_run_cuts_the_forward_converter_as_the_run_without_a_grid():
     """forward_converter.yaml at its dt = 1e-7: at each switch-off the primary is cut; the
-    secondary takes over ~0.34 A (2.4 ps later) and D_rect turns it off in ~3.6 ns, a
-    resolved transient. With dt the event projection used to collapse that transient too
-    (100/dt_max = 1e9 /s) and book the whole transformer energy to the cut (4.6e-5 J for
-    1.15e-6 J at 8 us), so the rectifier's loss read 87 % low. Oracle: the same circuit
-    without a grid, whose records read the same dW to 7 digits (rel 1e-6 here). The rows
-    no longer bracket the record alone: the open switch's g_off carries ~1e5 W through
-    the 1.25 ps to the next row (1.44e-6 J of row drop for 1.15e-6 J at 8 us)."""
+    secondary takes over ~0.34 A and D_rect turns it off in ~3.6 ns, a resolved
+    transient. With dt the event projection used to collapse that transient too
+    (100/dt_max = 1e9 /s) and book the whole transformer energy to the cut (1.65e-4 J
+    for 1.15e-6 J at 8 us), so the rectifier's loss read 87 % low. Oracle: the same
+    circuit without a grid, whose records read the same dW to 7 digits (rel 1e-6 here).
+    The first row after the cut is its first fast sample, 1.25 ps on."""
     pytest.importorskip("yaml")
     sys.path[:0] = [str(BENCH / "tools"), str(BENCH)]
     import v1_reader  # noqa: PLC0415
