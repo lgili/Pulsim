@@ -4,17 +4,16 @@ Two interleaved flybacks, each secondary on its own 1 MOhm tie. At a gate edge t
 mode the femtosecond probe may be committed as a backward-Euler step; in a floating island that
 probe sits at the solve's round-off common mode (the second island at 1.2e7 V on a 1.2e-14 s
 probe), so its 94 uF output's slot read 11.8 A for 2.12 A and the next 36 ns step moved vout2
-1.3e-3 V against dsed (430 us edge; 14 of 61 ulp draws above 1e-5 V, up to 2.7e-3 V).
-Known limitation: the island-slot rule of the slots-from-probe path (a slot re-read from a
-longer probe), extended to that path, brought it to 3.0e-6 V but fired on an LLC's resonant
-capacitor (+25 % steps on 3 of 21 draws) and sent a flyback with 10 pF across its secondary to
-max_steps; it was taken out. Oracle: engine='dsed'.
+1.3e-3 V against dsed (430 us edge; 13 of 61 ulp draws above 1e-5 V, up to 2.7e-3 V).
+Plain trbdf2 now re-reads the slot of a capacitor with both ends in one floating island from a
+longer probe on that path too (only a slow current's slot: moved by at most 1e-3 of its voltage):
+under the fuzz plugin (seeds 0..60) the worst step is 3.1e-6 V, 0 of 61 above 1e-5 V. esdirk43
+keeps the committed probe's own slot. Oracle: engine='dsed'.
 """
 
 import warnings
 
 import numpy as np
-import pytest
 
 import pulsim as p
 
@@ -54,9 +53,6 @@ def _fly2():
     return b, Fn()
 
 
-# strict=False: whether the stale slot lands above 1e-5 V on a given draw is decided at round-off
-@pytest.mark.xfail(strict=False, reason="committed edge probe keeps its island slot: vout2 steps "
-                   "up to 2.7e-3 V off dsed (14 of 61 ulp draws above 1e-5 V)")
 def test_two_island_outputs_follow_dsed_step_by_step():
     # trbdf2 only: esdirk43 passed this before the fix
     b, fn = _fly2()
@@ -69,5 +65,6 @@ def test_two_island_outputs_follow_dsed_step_by_step():
     for vo, sg in (("vo1", "sg1"), ("vo2", "sg2")):
         d = (np.asarray(r.v(vo)) - np.asarray(r.v(sg))
              - np.interp(t, te, np.asarray(ex.v(vo)) - np.asarray(ex.v(sg))))
-        # 1e-5 V: 3x the worst draw; the stale slot moved vout2 1.3e-3 .. 2.7e-3 V in one step
+        # 1e-5 V: 3x the worst of 61 fuzzed draws (3.1e-6); the stale slot moved vout2
+        # 1.3e-3 .. 2.7e-3 V in one step
         assert np.abs(np.diff(d))[steps].max() <= 1e-5
