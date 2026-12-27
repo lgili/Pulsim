@@ -782,15 +782,17 @@ def _law(res, n, atom, lf, r):
     if not lf:
         return None
     zero, unit = _ResultView(res), _ResultView(res)
-    zero.states = _np.zeros(n)
-    e = _np.zeros(n)
-    e[:, lf[0][0]] = 1.0 / lf[0][1]
+    # every row is the same: zero-stride views (three full copies were 430 MB on 2e6 rows)
+    zero.states = _np.broadcast_to(_np.zeros(n[1:]), n)
+    e1 = _np.zeros(n[1:])
+    e1[lf[0][0]] = 1.0 / lf[0][1]
+    e = _np.broadcast_to(e1, n)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         o = _rec._reading(zero, atom)[r]
         unit.states = e
         s1 = _rec._reading(unit, atom)[r]
-        unit.states = 2.0 * e
+        unit.states = _np.broadcast_to(2.0 * e1, n)
         s2 = _rec._reading(unit, atom)[r]
     if not _np.all(_np.abs(s2 - 2.0 * s1 + o) <= 1e-12 * (_np.abs(s1) + _np.abs(o) + 1e-300)):
         return None   # not affine in that form: keep the row reading

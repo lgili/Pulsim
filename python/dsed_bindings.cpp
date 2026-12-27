@@ -1279,7 +1279,8 @@ py::object interval_means_compute(AdapterT& adapter, const IntervalMeanInputs<Ma
                 // an eigenbasis; the rest (p()², a Padé mode, a failed fit) below
                 std::fill(done.begin(), done.end(), char{0});
                 bool any_gl = false;
-                if (modal.flow(adapter, ta, x0)) {
+                const bool has_flow = modal.flow(adapter, ta, x0);
+                if (has_flow) {
                     xs.resize(x0.size());
                     adapter.exact_advance_state_into(ta, x0, Real{0.5} * h, xs);
                     const pulsim::Vector* xsr[3] = {&x0, &xs, &xe};
@@ -1328,11 +1329,14 @@ py::object interval_means_compute(AdapterT& adapter, const IntervalMeanInputs<Ma
                 for (const Real s1 : cuts) {
                     if (!(s1 > s0)) continue;
                     const auto k = static_cast<std::size_t>(std::ceil((s1 - s0) * om * Real{6} / (Real{2} * std::numbers::pi_v<Real>)));
-                    const std::size_t kk = std::max<std::size_t>(1, std::min<std::size_t>(k, 257));
+                    // wave 61c: a mode without an eigenbasis (within ~1e-4 of critical damping)
+                    // takes 4 panels per piece: one panel per sqrt-2 piece read a free RLC's
+                    // energy -6.1e-7 at every row length (GL3 error ~ panel^6: /4096)
+                    const std::size_t kk = std::max<std::size_t>(has_flow ? 1 : 4, std::min<std::size_t>(k, 257));
                     for (std::size_t j = 1; j <= kk; ++j) fine.push_back(s0 + (s1 - s0) * static_cast<Real>(j) / static_cast<Real>(kk));
                     s0 = s1;
                 }
-                const bool too_many = fine.size() > 256;
+                const bool too_many = fine.size() > (has_flow ? 256u : 1024u);
                 s0 = Real{0};
                 for (const Real s1 : fine) {
                     if (too_many) break;

@@ -1072,7 +1072,7 @@ public:
         const auto n = x.size();
         const auto k = static_cast<Index>(e.aug_omegas.size());
         const auto m = e.recover_from_state.rows();
-        if (!e.exact.valid || e.exact.tier != 1 || !e.gauges.empty()
+        if (!e.exact.valid || !e.exact.basis || !e.gauges.empty()
             || e.recover_from_state.cols() != n || e.exact.V_re.cols() != n + 2 * k
             || (k > 0 && (e.recover_osc.rows() != m || e.recover_osc.cols() != 2 * k)))
             return false;

@@ -801,14 +801,19 @@ def _mean_pass(res, atoms, t, left, idx, right, exact_affine=True, sq=True):
     ex = exact_moments(res, atoms, affine, t, r, st, exact_affine, sq) if r.size else None
     if not r.size or not (affine.any() or (ex is not None and np.isfinite(ex[0]).any())):
         return None
-    mst = np.array(st, dtype=float, copy=True)
-    mst[r] = ms
-    mv = _ResultView(res)
-    mv.states = mst
-    with warnings.catch_warnings():   # not states: the sample pass checked those
-        warnings.simplefilter("ignore")
-        ybar = np.column_stack([_reading(mv, a)[r] if f else np.zeros(r.size)
-                                for a, f in zip(atoms, affine)])
+    ybar = np.zeros((r.size, len(atoms)))
+    if affine.any():   # p() alone needs no mean rows (a full states copy)
+        mst = np.array(st, dtype=float, copy=True)
+        mst[r] = ms
+        mv = _ResultView(res)
+        mv.states = mst
+        with warnings.catch_warnings():   # not states: the sample pass checked those
+            warnings.simplefilter("ignore")
+            for j, (a, f) in enumerate(zip(atoms, affine)):
+                if f:
+                    ybar[:, j] = _reading(mv, a)[r]
+        del mst, mv
+    del ms
     # every row's right value: its stored right limit, else its left
     rv = left.copy()
     if idx.size:
