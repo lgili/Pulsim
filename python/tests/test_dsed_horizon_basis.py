@@ -10,14 +10,16 @@ events where dt=1e-9 takes 48).
 Both circuits are run on either side of the switch-over (nominal defects below in the
 tests) and compared at their common instants. The defect is an eigenpair error: a few-ulp
 change of a resistor moves it by 2x (fuzz seeds), so the side is not asserted; the result
-must agree whichever side each run falls on. A run the engine refuses (a mode whose Pade
-step also misses, seen under some seeds) is loud, not a wrong answer: skipped.
+must agree whichever side each run falls on. Over ONE step the RCD mode's pairs also sit at
+the threshold (0.7e-10 .. 1.5e-10 under 1-ulp R / C changes): the scan's certificate reads
+them up to 1e-6 (kScanPairBound), else 16 of 61 draws lost the turn-on. 15 more draws were
+refused at 4.0 us: the Pade check E vs (E^{1/3})^3 read 1.67e-10 where E is 2.9e-12 off a
+60-digit exponential (E^{1/3}'s own rounding); now none is refused (fuzz seeds 0..60).
 """
 import warnings
 
 import numpy as np
 import pulsim as p
-import pytest
 
 
 def _rcd(k):
@@ -74,11 +76,7 @@ def _run(make, t_end, **kw):
     fn = Gate()
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        try:
-            r = p.simulate(b, t_end=t_end, switch_fn=fn, engine="dsed", **kw)
-        except p.UnsupportedError as e:
-            pytest.skip(f"refused under this rounding: {str(e)[:80]}")
-    return r
+        return p.simulate(b, t_end=t_end, switch_fn=fn, engine="dsed", **kw)
 
 
 def _common(short, long_, t_end):
@@ -104,10 +102,6 @@ def _assert_same(short, long_, t_end):
     assert np.max(np.abs(xa - xb) / scale) < 1e-6
 
 
-# partial: under few-ulp resistor/capacitor perturbations (fuzz seeds 6, 8, 15, 16 of 0..60)
-# the mode's pairs miss 1e-10 over one step too (defect 3.4e-10 over 5e-5, refined 0): no
-# basis, and the 10-ns clamp turn-on is lost again (44 events for 48). Decided at round-off.
-@pytest.mark.xfail(strict=False, reason="per-step basis criterion misses under some roundings")
 def test_rcd_clamp_events_do_not_depend_on_t_end():
     # t_end on period ends (1e-5): the last interval of each run then has the same next time
     # event, so the end-of-run projection rule (resolved_scale_) reads alike in all runs

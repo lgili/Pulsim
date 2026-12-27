@@ -59,6 +59,10 @@ namespace pulsim::dsed {
 inline constexpr Real kExactRoundoff = std::numeric_limits<Real>::epsilon();
 /// The accepted error level of tiers 1 and 2 (`u·κ`, `u·‖Ah‖₁`).
 inline constexpr Real kExactTierBound = Real{1e-10};
+/// The pairs' defect over one step up to which the event scan's no-crossing certificate
+/// still reads them (ExactLTI::scan_basis): the certificate is a bound with its curvature
+/// scaled by (1 + κ·defect), so pairs 1e-6 off move it by at most κ·1e-6 of itself.
+inline constexpr Real kScanPairBound = Real{1e-6};
 
 /// add-exact-propagator-strategy 10.1 (D8): the fixed-step pair of one
 /// step length h, x(t+h) = Φ·x + Γ (Γ for the b the propagator was built
@@ -75,6 +79,9 @@ struct ExactLTI {
     int tier = 3;              // 4: the action of the exponential (D13), no eigenbasis
     bool basis = false;        // V, lambda, w hold within one step (h_max): tier 1, or a tier 2
                                // whose pairs miss only over the run horizon (the local reads)
+    bool scan_basis = false;   // V, lambda, w within kScanPairBound over one step: the event scan's
+                               // no-crossing certificate reads them (a bound, its margin below)
+    Real scan_defect = Real{0};  // the pairs' defect over one step when only the scan reads them
     Real kappa = std::numeric_limits<Real>::infinity();  // κ₂(Ṽ)
     Real norm_A1 = Real{0};    // ‖Ã‖₁ (energy coordinates)
     std::string reason;        // why not tier 1 (empty on tier 1)
@@ -489,7 +496,7 @@ inline constexpr Real kPadeTheta13 = 5.371920351148152;
 [[nodiscard]] inline Real pade_defect_at(const DenseMatrix& M, Real h) {
     const DenseMatrix E = expm_aug(M * h);
     const DenseMatrix E3 = expm_aug(M * (h / Real{3}));
-    Real d = (E - E3 * E3 * E3).norm();
+    Real ds = (E - E3 * E3 * E3).norm(), dp = Real{0};
     for (int pattern = 0; pattern < 2; ++pattern) {
         DenseMatrix P = M;
         for (Eigen::Index j = 0; j < P.cols(); ++j) {
@@ -498,9 +505,23 @@ inline constexpr Real kPadeTheta13 = 5.371920351148152;
                 P(i, j) *= Real{1} + (plus ? kExactRoundoff : -kExactRoundoff);
             }
         }
-        d = std::max(d, (E - expm_aug(P * h)).norm());
+        dp = std::max(dp, (E - expm_aug(P * h)).norm());
     }
-    d /= std::max(Real{1}, E.norm());
+    const Real nE = std::max(Real{1}, E.norm());
+    // (1) reads err(E) + 3·err(E^{1/3}) of a non-dyadic h/3, whose own rounding was 100x E's
+    // on a stiff flyback mode (60-digit: E 2.9e-12, E^{1/3} 1.1e-10; the check read 3.4e-10
+    // and refused a mode on 15 of 61 1-ulp draws). When it reads within 10x of the bound and
+    // (2) passes: the least polluted of three independent scalings (h/3, h/5, h/7), so a
+    // pass is not a coin toss at the bound either (the h grid's worst read 7.8e-11 there)
+    if (ds > Real{0.1} * kExactTierBound * nE && !(dp > kExactTierBound * nE)) {
+        for (const int k : {5, 7}) {
+            const DenseMatrix Ek = expm_aug(M * (h / static_cast<Real>(k)));
+            DenseMatrix Pk = Ek;
+            for (int j = 1; j < k; ++j) Pk = (Pk * Ek).eval();
+            ds = std::min(ds, (E - Pk).norm());
+        }
+    }
+    const Real d = std::max(ds, dp) / nE;
     return std::isfinite(d) ? d : std::numeric_limits<Real>::infinity();
 }
 
@@ -544,6 +565,7 @@ inline constexpr Real kPadeTheta13 = 5.371920351148152;
         out.kappa = Real{1};
         out.tier = 1;
         out.basis = true;   // the empty basis: the chord step bounds the whole run
+        out.scan_basis = true;
         out.valid = true;
         return out;
     }
@@ -618,6 +640,7 @@ inline constexpr Real kPadeTheta13 = 5.371920351148152;
         out.coef_ex.resize(n);
         out.coef_g.resize(n);
         out.basis = true;
+        out.scan_basis = true;
     };
     if (ok) {
         if (kExactRoundoff * out.kappa <= kExactTierBound && q.score() <= Real{1}) {
@@ -635,9 +658,18 @@ inline constexpr Real kPadeTheta13 = 5.371920351148152;
         // the pairs miss only over the run horizon: the step is Pade's, but the local reads
         // (event scan certificate, chord step, projection) span one step at most, and without
         // them a longer t_end lost diode events (RCD clamp k = 0.999: 925 for 1197 events)
-        if (kExactRoundoff * out.kappa <= kExactTierBound && H > h_max
-            && pair_quality(out.As, Vt, out.lambda, h_max).score() <= Real{1}) {
-            fill_basis();
+        if (kExactRoundoff * out.kappa <= kExactTierBound) {
+            const Real d1 = H > h_max ? pair_quality(out.As, Vt, out.lambda, h_max).defect : q.defect;
+            if (d1 <= kExactTierBound) {
+                fill_basis();
+            } else if (d1 <= kScanPairBound) {
+                // the scan's certificate only: a pair defect a few ulp above 1e-10 over one step
+                // (RCD clamp k = 0.9999: 0.7e-10 .. 1.5e-10 under 1-ulp R / C changes) took the
+                // certificate away and lost a 10-ns clamp turn-on 84 ns late on 16 of 61 draws
+                fill_basis();
+                out.basis = false;
+                out.scan_defect = d1;
+            }
         }
     } else {
         out.reason = "eigensolver failed";
@@ -650,6 +682,7 @@ inline constexpr Real kPadeTheta13 = 5.371920351148152;
         return out;
     }
     out.basis = false;   // no exact step: the projection keeps its own fallback
+    out.scan_basis = false;
     out.reason += "; Pade defect = " + detail::fmt_e(out.pade_defect)
                   + " > 1e-10 at ||A*h||_1 <= " + detail::fmt_e(out.norm_A1 * h_max)
                   + ": no exact step for this mode";

@@ -970,7 +970,7 @@ public:
         const auto n = x.size();
         const auto ka = static_cast<Index>(le.aug_omegas.size());
         const Index N = n + 2 * ka;
-        if (!e.valid || !e.basis || e.V_re.rows() != N) return nullptr;
+        if (!e.valid || !e.scan_basis || e.V_re.rows() != N) return nullptr;
         if (ka == 0) {
             e.z_re.noalias() = e.Vinv_re * x;
             e.z_im.noalias() = e.Vinv_im * x;
@@ -1017,9 +1017,11 @@ public:
             e.z_re.noalias() = e.Vinv_re * c1;
             e.z_im.noalias() = e.Vinv_im * c1;
             for (Index k = 0; k < N; ++k) zdd[k] += std::complex<Real>{e.z_re[k], e.z_im[k]};
-            return &e;
+        } else {
+            for (Index k = 0; k < N; ++k) zdd[k] *= e.lambda[k];
         }
-        for (Index k = 0; k < N; ++k) zdd[k] *= e.lambda[k];
+        // pairs read by the scan only (kScanPairBound): their curvature bound with its margin
+        if (e.scan_defect > Real{0}) zdd *= Real{1} + e.kappa * e.scan_defect;
         return &e;
     }
 
