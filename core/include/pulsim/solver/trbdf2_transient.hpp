@@ -7848,10 +7848,11 @@ inline SimulationResult run_transient_trbdf2(
                     // the diode charge lost; landed on the trapezoid, v_C 0.6 mV low).
                     // Retake shorter, where the two agree; at the floor, land on the
                     // trapezoidal end with a solve.
-                    // TR-BDF2 (any step: its B end is its own, the trials trapezoidal): the
-                    // same landing after a recharge's turn-on
-                    // (1e6 / 3 mF / 60 Hz) put 0.083 mV on v_C with both rows at ~0 A, the
-                    // stored diode charge 75 % low against the capacitor's.
+                    // TR-BDF2 (any step: its B end is the step's own, the trials trapezoidal):
+                    // the same landing at a recharge's turn-off (1e6 / 3 mF / 60 Hz) put
+                    // 0.083 mV on v_C with both rows at ~0 A, the diode charge read from the
+                    // rows 94 % below the capacitor's. (Its step's quadrature as the landing's
+                    // mean read +43 %: the landing's state is mostly the trapezoidal trial's.)
                     const bool methods_gap = (sdirk || !kE) && !b_moved && interp_floor;
                     if (methods_gap && h > Real{64} * h_min) {
                         ++st.n_reject;
