@@ -2539,6 +2539,10 @@ inline SimulationResult run_transient_trbdf2(
     Size chatter_n = 0;
     Real chatter_short_t = opts.t_start - span;
     Real hidden_window_t = opts.t_start - span;   // last t re-stepped for a jumped forward window
+    // each diode's signal at the scan's last two distinct step starts (hw_t0 < hw_t1): the
+    // fourth point that a jumped forward window's parabola must reproduce
+    Real hw_t0 = opts.t_start - span, hw_t1 = hw_t0;
+    std::vector<Real> hw_s0, hw_s1;
     Real chatter_x1_t = opts.t_start - span;
     Real chatter_exhaust_t = opts.t_start - span;
     // floor steps rejected on their filtered error (see the forced accept;
@@ -6855,6 +6859,8 @@ inline SimulationResult run_transient_trbdf2(
                 Size cross_idx = Size(-1);
                 bool held_found = false;
                 Real hid_th = Real{1};   // earliest jumped forward window's peak, in units of h
+                if (t != hw_t1) { hw_t0 = hw_t1; hw_s0.swap(hw_s1); hw_t1 = t; }
+                hw_s1.resize(diodes.entries().size());
                 // The step's own round-off bound on each diode's signal
                 // (as decide_diodes): with a bus floating on a 1 MΩ tie
                 // the common mode carries ~1e-4 V of noise even at a
@@ -6973,12 +6979,17 @@ inline SimulationResult run_transient_trbdf2(
                         }
                         if (root(e.from) != root(e.to)) return false;
                     }
-                    // A dump rings: the trapezoidal stage reads past the end (R -> -1 there,
-                    // -0.21 at the end). A signal falling through the step (s0 > sg > s1) is the
-                    // current's own zero: a light-load bridge pair's recharge ending at the source
-                    // peak was held 3.6 us past it by a step that straddled the peak (its
-                    // backward-Euler slope still forward) and v_C read 0.11 mV low at R 1e6.
-                    if (s0 > sg && sg > s1) return false;
+                    // A signal falling through the step about linearly (s0 > sg > s1, at most half
+                    // way from the chord to a drop completed by the stage) is the current's own
+                    // zero: a light-load bridge pair's recharge ending at the source peak was held
+                    // 3.6 us past it by a step that straddled the peak (its backward-Euler slope
+                    // still forward) and v_C read 0.11 mV low at R 1e6. Measured share of the drop
+                    // by the stage (s0 - sg) / (s0 - s1): that zero 0.58 at g 0.586 (linear); a dump
+                    // 0.89 .. 0.95 (10 pF flyback, 370 pF capped bridge: decayed before the stage).
+                    if (s0 > sg && sg > s1
+                        && s0 - sg <= Real{0.5} * (Real{1} + h_pt / h) * (s0 - s1)) {
+                        return false;
+                    }
                     if (tw == 0) tw = be_probe_step(mask_step, t, h, x_tw) ? 1 : -1;
                     if (tw < 0) return false;
                     const Real sw = detail_trbdf2::crossing_signal(diodes, d, x_tw);
@@ -7031,6 +7042,7 @@ inline SimulationResult run_transient_trbdf2(
                         diodes, d, x_g);
                     const Real s1 = detail_trbdf2::crossing_signal(
                         diodes, d, x_1);
+                    hw_s1[d] = s0;
                     if (dump_holds(d, s0, sg, s1)) continue;
                     // A crossing exists if the signal changes sign
                     // anywhere among (t, t+γh, t+h) and leaves the
@@ -7125,13 +7137,27 @@ inline SimulationResult run_transient_trbdf2(
                     // t + h_pt and t + h peaks forward inside the step: the step jumped a forward
                     // window, or saw it at its stage only (a light-load bridge's recharge near the
                     // source peak, 52 us wide at R 3e5 / 1 mF, stepped at 100 us: 8 of 10 taken).
-                    if (const Real g = h_pt / h; !diodes.entries()[d].is_on && s0 < Real{0}
-                        && s1 < Real{0} && g > Real{0} && g < Real{1}) {
+                    // (not over ESDIRK43's stage-only crossing: its own re-step handles those, and a
+                    // retake there moved an active-clamp forward's D_fw duty away from dsed and broke
+                    // the bridge's charge balance by 17 % on one ulp draw)
+                    if (const Real g = h_pt / h; !(kE && crossed) && !diodes.entries()[d].is_on
+                        && s0 < Real{0} && s1 < Real{0} && g > Real{0} && g < Real{1}) {
                         const Real qa = ((sg - s0) - g * (s1 - s0)) / (g * (g - Real{1}));
                         const Real qb = (s1 - s0) - qa;
                         const Real th = -qb / (Real{2} * qa);
-                        if (qa < Real{0} && th > Real{0} && th < hid_th
-                            && s0 - qb * qb / (Real{4} * qa) > tol_d) {
+                        // The parabola must also reproduce the previous step's start (at least g h
+                        // back) to within the window's height plus a quarter of the signal: three
+                        // points of a fast mode's decay fit one too (a DCM buck's switch node,
+                        // -22.6 / -5.35 / -5.39 V over 1.1 us, read a 2 V peak after a 34 ns step:
+                        // the OFF-switch twin moved); a bridge diode's own reading carries the
+                        // island's common mode, which missed the fit by up to 9 mV under a 6 mV peak.
+                        const Real pk = s0 - qb * qb / (Real{4} * qa);
+                        const Real tp = (hw_t0 - t) / h;
+                        if (qa < Real{0} && th > Real{0} && th < hid_th && pk > tol_d
+                            && hw_t0 < t && tp <= -g && d < hw_s0.size()
+                            && std::abs(s0 + tp * (qb + qa * tp) - hw_s0[d])
+                                   <= pk + Real{0.25} * std::max({std::abs(s0), std::abs(s1),
+                                                                  std::abs(hw_s0[d])})) {
                             hid_th = th;
                         }
                     }
@@ -7186,7 +7212,7 @@ inline SimulationResult run_transient_trbdf2(
                 if ((cross_idx == Size(-1)
                      || (!held_found && !diodes.entries()[cross_idx].is_on
                          && detail_trbdf2::crossing_signal(diodes, cross_idx, x_1) < Real{0}))
-                    && hid_th < Real{1} && t != hidden_window_t && hid_th * h > h_lo) {
+                    && hid_th < Real{1} && t != hidden_window_t && hid_th * h > h_lo ) {
                     hidden_window_t = t;
                     ++st.n_hidden_windows;
                     ++st.n_reject;
