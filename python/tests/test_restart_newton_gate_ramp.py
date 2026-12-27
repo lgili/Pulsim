@@ -333,6 +333,23 @@ def test_a_mosfet_gate_ramp_keeps_the_full_cap_per_piece(k):
     assert p1 == pytest.approx(o1, rel=0.01) and p2 - p1 == pytest.approx(o2 - o1, rel=0.01), (e, k)
 
 
+def test_a_shockley_diode_charge_is_not_read_at_a_folded_start():
+    """Review of the held-pieces fold (2026-12-27): with a Newton law in the circuit the
+    readers evaluate the law AT each stored quadrature start, so the sub-stepped ramp's
+    pieces must not be folded into one synthetic start: the IGBT leg with a Shockley
+    freewheel diode (ramp over 4 steps) then read res.integral('i(D)') +7.14 C against
+    trbdf2's +1.13e-5 C (rtol 1e-8). Unfolded (as before the fold): +1.12e-5 C, 0.9 % off.
+    Bound 5 %: about 5x that, a folded read is 6e5x off."""
+    dt, ts, T = 1e-8, 1.0047e-6, 4e-8
+    te = round((ts + 2 * T + 1.3e-6) / dt) * dt
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(_leg(T, ts, {}, shockley=True), t_end=te, engine="pwl", dt=dt)
+        o = p.simulate(_leg(T, ts, {}, shockley=True), t_end=te, engine="trbdf2", rtol=1e-8,
+                       atol=1e-12, dt_init=1e-15)
+    assert r.integral("i(D)") == pytest.approx(o.integral("i(D)"), rel=0.05)
+
+
 @pytest.mark.parametrize("igbt,k,band", [(None, 2, 0.05), (None, 16, 0.02), ({}, 4, 0.02), ({}, 16, 0.02)],
                          ids=["mosfet-k2", "mosfet-k16", "igbt-k4", "igbt-k16"])
 def test_a_shockley_freewheel_diode_keeps_the_gate_ramp_sub_stepping(igbt, k, band):

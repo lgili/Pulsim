@@ -9591,10 +9591,13 @@ inline SimulationResult run_transient(
             // (row 0's recorded bits are its re-decided mode; x_prev is the
             // start vector, in the given one)
             // a run of held rows in its start's mode is folded into that start
-            // (fold_held_lines: the readers keep one start per stored interval)
+            // (fold_held_lines: the readers keep one start per stored interval);
+            // not with a Newton law, which the readers evaluate AT the start
+            // (a Shockley diode read 7.14 C for 1.1e-5 C at a folded start)
+            const bool fold = !nl_refresh_effective;
             const Real t_end_q = result.times[before + 1];
             Vector xf;
-            Size j = lines.start ? fold_held_lines(lines, result.times[before], lines.x_start, lines.m_start,
+            Size j = fold && lines.start ? fold_held_lines(lines, result.times[before], lines.x_start, lines.m_start,
                                                    0, t_end_q, x, stamped_mask, xf)
                                  : 0;
             put_q(result.times[before], j > 0 ? xf : lines.start ? lines.x_start : x_prev,
@@ -9605,7 +9608,7 @@ inline SimulationResult run_transient(
                 const bool r = lines.right_ok[j];
                 const Vector& xs = r ? lines.right[j] : lines.left[j];
                 const auto& ms = r ? lines.m_right[j] : lines.m_left[j];
-                const Size je = lines.held[j] ? j + 1
+                const Size je = lines.held[j] || !fold ? j + 1
                                               : fold_held_lines(lines, lines.t[j], xs, ms, j + 1, t_end_q, x,
                                                                 stamped_mask, xf);
                 put_q(lines.t[j], je > j + 1 ? xf : xs, &ms, lines.held[j]);
