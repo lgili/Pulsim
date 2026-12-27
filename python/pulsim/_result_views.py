@@ -117,7 +117,7 @@ def recorded_switch_states(result, builder=None):
     return arr, ""
 
 
-def _reinit_samples(result, n: int, kind: "str | None" = None) -> "set[int]":
+def _reinit_samples(result, n: int) -> "set[int]":
     """The samples ``k`` whose stored step (t[k-1], t[k]] is a re-initialisation
     record's pulse step (pwl / trbdf2 records; dsed's dicts come with the run's
     own right limits): that step starts from the post-jump state."""
@@ -132,7 +132,7 @@ def _reinit_samples(result, n: int, kind: "str | None" = None) -> "set[int]":
         # only when the stored interval (t[k-1], t[k]] is the pulse step itself:
         # under store_every > 1 it spans several steps (the earlier ones
         # conducted from the pre-jump state), and sample < 0 is no row at all
-        k = int(getattr(rec, "sample", -1)) if kind in (None, getattr(rec, "kind", None)) else -1
+        k = int(getattr(rec, "sample", -1))
         if k >= 0:   # a _SolvedPart's samples start at its k0
             k -= int(getattr(result, "_k0", 0))
         if 0 < k < n and abs(t[k - 1] - float(rec.t)) <= 1e-6 * (t[k] - t[k - 1]):
@@ -460,7 +460,7 @@ def _collapse_rows(result, st: np.ndarray, t: np.ndarray, ks, idx) -> np.ndarray
     return rows
 
 
-def with_right_limits(result, collapse: bool = False, cuts: bool = False):
+def with_right_limits(result, collapse: bool = False):
     """A shallow copy of ``result`` whose trace shows each jump on both
     sides: after every sample in ``result.right_limit_index`` a sample
     at the next representable time, ``nextafter(t[k], +inf)``, holding
@@ -485,24 +485,13 @@ def with_right_limits(result, collapse: bool = False, cuts: bool = False):
     after it (the end row carried back along the next step's line, see
     :func:`_collapse_rows`; the end row itself where that line is another
     motion). Only on a result that has right
-    limits (the restart rule's rows; dsed's own records are dicts).
-
-    ``cuts``: a right limit at a ``cut_set`` record's step start holds the
-    post-collapse row instead (as ``collapse`` computes it), the value
-    ``engine='dsed'`` stores there: the stored one is x(t_e+) before the
-    collapse, the cut inductor current forced through the OFF device
-    (push-pull, R_off 1e9: 3.83e9 V where dsed stores 24 V)."""
+    limits (the restart rule's rows; dsed's own records are dicts)."""
     idx = getattr(result, "right_limit_index", None)
     rl = getattr(result, "right_limit_states", None)
     if idx is None or rl is None or len(idx) == 0:
         return result
     idx = np.asarray(idx, dtype=np.int64)
     t = np.asarray(result.times, dtype=float)
-    at_rl = {int(k): j for j, k in enumerate(idx)}
-    kc = [k for k in sorted(_reinit_samples(result, t.shape[0], "cut_set")) if k - 1 in at_rl] if cuts else []
-    if kc:
-        rl = np.array(rl, dtype=float).reshape(idx.size, -1)
-        rl[[at_rl[k - 1] for k in kc]] = _collapse_rows(result, np.asarray(result.states), t, kc, idx)
     pos = idx + 1
     out = _ResultView(result)
     out.times = np.insert(t, pos, np.nextafter(t[idx], np.inf))
@@ -635,11 +624,8 @@ def with_event_limits(result):
     strictly increasing and ``view.v()`` / ``view.i()`` show every jump
     as a jump. An event INSIDE a stored step (the fixed engine's event
     split) is inserted as its own rows, left limit at its time and right
-    limit one ulp later. At a ``cut_set`` record (an inductor current cut
-    by an opening switch) the right limit is the state after the cut, as
-    ``engine='dsed'`` stores it, not the cut current forced through the
-    OFF device (a push-pull read 3.83e9 V there for dsed's 24 V). A
-    result without event limits is returned as it is. On ``trbdf2`` every gate edge, restart corner and located diode
+    limit one ulp later. A result without event limits is returned as it
+    is. On ``trbdf2`` every gate edge, restart corner and located diode
     commutation has its right limit; the probe rows that engine stores just
     after some events are no step's end (``result.probe_rows``, carried by
     the view with False on the rows it inserts).
@@ -679,7 +665,7 @@ def with_event_limits(result):
     ``Σ |c_j| · bound_j``, its terms' bounds (``docs/solvers.md``)."""
     from ._recorders import refuse_decimated
     refuse_decimated(result, "pulsim.with_event_limits")
-    return with_right_limits(with_inner_events(result), cuts=True)
+    return with_right_limits(with_inner_events(result))
 
 
 def pl_integral(times: np.ndarray, y: np.ndarray,
