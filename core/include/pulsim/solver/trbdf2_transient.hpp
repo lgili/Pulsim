@@ -5084,8 +5084,8 @@ inline SimulationResult run_transient_trbdf2(
         };
         // TR-BDF2: a step's mean on its own quadrature (TR-BDF2 b = (w, w, 1 - 2w) at (0, γh, h);
         // a restart step SDIRK(2,2)'s (1 - gs, gs) at (gs h, h)), stored where an ON diode's
-        // current misses the chord of the step's two rows past the step's tolerance (atol +
-        // rtol |i|): a light-load bridge's recharge (the pair's RC 9 us, steps of 15 us) read
+        // current misses the chord of the step's two rows by more than 1 % of its largest
+        // reading: a light-load bridge's recharge (the pair's RC 9 us, steps of 15 us) read
         // 0 and 0.055 A at the rows where the step carried 0.11 A at its stage, and the diode
         // charge from the rows was 8.17e-6 C where the capacitor received 1.58e-5 C (dsed
         // 1.60e-5 C). The quadrature is what the capacitors integrated (C dv = mean i_C h).
@@ -5100,8 +5100,12 @@ inline SimulationResult run_transient_trbdf2(
                 const Real s0 = e.law_voltage(x0, true) - e.V_f;
                 const Real sg = e.law_voltage(xg, true) - e.V_f;
                 const Real s1 = e.law_voltage(x1, true) - e.V_f;
+                // 1 % of the step's largest reading: at atol + rtol |i| the flyback, forward,
+                // boost and PFC references stored means on 5 .. 15000 steps and readings moved
+                // by up to 2.5e-4 (review); the bridge's misses are 5 .. 50 % of its current.
                 if (k * std::abs(wq * s0 + wg * sg + w1 * s1 - Real{0.5} * (s0 + s1))
-                    > opts.atol + opts.rtol * k * std::max(std::abs(s0), std::abs(s1))) {
+                    > opts.atol + Real{1e-2} * k * std::max({std::abs(s0), std::abs(sg),
+                                                             std::abs(s1)})) {
                     return true;
                 }
             }
