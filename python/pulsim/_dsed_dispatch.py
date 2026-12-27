@@ -836,8 +836,8 @@ def exact_window(res, probe: str, field: str, a: float, b: float):
     if getattr(res, "_interval_sq_fn", None) is None or builder is None or not (b > a):
         return None
     atoms = list(_pulsim._probe_atoms(probe))
-    if len(atoms) != 1 or atoms[0] != probe.replace(" ", ""):
-        return None
+    if len(atoms) != 1 or atoms[0] != probe.replace(" ", "") or "," in atoms[0]:
+        return None   # shortcut: a two-node v(a,b) keeps the record pass (read 58.9 for 0.51 here)
     atom = atoms[0]
     t = _np.asarray(res.times, dtype=float)
     if not (t[0] <= a and b <= t[-1]):
