@@ -1734,9 +1734,15 @@ private:
         const Real t1 = t0 + h;
 
         Size n_scan = 1;
+        // halvings per scan interval: 256, and 16 more per scan step (an eighth of the
+        // fastest period) the interval spans past the 1024 cap: a grazing approach under a
+        // 0.2 ns ring on a 10 us step needs ~800 to read its dip (slow_fast: 6.5 ns late)
+        int halve_budget = 256;
         if constexpr (requires { system_.exact_scan_step(); }) {
             const Real hs = system_.exact_scan_step();
             if (std::isfinite(hs) && hs < h) {
+                halve_budget += static_cast<int>(std::min(
+                    Real{16} * (std::ceil(h / (hs * Real{1024})) - Real{1}), Real{1 << 16}));
                 n_scan = std::min<Size>(
                     static_cast<Size>(std::ceil(h / hs)), Size{1024});
             }
@@ -2018,13 +2024,63 @@ private:
                         }
                     }
                 };
+                // A sign change brackets the FIRST root only if g has one root in it. The
+                // scan interval is capped (1024 per step), so it can hold several periods of a
+                // fast ring: up, down and up again, and the locator found a later crossing
+                // (RCD flyback, L = 1 mH: a 10-ns clamp turn-on 8.9 ns late, one ring period).
+                // g is monotone on [a, b] if |g_b - g_a| > G2·d² (G2 bounds |g''| over the
+                // piece, from the certificate's |q_k z̈_k|): the bracket stands. Otherwise
+                // halve, earliest piece first (a same-sign piece is skipped only when
+                // certified, a sign change is recursed into) down to a monotone piece; the
+                // bracket's own root stands when it lies in that piece (bit-identical).
+                const auto first_crossing = [&](Real a, Real g_a, Real b, Real g_b) -> Real {
+                    const std::pair<Real, Real> dx0 = drift_exit_.size() > ip ? drift_exit_[ip] : std::pair<Real, Real>{};
+                    const bool ds0 = drift_seen_;
+                    const Real r0 = bracketed(a, b, g_a, g_b, Real{0});
+                    if (Gauge || !dio || !aq_of() || !affine()) return r0;
+                    const auto monotone = [&](Real pa, Real pga, Real pb, Real pgb) {
+                        const Real tau = pa - t0, d = pb - pa;
+                        Real g2 = Real{0};
+                        for (Eigen::Index k = 0; k < scan_aq_.size(); ++k) {
+                            const Real re = cert->lambda[k].real();
+                            g2 += scan_aq_[k] * std::exp(re * tau) * (re > Real{0} ? std::exp(re * d) : Real{1});
+                        }
+                        return std::abs(pgb - pga) > g2 * d * d;
+                    };
+                    if (monotone(a, g_a, b, g_b)) return r0;
+                    struct Piece { Real a, ga, b, gb; int depth; };
+                    std::array<Piece, 48> st{};
+                    int sp = 0, budget = halve_budget;
+                    st[static_cast<std::size_t>(sp++)] = Piece{a, g_a, b, g_b, 0};
+                    while (sp > 0 && budget-- > 0) {
+                        const Piece v = st[static_cast<std::size_t>(--sp)];
+                        const bool change = v.ga * v.gb < Real{0};
+                        if (change ? (v.depth >= 40 || !(v.b - v.a > t_tol) || monotone(v.a, v.ga, v.b, v.gb))
+                                   : (certified(v.a, v.ga, v.b, v.gb) || v.depth >= 40 || !(v.b - v.a > t_tol))) {
+                            if (!change) continue;
+                            if (r0 >= v.a && r0 <= v.b) return r0;
+                            if (drift_exit_.size() > ip) drift_exit_[ip] = dx0;
+                            drift_seen_ = ds0;
+                            return bracketed(v.a, v.b, v.ga, v.gb, Real{0});
+                        }
+                        const Real m = Real{0.5} * (v.a + v.b);
+                        Real gm = g_at(m);
+                        // inside the band a past-threshold read is no crossing (as the halving below)
+                        if (static_cast<Real>(s) * gm < Real{0} && !(std::abs(gm) > bound_at(m, x_tmp_)))
+                            gm = static_cast<Real>(s) * std::abs(gm);
+                        if (gm == Real{0}) gm = static_cast<Real>(s) * std::numeric_limits<Real>::min();
+                        st[static_cast<std::size_t>(sp++)] = Piece{m, gm, v.b, v.gb, v.depth + 1};
+                        st[static_cast<std::size_t>(sp++)] = Piece{v.a, v.ga, m, gm, v.depth + 1};
+                    }
+                    return r0;   // budget spent: as before
+                };
                 if (drift_only && k == scan_from) {
                     // the zero start's interval: only its drift out of the band
                     if (static_cast<Real>(s) * gb < Real{0}) drift_out(true);
                 } else if (ga * gb < Real{0}) {
                     // coming back from past the threshold is no event
                     if (starts_admissible_(p.type, ga) && confirmed())
-                        root = bracketed(ta, tb, ga, gb, Real{0});
+                        root = first_crossing(ta, ga, tb, gb);
                 } else if (gb == Real{0}) {
                     // zero to zero is no crossing (a diode at rest)
                     if (ga != Real{0} && starts_admissible_(p.type, ga) && confirmed())
@@ -2043,7 +2099,7 @@ private:
                     // touching zero inside the band is left (no event, as before)
                     struct Piece { Real a, ga, b, gb; int depth; };
                     std::array<Piece, 48> st{};
-                    int sp = 0, budget = 256;   // halvings per scan interval
+                    int sp = 0, budget = halve_budget;
                     st[static_cast<std::size_t>(sp++)] = Piece{ta, ga, tb, gb, 0};
                     while (sp > 0 && !root && budget-- > 0) {
                         const Piece v = st[static_cast<std::size_t>(--sp)];
@@ -2056,7 +2112,7 @@ private:
                         // past the threshold is a way back: no event, as in the scan)
                         if (gm * v.ga < Real{0} && static_cast<Real>(s) * v.ga > Real{0}
                             && std::abs(gm) > bound_at(m, x_tmp_)) {
-                            root = bracketed(v.a, m, v.ga, gm, Real{0});
+                            root = first_crossing(v.a, v.ga, m, gm);
                             break;
                         }
                         st[static_cast<std::size_t>(sp++)] = Piece{m, gm, v.b, v.gb, v.depth + 1};
