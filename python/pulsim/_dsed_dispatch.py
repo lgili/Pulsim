@@ -615,10 +615,10 @@ def _products(af, sq=True):
 
 
 # the reading cache's bound: products beyond the newest four are dropped once the cache
-# holds more than this many bytes (96 MiB: 30 products of 400 000 intervals); the first
+# holds more than this many bytes (32 MiB: 10 products of 400 000 intervals); the first
 # pass also takes every standard reading's product (each node's and each device's square,
 # each device's power) while they fit in it: one native pass for every further probe
-_QUAD_CACHE_BYTES = 96 << 20
+_QUAD_CACHE_BYTES = 32 << 20   # wave 61c: 96 MiB held a 2e6-row run above the release's peak
 
 
 def _standard_products(res, sq=False):

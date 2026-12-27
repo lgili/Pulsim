@@ -1279,8 +1279,7 @@ py::object interval_means_compute(AdapterT& adapter, const IntervalMeanInputs<Ma
                 // an eigenbasis; the rest (p()², a Padé mode, a failed fit) below
                 std::fill(done.begin(), done.end(), char{0});
                 bool any_gl = false;
-                const bool has_flow = modal.flow(adapter, ta, x0);
-                if (has_flow) {
+                if (modal.flow(adapter, ta, x0)) {
                     xs.resize(x0.size());
                     adapter.exact_advance_state_into(ta, x0, Real{0.5} * h, xs);
                     const pulsim::Vector* xsr[3] = {&x0, &xs, &xe};
@@ -1329,14 +1328,14 @@ py::object interval_means_compute(AdapterT& adapter, const IntervalMeanInputs<Ma
                 for (const Real s1 : cuts) {
                     if (!(s1 > s0)) continue;
                     const auto k = static_cast<std::size_t>(std::ceil((s1 - s0) * om * Real{6} / (Real{2} * std::numbers::pi_v<Real>)));
-                    // wave 61c: a mode without an eigenbasis (within ~1e-4 of critical damping)
-                    // takes 4 panels per piece: one panel per sqrt-2 piece read a free RLC's
+                    // wave 61c: 4 panels per piece (a Pade mode, or a near-critical mode whose
+                    // closed form failed its fit): one panel per sqrt-2 piece read a free RLC's
                     // energy -6.1e-7 at every row length (GL3 error ~ panel^6: /4096)
-                    const std::size_t kk = std::max<std::size_t>(has_flow ? 1 : 4, std::min<std::size_t>(k, 257));
+                    const std::size_t kk = std::max<std::size_t>(4, std::min<std::size_t>(k, 257));
                     for (std::size_t j = 1; j <= kk; ++j) fine.push_back(s0 + (s1 - s0) * static_cast<Real>(j) / static_cast<Real>(kk));
                     s0 = s1;
                 }
-                const bool too_many = fine.size() > (has_flow ? 256u : 1024u);
+                const bool too_many = fine.size() > 1024;
                 s0 = Real{0};
                 for (const Real s1 : fine) {
                     if (too_many) break;
@@ -1386,10 +1385,12 @@ py::object interval_means_compute(AdapterT& adapter, const IntervalMeanInputs<Ma
     const auto w = quad != nullptr ? static_cast<py::ssize_t>(quad->prods.size())
                                     : static_cast<py::ssize_t>(rows.size()) / m;
     py::array_t<double> a0(m), a1(m);
-    py::array_t<double> st(std::vector<py::ssize_t>{m, w});
     std::copy(t0s.begin(), t0s.end(), a0.mutable_data());
     std::copy(t1s.begin(), t1s.end(), a1.mutable_data());
-    std::copy(rows.begin(), rows.end(), st.mutable_data());
+    // the answer owns the rows' buffer (no second copy: 2e6 rows x 6 products = 96 MB)
+    auto* held = new std::vector<double>(std::move(rows));
+    py::capsule own(held, [](void* q) { delete static_cast<std::vector<double>*>(q); });
+    py::array_t<double> st(std::vector<py::ssize_t>{m, w}, held->data(), own);
     py::dict im;
     im["t0"] = std::move(a0);
     im["t1"] = std::move(a1);
