@@ -650,7 +650,9 @@ load turns on for a short window at each source peak, its overdrive the capacito
 per half-cycle (about 1/(R·C) V at 100 V, 50 Hz). At 1 mF / R 3e5 and 1e6 and at 10 mF /
 R 5e3 and 1e4 both integrators take every recharge (61 round-off draws), and the diode
 charge and loss read by `res.integral`, `device_loss_summary` and the in-loop `Recorder`
-(window 20..100 ms) are within 5e-5 of `dsed` (default integrator) and 2e-4 (esdirk43).
+(window 20..100 ms) are within 0.5 % of `dsed` (default integrator: -0.25 / -0.40 / -0.50 %
+at 1 mF, 1e5 / 3e5 / 1e6, from steps under the 1 % trigger that stores a step's mean) and
+2e-4 (esdirk43).
 v_C between recharges against `dsed` (default integrator / esdirk43): 1 mF at 3e5
 0.4 / 14 uV, at 1e6 2.1 / 11 uV; 10 mF at 1e4 115 / 23 uV, at 5e3 101 / 20 uV (at most
 1.2 % of a droop). Remaining, measured 2026-12-27 (100 V, 50 Hz unless marked, against

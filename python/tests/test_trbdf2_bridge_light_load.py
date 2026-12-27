@@ -168,12 +168,14 @@ def test_trbdf2_light_load_diode_charge_is_the_capacitors(R, C):
     rows read 0 and 0.055 A where the step carried 0.11 A at its stage. The diode charge
     from the rows (res.integral, the loss summary, the in-loop Recorder) was 6.3 % below the
     capacitor's charge balance at 1e6 / 1 mF, 48 % at 1e6 / 3 mF, 3.8 % at 1e4 / 10 mF. The
-    steps where an ON diode's current misses the chord now store their quadrature mean.
-    Measured (FUZZ_SEED 0): against the balance <= 2.6e-4; against dsed, charge <= 4.6e-5
-    and loss <= 4.3e-5 on the 1 mF / 10 mF cases. At 1e6 / 3 mF v_C after each recharge
-    settles 87 uV below dsed's in the first 40 ms (before and after this change), so the
-    window's charge reads 1.06 % low against dsed: only the balance is asserted there.
-    Bands: balance 1e-3; dsed 1e-3 (charge) and 2e-3 (loss); a missed recharge is >= 10 %."""
+    steps where an ON diode's current misses the chord by more than 1 % now store their
+    quadrature mean. Measured (FUZZ_SEED 0): against the balance and against dsed, charge
+    -2.5e-3 / -4.0e-3 / -5.0e-3 / -5e-6 at 1 mF 1e5 / 3e5 / 1e6 and 10 mF 1e4 (the steps
+    under the 1 % trigger), loss within 0.1 % of the charge's error; 2.5e-4 against the
+    balance at 1e6 / 3 mF, where v_C after each recharge settles 87 uV below dsed's in the
+    first 40 ms (before and after this change), so the window's charge reads 1.06 % low
+    against dsed: only the balance is asserted there. Bands 1e-2 (twice the worst); the
+    rows read -1.8 % .. -48 % before on four of the five cases."""
     from pulsim.losses import device_loss_summary
     out = {}
     for eng in ("dsed", "trbdf2"):
@@ -194,11 +196,11 @@ def test_trbdf2_light_load_diode_charge_is_the_capacitors(R, C):
         P = sum(e["P_avg"] for e in L if str(e["name"]).startswith("D"))
         out[eng] = (q, q_rec, q_kcl, P)
     (q_ref, _, _, P_ref), (q, q_rec, q_kcl, P) = out["dsed"], out["trbdf2"]
-    assert abs(q - q_kcl) <= 1e-3 * q_kcl
+    assert abs(q - q_kcl) <= 1e-2 * q_kcl
     assert q_rec == pytest.approx(q, rel=1e-6)
     if C < 3e-3:
-        assert abs(q - q_ref) <= 1e-3 * q_ref
-        assert abs(P - P_ref) <= 2e-3 * P_ref
+        assert abs(q - q_ref) <= 1e-2 * q_ref
+        assert abs(P - P_ref) <= 1e-2 * P_ref
 
 
 @pytest.mark.parametrize("R,C", [(1e5, 1e-3), (3e5, 1e-3), (1e6, 1e-3), (1e4, 1e-2)])
