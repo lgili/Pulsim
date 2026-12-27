@@ -948,7 +948,8 @@ def exact_pieces(ex, q, line, affine, y0, y1):
     return out, line, affine | has
 
 
-def _result_from_native(native_res, t_start: float, grid_rows: bool = False):
+def _result_from_native(native_res, t_start: float, grid_rows: bool = False,
+                        called_as: str = "simulate(engine='exact', output_rtol=...)"):
     """The result of a Bridge.11 run (``run_*_native_builder``). ``t_start``:
     the engine ran on its own clock from 0; every time it reports is
     relabelled here (the loss events in the binding, ``t_offset``)."""
@@ -1034,7 +1035,7 @@ def _result_from_native(native_res, t_start: float, grid_rows: bool = False):
                 RuntimeWarning, stacklevel=4)
         if og["n_output_inconsistent"]:
             _emit("output_inconsistent",
-                f"simulate(engine='exact', output_rtol=...): {og['n_output_inconsistent']} output "
+                f"{called_as}: {og['n_output_inconsistent']} output "
                 "rule call(s) met a fast mode whose content did not decay as its own closed form "
                 "says (the eigenbasis's or the propagator's error, not a transient); the step was "
                 "bounded without that part, and the bound with it is those rows' floor there "
@@ -1043,7 +1044,7 @@ def _result_from_native(native_res, t_start: float, grid_rows: bool = False):
                 RuntimeWarning, stacklevel=4)
         if og["n_output_capped"] or og["n_output_unbounded"]:
             _emit("output_cap",
-                f"simulate(engine='exact', output_rtol=...): the output grid's sample cap "
+                f"{called_as}: the output grid's sample cap "
                 f"bit in {og['n_output_capped']} interval(s) and {og['n_output_unbounded']} "
                 "step(s) had no diagonalising basis to bound: linear interpolation between "
                 "those samples is NOT within output_rtol (diagnostics['output_grid']), and "
@@ -1937,7 +1938,10 @@ def run_dsed_from_builder(
             _rec.exact_closed_form(native_res["recorder_closed_form"])
     res = _result_from_native(
         native_res, 0.0 if resume_from is not None else opts.t_start,
-        grid_rows=opts.integrator != "bdf2")
+        grid_rows=opts.integrator != "bdf2",
+        # name what the user passed: the default rule runs without either option
+        called_as=("simulate(engine='dsed', output_rtol=...)" if output_rtol_explicit
+                   else "simulate(engine='dsed' without dt / dt_out)"))
     if output_rtol and getattr(res, "_interval_sq_fn", None) is not None:
         res._sq_nogrid = True   # wave 60: averages of i() / v() keep their pass (record_result)
     if "final_snapshot" in native_res and (

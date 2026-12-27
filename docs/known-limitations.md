@@ -1422,8 +1422,6 @@ finds the turn-ons of a `dt=1e-9` run, also when each part value is changed by o
   `dt=1e-9` run, as before: two DCM boosts at 4 and 20 times are refused ("D is
   chattering"; they run with `dt=1e-9`), and a DCM flyback with coupling 0.9999 at 20
   times finds a turn-on 6.3 ns late at 182.5 us.
-- The sample-cap warning of such a run still names `engine='exact', output_rtol=...` when
-  the user passed neither.
 
 Compare the event count of a long `dsed` run with a `dt` run when a diode conducts in
 short blips on a fast ring. Measured 2026-12-27.
@@ -1435,12 +1433,6 @@ grid and reads losses, averages and RMS values from the exact flow between rows 
 flyback, buck, synchronous buck and three-phase inverter references: device losses within
 7e-4 with `dt`, 6.6e-7 with `dt_out`). What is still off:
 
-- Diodes with a forward drop on a `dt_out` grid: `device_loss_summary` reads `P_avg`
-  wrong for the devices that share a collapsed transient, even negative (a synchronous
-  buck at `dt_out=1e-6`: low-side diode -0.0010 W for 0.0342 W, high-side diode
-  -0.0060 W, low-side switch 0.0472 W for 0.0078 W). `res.avg("p(D)")` reads it right
-  (0.03419 W). `i_rms` is within 2e-4. (Measured 2026-12-21; a second synchronous buck and
-  a diode bridge read exact on 2026-12-27, this circuit was not re-run.)
 - A probe that is an expression of several readings (`"v(a)*i(b)"`) keeps the row
   reading (1.9e-4 off on a ring).
 - Branch-form circuits (`form: branch`) keep the old collapse with `dt` /

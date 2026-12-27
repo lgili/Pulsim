@@ -145,7 +145,20 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   turn-off moved 1.386 ns between `t_end` = 50 us and 100 us (now 3e-18 s), and with a
   100 pF parasitic the 100 us run was refused ("the event settle chose a wrong mode") and
   now runs with the events of the `dt=1e-9` run. The 104 runnable benchmark references
-  are unchanged in states and events.
+  are unchanged in states and events. A ring that only approaches a threshold costs no
+  extra search: the scan bounds the ring by its own amplitude once its share is taken out
+  of the interval's ends (an undamped 63 ps ring 1 uV or 10 mV under a clamp, 200 us:
+  0.04 s, no event; 3.6 s / 4.7 s before this fix, 31 s / 27 s with its first draft).
+- `device_loss_summary` (`dsed`, `dt_out`): a collapse record's cause was read between the
+  record's row and the row before it, up to `dt_out` back, so a diode that turned on in that
+  span (a dead-time turn-on) took the cause and the negative rest of the record's energy.
+  It is now read across the event (the row and its right limit). Synchronous buck, diodes
+  with `V_f` = 0.7 V, 100-200 us: low-side diode -0.00104 W (`dt_out=1e-7`), high-side
+  diode -0.00597 W and low-side switch 0.04725 W (`dt_out=1e-6`) -> 0.03419 / 0.03351 /
+  0.00776 W, as the run without a grid and `dt=1e-9`.
+- `engine="dsed"`: the output rule's sample-cap and inconsistent-mode warnings name what
+  the user passed (`engine='dsed'` without `dt` / `dt_out`, or `output_rtol=...`), as the
+  row-budget warning does; they named `engine='exact', output_rtol=...` on every run.
 
 ### Fixed (wave 45, variable step)
 
