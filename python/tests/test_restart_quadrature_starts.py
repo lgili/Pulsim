@@ -309,11 +309,11 @@ def test_thermal_conduction_power_takes_the_starts(case):
     assert abs(charge(_hidden(r)) - q_loop) > 10 * bound
 
 
-def test_held_pieces_in_one_mode_are_folded_into_their_start():
-    """A restart step whose pieces (held rows) all run in the mode of the line before them
-    stores no held row: the pieces are folded into that line's start (fold_held_lines), so
-    the readings equal the in-loop record on every window, the whole run included (1e-9, as
-    above). Before, the held rows were stored and the readers skipped them, starting the
+def test_sub_step_pieces_are_rows_with_their_own_starts():
+    """A restart step's sub-step pieces (held rows) are stored as inner-event rows (solved
+    states) and their quadrature starts as ordinary (not held) entries, so the readings
+    equal the in-loop record on every window, the whole run included (1e-9, as above).
+    Before, the held rows were stored as held and the readers skipped them, starting the
     line at the event's pre-dump right limit: this boost (D1 closing onto Cs = 100 nF, one
     such step at 2.67 ms) read the whole run 1.1e-7 C off the in-loop record (measured
     2026-12-27; a bound of h*2*max|i| = 1.7e-5 C held it). Mixed-mode steps (stage 1 held,

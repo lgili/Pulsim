@@ -627,7 +627,7 @@ def test_snubber_100nF_diode_charge_converges_with_dt(div):
     (D1 at 0.7 V, 700 A) over the whole dump: +1.1e-7 C on such a turn-on, more of them as
     dt shrinks (+1.27e-4 at T/1600, +2.52e-4 at T/3200 before; the in-loop recorder, which
     takes the pieces, read -6.7e-4 = minus the records' charge, i.e. exact). The pieces are
-    now folded into that start (fold_held_lines)."""
+    now rows of the result (inner events) with their own quadrature starts."""
     b, pwm, T = _snubbed_boost(0.7, 100e-9)
     r = _run(b, 3e-3, "pwl", dt=T / div, switch_fn=pwm)
     q_ref = _snubber_charge_oracle(0.7, 100e-9)

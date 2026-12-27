@@ -7495,7 +7495,7 @@ inline SimulationResult run_transient(
             }
             if (inner && j >= lines.cap) return;
             if (inner) {   // the event's right limit (state value)
-                lines.held[j] = false;
+                lines.held[j] = lines.piece[j] = false;
                 lines.rl_right_jump[j] = ip_jump;
                 lines.rl_right_ok[j] = lines.rl_ok && !rl_unpub;
                 lines.rl_left_right[j] = lines.rl_left;
@@ -7602,6 +7602,7 @@ inline SimulationResult run_transient(
                 lines.right_ok[q] = true;
                 if (lt_newton) [[unlikely]] lines.p_right_ok[q] = false;
                 lines.held[q] = true;   // quadrature only: no inner event
+                lines.piece[q] = false;
                 lines.n = q + 1;
             }
             if (caps) {
@@ -7876,7 +7877,8 @@ inline SimulationResult run_transient(
                     lined(lined, rei, ta, hk, k == 0 ? loc : kGamma * hk, k == 0 && ev);
                     rs_sub.inner = false;
                     // a sub-step's start is quadrature only, no event row
-                    if (k > 0 && j0 < lines.n && j0 < lines.cap && lines.t[j0] == ta) lines.held[j0] = true;
+                    if (k > 0 && j0 < lines.n && j0 < lines.cap && lines.t[j0] == ta)
+                        lines.held[j0] = lines.piece[j0] = true;
                     if (!last) commit_backward_euler(be_commit_h);
                     ta += hk;
                 }
@@ -9555,13 +9557,19 @@ inline SimulationResult run_transient(
                 }
                 put_mask(lines.rl_m_start, result.right_limit_switch_bits);
             }
+            // a sub-stepped interval's pieces are rows too (solved states at their
+            // times; continuous there): the readers took one line over the whole
+            // interval, so a product (i², v·i) of a snubber dump read 58 % low
             for (Size j = 0; j < lines.n; ++j) {
-                if (lines.held[j]) continue;
+                if (lines.held[j] && !lines.piece[j]) continue;
                 result.inner_event_after.push_back(before);
                 result.inner_event_times.push_back(lines.t[j]);
                 put_x(lines.left[j], result.inner_event_left);
                 put_mask(lines.m_left[j], result.inner_event_left_bits);
-                if (lines.rl_right_ok[j]) {
+                if (lines.piece[j] && !lines.rl_right_ok[j]) {
+                    put_x(lines.left[j], result.inner_event_right);
+                    put_mask(lines.m_left[j], result.inner_event_right_bits);
+                } else if (lines.rl_right_ok[j]) {
                     put_x(lines.rl_right[j], result.inner_event_right);
                     put_mask(lines.rl_m_right[j], result.inner_event_right_bits);
                 } else {
@@ -9590,29 +9598,20 @@ inline SimulationResult run_transient(
             // no quadrature start: the line starts at x_prev, the stored sample
             // (row 0's recorded bits are its re-decided mode; x_prev is the
             // start vector, in the given one)
-            // a run of held rows in its start's mode is folded into that start
-            // (fold_held_lines: the readers keep one start per stored interval);
-            // not with a Newton law, which the readers evaluate AT the start
-            // (a Shockley diode read 7.14 C for 1.1e-5 C at a folded start)
-            const bool fold = !nl_refresh_effective;
-            const Real t_end_q = result.times[before + 1];
-            Vector xf;
-            Size j = fold && lines.start ? fold_held_lines(lines, result.times[before], lines.x_start, lines.m_start,
-                                                   0, t_end_q, x, stamped_mask, xf)
-                                 : 0;
-            put_q(result.times[before], j > 0 ? xf : lines.start ? lines.x_start : x_prev,
+            put_q(result.times[before], lines.start ? lines.x_start : x_prev,
                   lines.start ? &lines.m_start
                               : before == 0 && row0_redecided ? &given_mask : nullptr,
                   false);
-            for (; j < lines.n; ++j) {
+            // a sub-step piece is a row (inner event above): not held for the readers,
+            // unless a Newton law is in the run: the readers evaluate it AT a start, and a
+            // piece's start is a stage combination (a Shockley freewheel diode read
+            // 0.279 C for 1.1e-5 C); held, its row's line runs on solved states
+            const bool piece_q = !nl_refresh_effective;
+            for (Size j = 0; j < lines.n; ++j) {
                 const bool r = lines.right_ok[j];
-                const Vector& xs = r ? lines.right[j] : lines.left[j];
-                const auto& ms = r ? lines.m_right[j] : lines.m_left[j];
-                const Size je = lines.held[j] || !fold ? j + 1
-                                              : fold_held_lines(lines, lines.t[j], xs, ms, j + 1, t_end_q, x,
-                                                                stamped_mask, xf);
-                put_q(lines.t[j], je > j + 1 ? xf : xs, &ms, lines.held[j]);
-                j = je - 1;
+                put_q(lines.t[j], r ? lines.right[j] : lines.left[j],
+                      r ? &lines.m_right[j] : &lines.m_left[j],
+                      lines.held[j] && !(lines.piece[j] && piece_q));
             }
         };
         // F-4-4: a step taken on lines to the in-loop recorder line by line
@@ -9659,7 +9658,7 @@ inline SimulationResult run_transient(
             const Real* ca = s_rl ? cap(lines.rl_c_start) : nullptr;
             const Real* sa = s_rl ? cap(lines.rl_s_start) : nullptr;
             for (Size j = 0; j < lines.n; ++j) {
-                if (lines.held[j]) continue;
+                if (lines.held[j] && !lines.piece[j]) continue;
                 hooks->line(ta, *xa, *ma, lines.t[j], lines.left[j], lines.m_left[j], ca,
                             cap(lines.c_left[j]), sa, cap(lines.s_left[j]));
                 ta = lines.t[j];
