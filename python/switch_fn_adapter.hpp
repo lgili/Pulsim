@@ -215,6 +215,7 @@ inline pybind11::dict trbdf2_stats_dict(const pulsim::solver::TrBdf2Stats& st) {
     d["n_diode_events"] = st.n_diode_events;
     d["n_solves"]       = st.n_solves;
     d["n_chatter_breaks"] = st.n_chatter_breaks;
+    d["n_hidden_windows"] = st.n_hidden_windows;
     d["n_forced_accepts"] = st.n_forced_accepts;
     d["n_ctrl_ticks"]     = st.n_ctrl_ticks;
     d["control_tick_counts"] = st.ctrl_tick_counts;

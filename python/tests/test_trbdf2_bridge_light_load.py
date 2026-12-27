@@ -143,3 +143,26 @@ def test_esdirk43_light_load_diode_charge_and_loss(R):
     assert abs(q - q_ref) <= 1.5e-4 * q_ref
     assert abs(q_avg - q_ref) <= 1.5e-4 * q_ref
     assert abs(P - P_ref) <= 2e-4 * P_ref
+
+
+@pytest.mark.parametrize("R,C", [(1e5, 1e-3), (3e5, 1e-3), (1e6, 1e-3), (1e4, 1e-2)])
+def test_trbdf2_jumped_forward_window_is_retaken(R, C):
+    """trbdf2 (default integrator) at light load: a 100 us step jumped the pair's forward
+    window (52 us wide at R 3e5 / 1 mF) with all three of its points reverse; the recharge
+    was missed and v_C ran one droop low. Measured before the fix: 8 / 5 / 7 of 10
+    recharges at 3e5, 1e6 (1 mF) and 1e4 (10 mF); ripple 6.56 mV against dsed's 3.28 mV at
+    3e5. The step whose points' parabola peaks forward is retaken to end at the peak. Bands:
+    the count is exact; ripple within 1 % of dsed (a missed recharge doubles it)."""
+    def ripple(r):
+        t = np.asarray(r.times)
+        vc = (np.asarray(r.v("p")) - np.asarray(r.v("n")))[t >= 0.02]
+        return float(vc.max() - vc.min())
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        ref = p.simulate(_bridge(R, C), t_end=0.1, engine="dsed")
+        res = p.simulate(_bridge(R, C), t_end=0.1, engine="trbdf2")
+    on_ref, _ = _run(R, C, engine="dsed")
+    on, _ = _run(R, C, engine="trbdf2")
+    assert on_ref == 10
+    assert on == on_ref
+    assert abs(ripple(res) - ripple(ref)) <= 1e-2 * ripple(ref)
