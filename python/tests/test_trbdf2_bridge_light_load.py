@@ -168,7 +168,11 @@ def test_trbdf2_jumped_forward_window_is_retaken(R, C):
     was missed and v_C ran one droop low. Measured before the fix: 8 / 5 / 7 of 10
     recharges at 3e5, 1e6 (1 mF) and 1e4 (10 mF); ripple 6.56 mV against dsed's 3.28 mV at
     3e5. The step whose points' parabola peaks forward is retaken to end at the peak. Bands:
-    the count is exact; ripple within 1 % of dsed (a missed recharge doubles it)."""
+    the count is exact; ripple within 1 % of dsed (a missed recharge doubles it). Measured
+    after the fix (nominal draw, trbdf2 / dsed, mV): 9.8144 / 9.8144, 3.2784 / 3.2784,
+    0.9854 / 0.9854, 9.8152 / 9.8126 (0.03 %); passed on FUZZ_SEED 0..60. The ripple is the
+    stored samples' max - min (the peak sits at a located turn-off, the trough just before a
+    located turn-on, so both are landed rows)."""
     def ripple(r):
         t = np.asarray(r.times)
         vc = (np.asarray(r.v("p")) - np.asarray(r.v("n")))[t >= 0.02]
