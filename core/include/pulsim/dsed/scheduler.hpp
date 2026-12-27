@@ -2037,7 +2037,8 @@ private:
                     const std::pair<Real, Real> dx0 = drift_exit_.size() > ip ? drift_exit_[ip] : std::pair<Real, Real>{};
                     const bool ds0 = drift_seen_;
                     const Real r0 = bracketed(a, b, g_a, g_b, Real{0});
-                    if (Gauge || !dio || !aq_of() || !affine()) return r0;
+                    // an uncapped interval spans one scan step (an eighth of the fastest period)
+                    if (Gauge || !dio || halve_budget == 256 || !aq_of() || !affine()) return r0;
                     const auto monotone = [&](Real pa, Real pga, Real pb, Real pgb) {
                         const Real tau = pa - t0, d = pb - pa;
                         Real g2 = Real{0};
