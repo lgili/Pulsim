@@ -129,6 +129,7 @@ public:
         // to the instantaneous state alone (node_pair_voltage_scale).
         Eigen::MatrixXcd forced_z;
         bool exact_built = false;       // lazy — see item 4 note
+        mutable Eigen::MatrixXcd quad_P;   // [R, R_osc]·V (exact_modal_flow), on first use
         std::vector<Real> state_mass;   // C or L per state (energy scale)
         // add-exact-propagator-strategy D14: one reduced column per
         // piecewise-linear source (b_projection of its −1 stamp); the
@@ -587,7 +588,7 @@ public:
 
     /// Whether the current mask has a tier-1 (eigenbasis) exact step.
     [[nodiscard]] bool has_tier1_step() const {
-        return has_exact_step() && current_entry_->exact.tier == 1;
+        return has_exact_step() && current_entry_->exact.basis;
     }
     /// Whether any switch or diode is in branch form.
     [[nodiscard]] bool any_branch_form() const {
@@ -969,7 +970,7 @@ public:
         const auto n = x.size();
         const auto ka = static_cast<Index>(le.aug_omegas.size());
         const Index N = n + 2 * ka;
-        if (!e.valid || e.tier != 1 || e.V_re.rows() != N) return nullptr;
+        if (!e.valid || !e.scan_basis || e.V_re.rows() != N) return nullptr;
         if (ka == 0) {
             e.z_re.noalias() = e.Vinv_re * x;
             e.z_im.noalias() = e.Vinv_im * x;
@@ -1016,9 +1017,11 @@ public:
             e.z_re.noalias() = e.Vinv_re * c1;
             e.z_im.noalias() = e.Vinv_im * c1;
             for (Index k = 0; k < N; ++k) zdd[k] += std::complex<Real>{e.z_re[k], e.z_im[k]};
-            return &e;
+        } else {
+            for (Index k = 0; k < N; ++k) zdd[k] *= e.lambda[k];
         }
-        for (Index k = 0; k < N; ++k) zdd[k] *= e.lambda[k];
+        // pairs read by the scan only (kScanPairBound): their curvature bound with its margin
+        if (e.scan_defect > Real{0}) zdd *= Real{1} + e.kappa * e.scan_defect;
         return &e;
     }
 
@@ -1055,6 +1058,61 @@ public:
         return l.size() ? l.imag().cwiseAbs().maxCoeff() : Real{0};
     }
 
+    /// wave 60: the current mode's flow from (t, x) in its eigenbasis, for closed-form
+    /// interval means of products (python/dsed_bindings.cpp, interval_sq): the modal
+    /// coordinates z(s) of the augmented state solve z' = Λz + w0 + w1·s from z0, and
+    /// the recovered vector is Re(P·z(s)) + an affine share of the sources (the caller
+    /// fits that share at the interval's ends). P = [R, R_osc]·V, built per mode on
+    /// first use. False (nothing written) without a tier-1 basis or with a gauge island
+    /// (its centring is not linear).
+    bool exact_modal_flow(Real t, const Vector& x, Eigen::VectorXcd& z0, Eigen::VectorXcd& w0,
+                          Eigen::VectorXcd& w1, const Eigen::VectorXcd*& lam,
+                          const Eigen::MatrixXcd*& P) const {
+        ensure_current_resolved_();
+        ensure_exact_built_(*current_entry_);
+        const LTIEntry& e = *current_entry_;
+        const auto n = x.size();
+        const auto k = static_cast<Index>(e.aug_omegas.size());
+        const auto m = e.recover_from_state.rows();
+        if (!e.exact.valid || !e.exact.basis || !e.gauges.empty()
+            || e.recover_from_state.cols() != n || e.exact.V_re.cols() != n + 2 * k
+            || (k > 0 && (e.recover_osc.rows() != m || e.recover_osc.cols() != 2 * k)))
+            return false;
+        if (e.quad_P.rows() != m || e.quad_P.cols() != n + 2 * k) {
+            DenseMatrix O = DenseMatrix::Zero(m, n + 2 * k);
+            O.leftCols(n) = e.recover_from_state;
+            if (k > 0) O.rightCols(2 * k) = e.recover_osc;
+            e.quad_P.resize(m, n + 2 * k);
+            e.quad_P.real() = O * e.exact.V_re;
+            e.quad_P.imag() = O * e.exact.V_im;
+        }
+        const bool affine_step = fill_affine_(e, t, n, k);
+        Vector xa(n + 2 * k);
+        xa.head(n) = x;
+        for (Index j = 0; j < k; ++j) {
+            const Real w = e.aug_omegas[static_cast<Size>(j)];
+            xa[n + 2 * j] = std::sin(w * t);
+            xa[n + 2 * j + 1] = std::cos(w * t);
+        }
+        const auto cx = [&](const Vector& v) {
+            Eigen::VectorXcd o(v.size());
+            o.real() = e.exact.Vinv_re * v;
+            o.imag() = e.exact.Vinv_im * v;
+            return o;
+        };
+        z0 = cx(xa);
+        w0 = e.exact.w;
+        if (affine_step) {
+            w0 += cx(pwl_c0_);
+            w1 = cx(pwl_c1_);
+        } else {
+            w1 = Eigen::VectorXcd::Zero(n + 2 * k);
+        }
+        lam = &e.exact.lambda;
+        P = &e.quad_P;
+        return true;
+    }
+
     /// The output-grid rule's step from (t, x) (exact_chord_step) on the
     /// augmented state: `tol` per circuit state, `rtol` for each oscillator
     /// state (amplitude 1: a sine source's own chord). h when the mode has no
@@ -1083,7 +1141,7 @@ public:
         // + the piecewise-linear sources' share (linear in τ: no chord error), so its chord
         // error is O·(the augmented state's), O = [R, R_osc], bounded in the same modal form
         if (w.ty.size() == e.recover_from_state.rows() && w.ty.size() > 0 && e.exact.valid
-            && e.exact.tier == 1) {
+            && e.exact.basis) {
             if (e.exact.chord_P_re.rows() != n + 2 * k + w.ty.size()) {
                 const auto m = w.ty.size();
                 DenseMatrix O = DenseMatrix::Zero(n + 2 * k + m, n + 2 * k);

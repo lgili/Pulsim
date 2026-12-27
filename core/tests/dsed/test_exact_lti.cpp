@@ -678,6 +678,35 @@ TEST_CASE("Exact: a degenerate-cluster bridge mode to a 60-digit exponential",
     REQUIRE(est >= Real{0.5} * err);   // an estimate (1.3-10x above on probes), not a bound
 }
 
+TEST_CASE("Exact: tier 2's check is not refused by the rounding of its own one-third step",
+          "[v2][dsed][exact_lti][pade]") {
+    // the RCD-clamped flyback's off mode (k = 0.9999, energy coordinates, one 1-ulp draw of
+    // its R / C values): e^{Mh} is 2.9e-12 off the 60-digit exponential, but (e^{Mh/3})^3
+    // read 3.4e-10 off it (e^{Mh/3} itself 1.1e-10 off: a non-dyadic h/3), so the check
+    // refused the mode on 15 of 61 draws; a real miss reads >= 1e-10 in err below
+    DenseMatrix A(5, 5);
+    Vector b(5);
+    A << -199.99999999999972, 3.162277660168374, 0.0, 31622776.601683766, 0.0, 3.1622776601683737, -50000.09999999988, 0.0, 0.0, 0.0, 0.0, 0.0, -2127.659574468573, 0.0, 14586.49914978947, -158121789098.0312, -0.0, 72928848.94189216, -0.0, 49997.49987504353, 158105976919.12137, -0.0, -72936142.55614777, -0.0, -50002.50012505603;
+    b << 0.015178932768808212, -0.0004800000000075573, 0.0, 24001200.0600269, -23998799.9400209;
+    DenseMatrix ref(6, 6);
+    ref << 0.6353439988126838, -6.299036673954277e-10, 0.00015360248101157492, -0.006284721904110129, 6.643927703559269e-05, 5.535089227431158e-05,
+        -6.299036673954276e-10, 0.6065300531822777, 1.1300634339470073e-08, 9.053437270848582e-10, 9.06010776647921e-10, 9.561216012143316e-14,
+        0.00015360248101157494, 1.1300634339470077e-08, 0.9684784524392575, 0.14379424602399618, 0.14380569730954879, -2.338424331589779e-08,
+        31.75736055414942, 2.8823865463196714e-09, -0.014647153249550845, 0.6353439590646123, -9.970304196681444e-06, -0.004820428232627467,
+        -31.754251257371042, -3.788109084313884e-09, -0.12916000877546996, 0.3539767900287695, 0.9893661216138334, 0.004819956279620406,
+        0.0, 0.0, 0.0, 0.0, 0.0, 1.0;
+    const Real h = 1e-5;
+    DenseMatrix M = DenseMatrix::Zero(6, 6);
+    M.topLeftCorner(5, 5) = A;
+    M.topRightCorner(5, 1) = b;
+    const Real err = (expm_aug(M * h) - ref).norm() / std::max(1.0, ref.norm());
+    const Real est = pade_defect(A, b, h);
+    INFO("err " << err << " est " << est);
+    REQUIRE(err <= 1e-10);
+    REQUIRE(est <= kExactTierBound);
+    REQUIRE(est >= Real{0.5} * err);   // still an estimate of err, not below it
+}
+
 namespace {
 // max over τ ∈ [0, δ] (fine grid) of |x_j(τ) − chord_j(τ)| / tol_j
 Real chord_ratio(const ExactLTI& e, const Vector& x, const Vector& b, Real d, const Vector& tol) {
