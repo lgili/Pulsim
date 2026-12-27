@@ -1024,10 +1024,11 @@ def _result_from_native(native_res, t_start: float, grid_rows: bool = False):
             native_res, ncol, float(t_start))
         if og["output_budget_t"] is not None:
             _emit("output_budget",
-                f"simulate(engine='exact', output_rtol=...): the run's output sample budget "
-                f"ran out at t = {og['output_budget_t']:.6g} s; from there the samples are the "
-                "default grid and linear interpolation between them is NOT within output_rtol "
-                "(diagnostics['output_grid']['output_budget_t']). Raise output_rtol, or pass dt.",
+                f"simulate(engine='dsed' without dt / dt_out): the run's stored-row budget "
+                f"({OUTPUT_BUDGET:,} rows) ran out at t = {og['output_budget_t']:.6g} s; from there "
+                "the rows are the default grid and linear interpolation between them is NOT "
+                "within output_rtol (diagnostics['output_grid']['output_budget_t']). Pass dt_out "
+                "for a fixed output step (same trajectory), or raise output_rtol, or shorten the run.",
                 RuntimeWarning, stacklevel=4)
         if og["n_output_inconsistent"]:
             _emit("output_inconsistent",
