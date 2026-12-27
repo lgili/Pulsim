@@ -6,6 +6,20 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed (wave 65, exact engine readings on many rows)
+
+- `engine="dsed"`: `res.avg` / `res.rms` / `res.integral` on a result with many rows keep
+  the exact products of every standard reading from the first reading's pass (up to
+  256 MiB; the 32 MiB bound held 7 of 27 at 599,000 rows, so 7 of 12 probes paid a full
+  pass of ~6 s each), read only the row intervals their window overlaps, and copy less.
+  Half-bridge LLC battery case (598,689 rows): 12 probes 48 s -> 15 s, memory in use
+  while reading 757 -> 705 MB (197 MB after the run). RCD flyback at the 2,000,000-row
+  budget: five readings 42 s -> 30 s, process peak 2.7 -> 1.9 GB. Every value unchanged
+  (12 + 1841 readings on 7 circuits within 3.6e-16).
+- `SimulationResult.interval_means` returns read-only views over the result, like
+  `states` and `times` (each read copied every mean row: 65 MB at 599,000 rows). Call
+  `.copy()` on an array to modify it.
+
 ### Fixed (waves 46 to 52, exact engine)
 
 - `engine="dsed"` splits the energy of a collapsed current cut (an inductor current forced

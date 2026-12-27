@@ -283,7 +283,7 @@ def test_many_rows_keep_the_standard_products(monkeypatch):
         r.rms(f"i({nm})")
     assert len(calls) == 1
     ref = weakref.ref(r)
-    del r, fn0, counted
+    del r
     gc.collect()
     assert ref() is None
 
