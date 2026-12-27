@@ -135,17 +135,6 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   of a third of its length, and took the rounding of the shorter exponential (1.1e-10) for
   the step's own error (2.4e-12 against a 60-digit exponential). Near the limit the check
   takes the smallest of three independent splits (h/3, h/5, h/7).
-- `engine="dsed"` without `dt` could find a diode turn-on one fast-ring period late, or
-  lose it, when a step was long against the fastest ring: one interval of the event scan
-  then holds several ring periods, and the first crossing was not the one returned. Such
-  an interval is now halved, earliest half first, until one crossing is left. RCD flyback
-  (coupling 0.9999, 1 mH): a clamp turn-on 8.9 ns late at 72.006 us -> exact; a flyback
-  with a 9 ns ring at 20 times its length: 2.8 ns late -> exact. The run's length no
-  longer changes the trajectory before `t_end`: on an LC-clamped switch node a diode
-  turn-off moved 1.386 ns between `t_end` = 50 us and 100 us (now 3e-18 s), and with a
-  100 pF parasitic the 100 us run was refused ("the event settle chose a wrong mode") and
-  now runs with the events of the `dt=1e-9` run. The 104 runnable benchmark references
-  are unchanged in states and events.
 
 ### Fixed (wave 45, variable step)
 

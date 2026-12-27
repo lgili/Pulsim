@@ -1418,10 +1418,13 @@ finds the turn-ons of a `dt=1e-9` run, also when each part value is changed by o
   `output_rtol`. The run takes 12.5 s for 3.1 s, reading 12 probes 51 s for 0.33 s, and
   the peak memory is 1438 MB for 189 MB. Pass `dt_out`, or a larger `output_rtol`, when
   the rings do not matter.
-- Of 23 circuits run at 1, 4 and 20 times their length, 5 runs still differ from the
-  `dt=1e-9` run, as before: two DCM boosts at 4 and 20 times are refused ("D is
-  chattering"; they run with `dt=1e-9`), and a DCM flyback with coupling 0.9999 at 20
-  times finds a turn-on 6.3 ns late at 182.5 us.
+- A step that is long against the fastest ring can still find a diode turn-on one ring
+  period late: the same flyback with a 1 mH magnetizing inductance finds a clamp turn-on
+  8.9 ns late at 72.006 us (cure measured, not landed yet: its search cost up to 8.5 times
+  the run time on a ring that stays just under a diode's threshold).
+- The run's length can change the trajectory before `t_end`: on an LC-clamped switch node
+  a diode turn-off moved 1.4 ns between a 50 us and a 100 us run, and with a 100 pF
+  parasitic the 100 us run is refused ("the event settle chose a wrong mode").
 - The sample-cap warning of such a run still names `engine='exact', output_rtol=...` when
   the user passed neither.
 
