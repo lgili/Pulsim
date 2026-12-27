@@ -38,7 +38,7 @@ def _rcd(k):
     return b, 1e-5, 0.4
 
 
-def _lc_clamp():
+def _lc_clamp(cs=1e-12):
     """A lightly damped LC tank on a switch node (1 nH + 1 pF parasitic) clamped by a diode."""
     b = p.CircuitBuilder()
     b.add_voltage_source("Vin", "vin", "gnd", 48.0)
@@ -47,10 +47,45 @@ def _lc_clamp():
     b.add_capacitor("Cr", "sw", "gnd", 10e-9)
     b.add_resistor("Rp", "sw", "gnd", 1e6)
     b.add_inductor("Lk", "sw", "sx", 1e-9)
+    b.add_capacitor("Cs", "sx", "gnd", cs)
+    b.add_diode("Dc", "sw", "cl", 1e3, 1e-9, V_th=0.7)
+    b.add_capacitor("Cc", "cl", "gnd", 1e-6)
+    b.add_resistor("Rc", "cl", "gnd", 1e3)
+    return b, 2e-5, 0.3
+
+
+def _rcd_slow():
+    """RCD flyback with L = 1 mH (ring 0.63 us) and a 9-ns Coss ring under it."""
+    b = p.CircuitBuilder()
+    b.add_voltage_source("Vin", "vin", "gnd", 48.0)
+    b.add_transformer("T", "vin", "sw", "sg", "sp", L_p=1e-3, L_s=1e-3, k=0.9999)
+    b.add_switch("Q", "sw", "gnd", 1e2, 1e-9)
+    b.add_capacitor("Coss", "sw", "gnd", 10e-12)
+    b.add_diode("Dc", "sw", "cl", 1e3, 1e-9, V_th=0.7)
+    b.add_capacitor("Cc", "cl", "vin", 10e-9)
+    b.add_resistor("Rc", "cl", "vin", 2e3)
+    b.add_diode("D2", "sp", "vo", 1e3, 1e-9, V_th=0.7)
+    b.add_capacitor("Co", "vo", "sg", 47e-6)
+    b.add_resistor("RL", "vo", "sg", 10.0)
+    b.add_resistor("Rt", "sg", "gnd", 1e6)
+    return b, 2e-5, 0.4
+
+
+def _slow_fast():
+    """A 6-us LC swing grazing a clamp under a 0.2-ns parasitic ring (1 nH, 1 pF)."""
+    b = p.CircuitBuilder()
+    b.add_voltage_source("Vin", "vin", "gnd", 48.0)
+    b.add_inductor("L", "vin", "sw", 100e-6)
+    b.add_switch("Q", "sw", "gnd", 1e2, 1e-9)
+    b.add_capacitor("Cr", "sw", "gnd", 10e-9)
+    b.add_resistor("Rp", "sw", "gnd", 1e6)
+    b.add_inductor("Lk", "sw", "sx", 1e-9)
     b.add_capacitor("Cs", "sx", "gnd", 1e-12)
     b.add_diode("Dc", "sw", "cl", 1e3, 1e-9, V_th=0.7)
     b.add_capacitor("Cc", "cl", "gnd", 1e-6)
     b.add_resistor("Rc", "cl", "gnd", 1e3)
+    b.add_resistor("Rbig", "cl", "big", 1e3)
+    b.add_capacitor("Cbig", "big", "gnd", 1.0)
     return b, 2e-5, 0.3
 
 
@@ -123,3 +158,36 @@ def test_lc_clamp_events_do_not_depend_on_which_side_of_the_tier_switch():
     long_ = _run(_lc_clamp, 1e-4)
     _assert_same(short, long_, 2e-5)
     _assert_same(mid, long_, 4e-5)
+
+
+# A step without dt spans up to 10 us; its event scan is capped at 1024 intervals, so one
+# interval (9.8 ns) can hold several periods of a fast ring. Two readers lost the first
+# crossing there: a sign change bracketed several roots (the locator found a later one), and
+# a grazing dip under a 0.2-ns ring ran out of halvings. Each case: the no-grid run gives
+# the events of the dt = 1e-9 run (dt = 2.5e-10 and trbdf2 at rtol 1e-8 agree with it).
+
+
+def test_rcd_slow_ring_turn_on_is_the_first_crossing():
+    # the release took the clamp turn-on at 72.0062 us 8.9 ns late (one Coss ring period),
+    # once t_end reached the 80 us gate edge (the step from 69.9 us then spans 10 us)
+    coarse = _run(_rcd_slow, 8e-5)
+    fine = _run(_rcd_slow, 8e-5, dt=1e-9)
+    _assert_same(coarse, fine, 8e-5)
+
+
+def test_grazing_dip_under_a_fast_ring_is_read():
+    # a 2.3e-5 V approach to the clamp with a 0.2 ns ring on it: 6.5 ns late at 49.71 us
+    coarse = _run(_slow_fast, 6e-5)
+    fine = _run(_slow_fast, 6e-5, dt=1e-9)
+    _assert_same(coarse, fine, 6e-5)
+
+
+def test_lc_clamp_run_length_does_not_move_the_events():
+    # 1 pF: a turn-off at 49.44 us moved 1.386 ns between t_end = 50 us and 100 us
+    _assert_same(_run(_lc_clamp, 5e-5), _run(_lc_clamp, 1e-4), 5e-5)
+    # 100 pF (2-ns ring): the 100 us run missed the re-turn-on 1.09 ns after the turn-off at
+    # 48.847 us and was refused ("the event settle chose a wrong mode"); 50 us ran
+    lc100 = lambda: _lc_clamp(1e-10)  # noqa: E731
+    long_ = _run(lc100, 1e-4)
+    _assert_same(_run(lc100, 5e-5), long_, 5e-5)
+    _assert_same(long_, _run(lc100, 1e-4, dt=1e-9), 1e-4)
