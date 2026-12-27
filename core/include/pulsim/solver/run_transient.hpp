@@ -9590,14 +9590,26 @@ inline SimulationResult run_transient(
             // no quadrature start: the line starts at x_prev, the stored sample
             // (row 0's recorded bits are its re-decided mode; x_prev is the
             // start vector, in the given one)
-            put_q(result.times[before], lines.start ? lines.x_start : x_prev,
+            // a run of held rows in its start's mode is folded into that start
+            // (fold_held_lines: the readers keep one start per stored interval)
+            const Real t_end_q = result.times[before + 1];
+            Vector xf;
+            Size j = lines.start ? fold_held_lines(lines, result.times[before], lines.x_start, lines.m_start,
+                                                   0, t_end_q, x, stamped_mask, xf)
+                                 : 0;
+            put_q(result.times[before], j > 0 ? xf : lines.start ? lines.x_start : x_prev,
                   lines.start ? &lines.m_start
                               : before == 0 && row0_redecided ? &given_mask : nullptr,
                   false);
-            for (Size j = 0; j < lines.n; ++j) {
+            for (; j < lines.n; ++j) {
                 const bool r = lines.right_ok[j];
-                put_q(lines.t[j], r ? lines.right[j] : lines.left[j],
-                      r ? &lines.m_right[j] : &lines.m_left[j], lines.held[j]);
+                const Vector& xs = r ? lines.right[j] : lines.left[j];
+                const auto& ms = r ? lines.m_right[j] : lines.m_left[j];
+                const Size je = lines.held[j] ? j + 1
+                                              : fold_held_lines(lines, lines.t[j], xs, ms, j + 1, t_end_q, x,
+                                                                stamped_mask, xf);
+                put_q(lines.t[j], je > j + 1 ? xf : xs, &ms, lines.held[j]);
+                j = je - 1;
             }
         };
         // F-4-4: a step taken on lines to the in-loop recorder line by line

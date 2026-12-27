@@ -52,6 +52,7 @@
 // Engines without these calls refuse a circuit with loss ports by name
 // (`require_supported`, feature "device_losses").
 
+#include "pulsim/events/step_hooks.hpp"   // PULSIM_HOOKS_NOINLINE
 #include "pulsim/numeric/dense.hpp"
 #include "pulsim/numeric/types.hpp"
 #include "pulsim/pwl/device_pool.hpp"
@@ -195,6 +196,43 @@ struct StepLines {
     }
     [[nodiscard]] bool empty() const noexcept { return !start && n == 0; }
 };
+
+/// The run of held rows (sub-step starts) after a line that starts at (ts, xs, ms), from
+/// row `jn` on, folded into ONE start `out`: the start whose single line to the run's
+/// arrival (the next non-held row's left, else the step end te / xe / me) integrates the
+/// held lines' trapezoids exactly for a reading affine in the state under that mode.
+/// Only when every point of the run is in mode `ms`. Returns the index past the run (`jn`:
+/// nothing folded). The stored result has one quadrature start per stored interval, so the
+/// post-run readers skipped such a run and started the line at the event's right limit: a
+/// diode closing onto the capacitor across it read its pre-dump current (700 A) over the
+/// whole dump (+1.1e-7 C per turn-on on a snubbed boost at dt 6.25 ns).
+PULSIM_HOOKS_NOINLINE inline Size fold_held_lines(const StepLines& L, Real ts, const Vector& xs,
+                                                  const topology::SwitchStateMask& ms, Size jn, Real te,
+                                                  const Vector& xe, const topology::SwitchStateMask& me,
+                                                  Vector& out) {
+    Size je = jn;
+    while (je < L.n && L.held[je]) ++je;
+    if (je == jn) return jn;
+    const bool inner = je < L.n;
+    const Vector& xa = inner ? L.left[je] : xe;
+    const Real ta = inner ? L.t[je] : te;
+    if (!((inner ? L.m_left[je] : me) == ms) || !(ta > ts) || xa.size() != xs.size()) return jn;
+    for (Size j = jn; j < je; ++j)
+        if (!(L.m_left[j] == ms) || !((L.right_ok[j] ? L.m_right[j] : L.m_left[j]) == ms) ||
+            L.left[j].size() != xs.size())
+            return jn;
+    Vector acc = Vector::Zero(xs.size());
+    Real tp = ts;
+    const Vector* xp = &xs;
+    for (Size j = jn; j < je; ++j) {
+        acc += (Real{0.5} * (L.t[j] - tp)) * (*xp + L.left[j]);
+        tp = L.t[j];
+        xp = L.right_ok[j] ? &L.right[j] : &L.left[j];
+    }
+    acc += (Real{0.5} * (ta - tp)) * (*xp + xa);
+    out = (Real{2} / (ta - ts)) * acc - xa;
+    return je;
+}
 
 class LossTracker {
 public:

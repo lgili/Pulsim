@@ -618,18 +618,25 @@ def test_snubber_across_the_diode_closes_the_charge_on_pwl(V_th, Cs):
     assert _entry(s, "D1")["duty_conducting"] > 0.2
 
 
-@pytest.mark.xfail(strict=False, reason=(
-    "DIAG3 row 40 (open): with a 100 nF snubber across D1 and dt below Cs/g_on (100 ns), "
-    "pwl's diode charge gets WORSE as dt shrinks: +1.06e-5 at T/400, +3.22e-5 at T/800, "
-    "+2.52e-4 at T/3200 against the exact engine, while node voltages converge (2.7e-8)"))
-def test_snubber_100nF_diode_charge_converges_with_dt():
-    """Same oracle and band as above, at T/3200 (dt 6.25 ns, below Cs/g_on): the band holds
-    at T/400, so a converging reading must hold it here too."""
+@pytest.mark.parametrize("div", (1600, 3200))
+def test_snubber_100nF_diode_charge_converges_with_dt(div):
+    """Same oracle and band as above, at T/1600 and T/3200 (DIAG3 row 40). Mechanism: a D1
+    turn-on whose dump the restart rule sub-steps (held pieces) after the located crossing;
+    the stored result had one quadrature start per stored interval, so res.avg and the
+    loss summary skipped the pieces and integrated the crossing's pre-dump right limit
+    (D1 at 0.7 V, 700 A) over the whole dump: +1.1e-7 C on such a turn-on, more of them as
+    dt shrinks (+1.27e-4 at T/1600, +2.52e-4 at T/3200 before; the in-loop recorder, which
+    takes the pieces, read -6.7e-4 = minus the records' charge, i.e. exact). The pieces are
+    now folded into that start (fold_held_lines)."""
     b, pwm, T = _snubbed_boost(0.7, 100e-9)
-    r = _run(b, 3e-3, "pwl", dt=T / 3200, switch_fn=pwm)
-    q_d = _q_through(r, ["D1"])
+    r = _run(b, 3e-3, "pwl", dt=T / div, switch_fn=pwm)
     q_ref = _snubber_charge_oracle(0.7, 100e-9)
-    assert abs(q_d - q_ref) <= _SNUB_BAND * q_ref, ((q_d - q_ref) / q_ref)
+    span = float(r.times[-1] - r.times[0])
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        s = p.device_loss_summary(b, r)
+    for q in (_q_through(r, ["D1"]), _entry(s, "D1")["i_avg"] * span):
+        assert abs(q - q_ref) <= _SNUB_BAND * q_ref, ((q - q_ref) / q_ref)
 
 
 @pytest.mark.parametrize(("Cs", "bound"), ((100e-9, 1e-4), (1e-9, 2e-6)))
