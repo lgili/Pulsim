@@ -6,7 +6,29 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-### Fixed (waves 46 to 52, exact engine)
+### Fixed (wave 62, variable step)
+
+- `trbdf2`: a light-load diode bridge no longer misses recharges. A V_f = 0.7 V bridge
+  onto 1 mF at R = 3e5 / 1e6 took 8 / 5 of 10 recharges, onto 10 mF at R = 1e4 7 of 10
+  (ripple 6.56 / 2.96 / 20.0 mV against 3.28 / 0.985 / 9.81 mV on `dsed`); it now takes
+  10 of 10 on both integrators and the ripple is within 0.12 % of `dsed` (esdirk43 at 1e6:
+  +0.59 %). A 20 kHz bridge
+  at 1e5 / 100 uF took 0 of 128 and now takes 128. A step that jumps a diode's forward
+  window is retaken to end inside it (`res._trbdf2_stats['n_hidden_windows']` counts
+  them); such runs take 3 to 55 % more steps.
+- `trbdf2` (default integrator): the diode charge and loss read from a run
+  (`res.integral`, `device_loss_summary`, the in-loop `Recorder`) close the capacitor's
+  charge balance again where a diode's current changes faster than the step (a recharge
+  through the pair's 3 mOhm into a large C): a step where an ON diode's current misses the
+  line between its two stored rows stores its own quadrature mean, as esdirk43 does. The
+  states were right; the stored rows were not the current the capacitor integrated.
+  Bridge, 100 V, 0.7 V, window 20..100 ms, charge against `dsed`, before -> now: 1 mF at
+  R 1e5 / 3e5 / 1e6 -0.59 / -1.76 / -6.3 % -> 0.000 / +0.002 / +0.002 %; 10 mF at 1e4
+  +10.6 % (a missed recharge) -> -0.005 %; 3 mF at 1e6 +3.2 % -> -1.06 % (the rows had
+  carried 52 % of the capacitor's charge once every recharge was taken; the -1.06 % is
+  v_C settling 87 uV below `dsed`'s, see `docs/known-limitations.md`). Loss moves with the
+  charge (within 0.1 % of it). Runs where no ON diode's current misses its chord store
+  nothing new.
 
 - `engine="dsed"` splits the energy of a collapsed current cut (an inductor current forced
   into the off conductances of the devices that carry it) between those devices, instead of
