@@ -5082,6 +5082,54 @@ inline SimulationResult run_transient_trbdf2(
             ed_mean = (h * ed_mean - s * Eigen::Map<const Vector>(
                 result.states.data() + (nr - 1) * static_cast<Size>(w), w)) / (h - s);
         };
+        // TR-BDF2: a step's mean on its own quadrature (TR-BDF2 b = (w, w, 1 - 2w) at (0, γh, h);
+        // a restart step SDIRK(2,2)'s (1 - gs, gs) at (gs h, h)), stored where an ON diode's
+        // current misses the chord of the step's two rows past the step's tolerance (atol +
+        // rtol |i|): a light-load bridge's recharge (the pair's RC 9 us, steps of 15 us) read
+        // 0 and 0.055 A at the rows where the step carried 0.11 A at its stage, and the diode
+        // charge from the rows was 8.17e-6 C where the capacitor received 1.58e-5 C (dsed
+        // 1.60e-5 C). The quadrature is what the capacitors integrated (C dv = mean i_C h).
+        auto tr_curved = [&](const Vector& x0, const Vector& xg,
+                             const Vector& x1) PULSIM_STEP_DRIVER -> bool {
+            const Real wq = sdirk ? Real{0} : Real{0.5} / (Real{2} - gamma);
+            const Real wg = sdirk ? Real{1} - gs : wq;
+            const Real w1 = sdirk ? gs : Real{1} - Real{2} * wq;
+            for (const auto& e : diodes.entries()) {
+                if (!e.is_on) continue;
+                const Real k = e.var >= 0 ? Real{1} : e.g_on;   // signal -> current
+                const Real s0 = e.law_voltage(x0, true) - e.V_f;
+                const Real sg = e.law_voltage(xg, true) - e.V_f;
+                const Real s1 = e.law_voltage(x1, true) - e.V_f;
+                if (k * std::abs(wq * s0 + wg * sg + w1 * s1 - Real{0.5} * (s0 + s1))
+                    > opts.atol + opts.rtol * k * std::max(std::abs(s0), std::abs(s1))) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        auto tr_mean = [&](Real t0, Real h, const Vector& xg, const Vector& x1,
+                           Real& t_row) PULSIM_STEP_DRIVER -> bool {
+            const Real s_row = ed_row_sliver(t0, h, static_cast<Size>(x1.size()));
+            if (s_row < Real{0}) return false;
+            const Size nr = result.times.size();
+            const Size w = static_cast<Size>(x1.size());
+            if (sdirk) {
+                ed_mean = (Real{1} - gs) * xg + gs * x1;
+            } else {
+                const bool rl = !result.right_limit_index.empty()
+                    && result.right_limit_index.back() == nr - 1
+                    && result.right_limit_states.size() >= w;
+                const Real* x0 = rl ? result.right_limit_states.data()
+                                          + result.right_limit_states.size() - w
+                                    : result.states.data() + (nr - 1) * w;
+                const Real wq = Real{0.5} / (Real{2} - gamma);
+                ed_mean = wq * (Eigen::Map<const Vector>(x0, static_cast<Index>(w)) + xg)
+                          + (Real{1} - Real{2} * wq) * x1;
+            }
+            ed_mean_cut(s_row, h);
+            t_row = result.times[nr - 1];
+            return true;
+        };
         std::vector<pwl::HistoryEntry> ed_hist;
         bool ed_land = false;   // the pending landing was an ESDIRK step
         bool ed_forced = false;  // this SDIRK step was forced by kE (slots of another mode)
@@ -7800,7 +7848,11 @@ inline SimulationResult run_transient_trbdf2(
                     // the diode charge lost; landed on the trapezoid, v_C 0.6 mV low).
                     // Retake shorter, where the two agree; at the floor, land on the
                     // trapezoidal end with a solve.
-                    const bool methods_gap = kE && sdirk && !b_moved && interp_floor;
+                    // TR-BDF2 (any step: its B end is its own, the trials trapezoidal): the
+                    // same landing after a recharge's turn-on
+                    // (1e6 / 3 mF / 60 Hz) put 0.083 mV on v_C with both rows at ~0 A, the
+                    // stored diode charge 75 % low against the capacitor's.
+                    const bool methods_gap = (sdirk || !kE) && !b_moved && interp_floor;
                     if (methods_gap && h > Real{64} * h_min) {
                         ++st.n_reject;
                         h = std::max(Real{0.5} * h, h_min);
@@ -8323,6 +8375,8 @@ inline SimulationResult run_transient_trbdf2(
                         ed_mean_cut(s_row, h);
                         ed_mean_t0 = result.times[nr - 1];
                     }
+                } else if (tr_curved(x, x_g, x_1)) [[unlikely]] {
+                    ed_mean_ok = tr_mean(t, h, x_g, x_1, ed_mean_t0);
                 }
                 x = x_1;
                 if (cm_on && !cm_u) [[unlikely]] island_cm(x, mask_step, hg);   // cm_u: at its solve

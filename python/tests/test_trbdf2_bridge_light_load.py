@@ -161,6 +161,46 @@ def test_esdirk43_light_load_diode_charge_and_loss(R):
     assert abs(P - P_ref) <= bp * P_ref
 
 
+@pytest.mark.parametrize("R,C", [(1e5, 1e-3), (3e5, 1e-3), (1e6, 1e-3), (1e4, 1e-2), (1e6, 3e-3)])
+def test_trbdf2_light_load_diode_charge_is_the_capacitors(R, C):
+    """A recharge spans a few TR-BDF2 steps longer than the pair's RC (3 mOhm x C: 3 us at
+    1 mF, 9 us at 3 mF), so the diode current between two rows is not their chord: the stored
+    rows read 0 and 0.055 A where the step carried 0.11 A at its stage. The diode charge
+    from the rows (res.integral, the loss summary, the in-loop Recorder) was 6.3 % below the
+    capacitor's charge balance at 1e6 / 1 mF, 48 % at 1e6 / 3 mF, 3.8 % at 1e4 / 10 mF. The
+    steps where an ON diode's current misses the chord now store their quadrature mean.
+    Measured (FUZZ_SEED 0): against the balance <= 2.6e-4; against dsed, charge <= 4.6e-5
+    and loss <= 4.3e-5 on the 1 mF / 10 mF cases. At 1e6 / 3 mF v_C after each recharge
+    settles 87 uV below dsed's in the first 40 ms (before and after this change), so the
+    window's charge reads 1.06 % low against dsed: only the balance is asserted there.
+    Bands: balance 1e-3; dsed 1e-3 (charge) and 2e-3 (loss); a missed recharge is >= 10 %."""
+    from pulsim.losses import device_loss_summary
+    out = {}
+    for eng in ("dsed", "trbdf2"):
+        b = _bridge(R, C)
+        rec = p.Recorder("q", ["i(D1)", "i(D2)", "i(D3)", "i(D4)"], keep="none",
+                         windows=[(0.02, 0.1)])
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            r = p.simulate(b, t_end=0.1, engine=eng, recorders=[rec])
+            L = device_loss_summary(b, r, t_from=0.02, t_to=0.1)
+        q = sum(r.integral(f"i({d})", 0.02, 0.1) for d in ("D1", "D2", "D3", "D4"))
+        q_rec = sum(float(r.recorded["q"].windows[f"i({d})"]["integral"][0])
+                    for d in ("D1", "D2", "D3", "D4"))
+        t = np.asarray(r.times)
+        vc = np.asarray(r.v("p")) - np.asarray(r.v("n"))
+        v0, v1 = np.interp([0.02, 0.1], t, vc)
+        q_kcl = 2 * (C * (v1 - v0) + r.integral("v(p)-v(n)", 0.02, 0.1) / R)
+        P = sum(e["P_avg"] for e in L if str(e["name"]).startswith("D"))
+        out[eng] = (q, q_rec, q_kcl, P)
+    (q_ref, _, _, P_ref), (q, q_rec, q_kcl, P) = out["dsed"], out["trbdf2"]
+    assert abs(q - q_kcl) <= 1e-3 * q_kcl
+    assert q_rec == pytest.approx(q, rel=1e-6)
+    if C < 3e-3:
+        assert abs(q - q_ref) <= 1e-3 * q_ref
+        assert abs(P - P_ref) <= 2e-3 * P_ref
+
+
 @pytest.mark.parametrize("R,C", [(1e5, 1e-3), (3e5, 1e-3), (1e6, 1e-3), (1e4, 1e-2)])
 def test_trbdf2_jumped_forward_window_is_retaken(R, C):
     """trbdf2 (default integrator) at light load: a 100 us step jumped the pair's forward
