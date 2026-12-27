@@ -796,8 +796,10 @@ def _mean_pass(res, atoms, t, left, idx, right, exact_affine=True, sq=True, span
     if r.size:   # one mean per interval (a row stored twice keeps its first)
         r, first = np.unique(r, return_index=True)
         sel = sel[first]
-    if span is not None:   # ``span`` (a, b): only the intervals that overlap it
-        ok = (t[r] > span[0]) & (t[r - 1] < span[1])
+    if span is not None:   # ``span`` (a, b): only the intervals that touch it (an interval
+        # ending on a sets that row's left value: leaving it out moved a near-zero
+        # one-interval window 1.9e-9 relative, 1e-15 of the signal's scale)
+        ok = (t[r] >= span[0]) & (t[r - 1] <= span[1])
         r, sel = r[ok], sel[ok]
     ta, tb, h = t[r - 1], t[r], t[r] - t[r - 1]
     tp = (ta + _GL_B[0] * h, ta + _GL_B[1] * h)
