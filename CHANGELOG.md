@@ -14,8 +14,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   pass of ~6 s each), read only the row intervals their window overlaps, and copy less.
   Half-bridge LLC battery case (598,689 rows): 12 probes 48 s -> 15 s, memory in use
   while reading 757 -> 705 MB (197 MB after the run). RCD flyback at the 2,000,000-row
-  budget: five readings 42 s -> 30 s, process peak 2.7 -> 1.9 GB. Every value unchanged
-  (12 + 1841 readings on 7 circuits within 3.6e-16).
+  budget: five readings 42 s -> 30 s, process peak 2.7 -> 1.9 GB. Values unchanged:
+  12 + 1841 readings on 7 circuits within 3.6e-16; of 6964 edge-case windows and
+  recorders, two near-zero window means (2.6e-9 A of a +-0.25 A current) move 1.7e-11.
 - `SimulationResult.interval_means` returns read-only views over the result, like
   `states` and `times` (each read copied every mean row: 65 MB at 599,000 rows). Call
   `.copy()` on an array to modify it.
