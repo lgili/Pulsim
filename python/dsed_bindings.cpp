@@ -1017,63 +1017,110 @@ struct ModalQuad {
         return true;
     }
 
-    /// ∫₀¹ e^{νu} Σ_m c_m u^m du (series below |ν| = 1, the recurrence above it).
-    [[nodiscard]] static C int_exp_poly(C nu, const std::vector<C>& c) {
+    /// A product of three or four forms, multiplied out by which factors take their
+    /// polynomial Q (wave 61b: the Q products are formed once per choice, then each tuple
+    /// of fast modes is one ∫e^{νu}P(u); the pairwise expansion built a heap polynomial per
+    /// term and cost 14 us per product and row on llc). NaN past kMaxTerms tuples.
+    static constexpr std::size_t kMaxTerms = 20000;
+    [[nodiscard]] Real mean_many(const std::vector<long>& pq) const {
+        const std::size_t nf = fast.size(), k = pq.size();
+        std::size_t cnt = 1;
+        for (std::size_t x = 0; x < k; ++x) cnt *= nf + 1;
+        if (k > 4 || cnt > kMaxTerms) return std::numeric_limits<Real>::quiet_NaN();
         C s{0};
-        if (std::abs(nu) < Real{1}) {
-            for (std::size_t i = 0; i < c.size(); ++i) {
-                if (c[i] == C{0}) continue;
-                C t{0}, pw{1};
-                for (int jj = 0; jj < 40; ++jj) {
-                    const C term = pw / static_cast<Real>(static_cast<int>(i) + jj + 1);
-                    t += term;
-                    if (std::abs(term) <= Real{1e-18} * std::abs(t)) break;
-                    pw *= nu / static_cast<Real>(jj + 1);
+        std::array<Real, 4 * kD> P{}, T{};
+        for (unsigned S = 0; S < (1u << k); ++S) {
+            int dP = 1, r = 0;
+            P[0] = Real{1};
+            std::size_t fx[4] = {0, 0, 0, 0};
+            for (std::size_t x = 0; x < k; ++x) {
+                const auto j = static_cast<std::size_t>(pq[x]);
+                if (!((S >> x) & 1u)) { fx[r++] = j; continue; }
+                const int d = std::min<int>(4 * kD, dP + qdeg[j] - 1);
+                std::fill(T.begin(), T.begin() + d, Real{0});
+                for (int a = 0; a < dP; ++a)
+                    for (int b = 0; b < qdeg[j] && a + b < d; ++b)
+                        T[static_cast<std::size_t>(a + b)] += P[static_cast<std::size_t>(a)] * q[j][static_cast<std::size_t>(b)];
+                std::copy(T.begin(), T.begin() + d, P.begin());
+                dP = d;
+            }
+            if (r == 0) {
+                for (int m = 0; m < dP; ++m) s += P[static_cast<std::size_t>(m)] / static_cast<Real>(m + 1);
+                continue;
+            }
+            if (nf == 0) continue;
+            std::size_t idx[4] = {0, 0, 0, 0};
+            for (;;) {
+                C c{1}, nu{0}, em{1};
+                for (int t = 0; t < r; ++t) {
+                    c *= al[fx[t] * nf + idx[t]];
+                    nu += mu[idx[t]];
+                    em *= emu[idx[t]];   // e^ν from the modes' e^μ: no exp per tuple
                 }
-                s += c[i] * t;
+                if (c != C{0}) s += c * int_exp_poly_(nu, P.data(), dP, em);
+                int t = 0;
+                while (t < r && ++idx[t] == nf) idx[t++] = 0;
+                if (t == r) break;
+            }
+        }
+        return s.real();
+    }
+
+    /// ∫₀¹ e^{νu} Σ_{m<d} c_m u^m du: |ν| < 1 the top I_{d-1} by its series, then down by
+    /// I_{m−1} = (e^ν − ν I_m)/m; else up from φ1(ν) by I_m = (e^ν − m I_{m−1})/ν.
+    [[nodiscard]] static C int_exp_poly_(C nu, const Real* c, int d, C em) {
+        C s{0};
+        if (std::norm(nu) < Real{1}) {
+            em = std::exp(nu);
+            C Im{0}, pw{1};
+            for (int jj = 0; jj < 30; ++jj) {
+                Im += pw / static_cast<Real>(d + jj);
+                pw *= nu / static_cast<Real>(jj + 1);
+            }
+            s = c[d - 1] * Im;
+            for (int m = d - 1; m > 0; --m) {
+                Im = (em - nu * Im) / static_cast<Real>(m);
+                s += c[m - 1] * Im;
             }
             return s;
         }
-        const C em = std::exp(nu);
-        C Im = pulsim::dsed::phi1(nu);
-        for (std::size_t i = 0; i < c.size(); ++i) {
-            if (i > 0) Im = (em - static_cast<Real>(i) * Im) / nu;
-            s += c[i] * Im;
+        const C inv = Real{1} / nu;
+        C Im = (em - Real{1}) * inv;   // φ1(ν), |ν| ≥ 1: no cancellation
+        s = c[0] * Im;
+        for (int m = 1; m < d; ++m) {
+            Im = (em - static_cast<Real>(m) * Im) * inv;
+            s += c[m] * Im;
         }
         return s;
     }
 
-    /// A product of three or four forms: the forms as sums of e^{μu}-terms with
-    /// polynomial weights, multiplied out (degree cut at kK: the slow weights fall as
-    /// (k·kSlow)^m/m!), each term integrated by int_exp_poly. NaN past kMaxTerms terms.
-    static constexpr std::size_t kK = 32, kMaxTerms = 20000;
-    [[nodiscard]] Real mean_many(const std::vector<long>& pq) const {
-        using Term = std::pair<C, std::vector<C>>;
+    /// ∫₀¹ Π_{j∈pq} F_j(u) du by 8-point Gauss-Legendre on `panels` equal panels, F_j from
+    /// its modal terms (Re Σ α e^{μu} + Q(u)): no state advance per node.
+    mutable std::vector<C> ex_;
+    [[nodiscard]] Real mean_gl(const std::vector<long>& pq, int panels) const {
+        static constexpr Real gx[8] = {-0.9602898564975363, -0.7966664774136267, -0.5255324099163290, -0.1834346424956498,
+                                       0.1834346424956498, 0.5255324099163290, 0.7966664774136267, 0.9602898564975363};
+        static constexpr Real gw[8] = {0.1012285362903763, 0.2223810344533745, 0.3137066458778873, 0.3626837833783620,
+                                       0.3626837833783620, 0.3137066458778873, 0.2223810344533745, 0.1012285362903763};
         const std::size_t nf = fast.size();
-        const auto terms_of = [&](std::size_t j) {
-            std::vector<Term> t;
-            for (std::size_t f = 0; f < nf; ++f) t.push_back({mu[f], {al[j * nf + f]}});
-            t.push_back({C{0}, std::vector<C>(q[j].begin(), q[j].begin() + qdeg[j])});
-            return t;
-        };
-        std::vector<Term> acc = terms_of(static_cast<std::size_t>(pq[0]));
-        for (std::size_t r = 1; r < pq.size(); ++r) {
-            const auto nxt = terms_of(static_cast<std::size_t>(pq[r]));
-            if (acc.size() * nxt.size() > kMaxTerms) return std::numeric_limits<Real>::quiet_NaN();
-            std::vector<Term> out;
-            out.reserve(acc.size() * nxt.size());
-            for (const auto& [na, ca] : acc)
-                for (const auto& [nb, cb] : nxt) {
-                    std::vector<C> c(std::min(kK, ca.size() + cb.size() - 1), C{0});
-                    for (std::size_t i = 0; i < ca.size(); ++i)
-                        for (std::size_t k = 0; k < cb.size() && i + k < c.size(); ++k) c[i + k] += ca[i] * cb[k];
-                    out.push_back({na + nb, std::move(c)});
+        ex_.resize(nf);
+        Real s{0};
+        for (int p = 0; p < panels; ++p)
+            for (int g = 0; g < 8; ++g) {
+                const Real u = (static_cast<Real>(p) + Real{0.5} * (gx[g] + Real{1})) / static_cast<Real>(panels);
+                for (std::size_t f = 0; f < nf; ++f) ex_[f] = std::exp(mu[f] * u);
+                Real pr{1};
+                for (const long jl : pq) {
+                    const auto j = static_cast<std::size_t>(jl);
+                    C e{0};
+                    for (std::size_t f = 0; f < nf; ++f) e += al[j * nf + f] * ex_[f];
+                    Real qv{0};
+                    for (int i = qdeg[j] - 1; i >= 0; --i) qv = qv * u + q[j][static_cast<std::size_t>(i)];
+                    pr *= e.real() + qv;
                 }
-            acc = std::move(out);
-        }
-        C s{0};
-        for (const auto& [nu, c] : acc) s += int_exp_poly(nu, c);
-        return s.real();
+                s += Real{0.5} * gw[g] * pr;
+            }
+        return s / static_cast<Real>(panels);
     }
 
     /// The exact mean over the interval of the product of the forms in `pq`.
@@ -1083,7 +1130,24 @@ struct ModalQuad {
         Real g = std::numeric_limits<Real>::epsilon();
         for (const long j : pq) g *= amp[static_cast<std::size_t>(j)];
         if (!(g <= Real{1e-8})) return std::numeric_limits<Real>::quiet_NaN();
-        if (pq.size() > 2) return mean_many(pq);
+        if (pq.size() > 2) {
+            // wave 61b: the product's exponents are sums of at most four μ, so 8-point
+            // Gauss-Legendre on panels of |Σμ| ≤ 2 reads it to ~1e-18 of its size; the
+            // multiplied-out closed form ((nf+1)^4 terms) cost 3.3 s per rms p() on llc
+            Real mx{0};
+            for (const C& m : mu) mx = std::max(mx, std::abs(m));
+            const Real panels = std::max(Real{1}, std::ceil(Real{0.5} * static_cast<Real>(pq.size()) * mx));
+            // the cheaper of the two, both read to round-off (operation counts)
+            const auto nf = static_cast<Real>(fast.size()), kq = static_cast<Real>(pq.size());
+            Real qd{0};
+            for (const long j : pq) qd = std::max(qd, static_cast<Real>(qdeg[static_cast<std::size_t>(j)]));
+            const Real c_gl = panels * Real{8} * (Real{3} * nf + kq * (nf + qd));
+            const Real c_cf = std::pow(nf + Real{1}, kq) * (Real{4} + Real{0.5} * kq * qd);
+            if (panels <= Real{4096} && c_gl < c_cf) return mean_gl(pq, static_cast<int>(panels));
+            const Real v = mean_many(pq);
+            if (std::isfinite(v) || panels > Real{4096}) return v;
+            return mean_gl(pq, static_cast<int>(panels));
+        }
         if (pq.size() == 2) return mean2(static_cast<std::size_t>(pq[0]), static_cast<std::size_t>(pq[1]));
         const std::size_t nf = fast.size();
         const auto j = static_cast<std::size_t>(pq[0]);
@@ -1149,6 +1213,12 @@ py::object interval_means_compute(AdapterT& adapter, const IntervalMeanInputs<Ma
     const Real r15 = std::sqrt(Real{0.15});
     const Real gx[3] = {Real{0.5} - r15, Real{0.5}, Real{0.5} + r15};
     const Real gw[3] = {Real{5} / Real{18}, Real{8} / Real{18}, Real{5} / Real{18}};
+    // wave 61b: the run's largest state, a floor for the landing and fit checks: a decay
+    // past 1e-150 of the run's scale is round-off on both sides (a Q = 5 ring at 1000
+    // periods per row left every later row NaN, and warned)
+    Real gmax{0};
+    for (std::size_t i = 0; i < n * static_cast<std::size_t>(w_red); ++i) gmax = std::max(gmax, std::abs(sp[i]));
+    const Real floor_ = Real{1e-12} * gmax;
     std::size_t next_pre = 0, mi = 0, si = 0;
     const MaskT* last = nullptr;
     pulsim::Size last_sig = 0;
@@ -1189,7 +1259,7 @@ py::object interval_means_compute(AdapterT& adapter, const IntervalMeanInputs<Ma
         xe.resize(x0.size());
         adapter.exact_advance_state_into(ta, x0, h_row, xe);
         if (x0.size() > 0) {   // a state-free circuit (sources and resistors only) lands trivially
-            const Real scale = x0.cwiseAbs().maxCoeff() + xl.cwiseAbs().maxCoeff();
+            const Real scale = std::max(x0.cwiseAbs().maxCoeff() + xl.cwiseAbs().maxCoeff(), floor_);
             if (!((xe - xl).cwiseAbs().maxCoeff() <= Real{1e-9} * scale)) continue;
         }
         Real h = h_row, tb = tb_row;
@@ -1226,6 +1296,11 @@ py::object interval_means_compute(AdapterT& adapter, const IntervalMeanInputs<Ma
                             fval[j][static_cast<std::size_t>(g)] = v;
                             fabs_[j] = g == 0 ? va : std::max(fabs_[j], va);
                         }
+                    }
+                    for (std::size_t j = 0; j < fv.size(); ++j) {
+                        Real wsum{0};
+                        for (const auto& [c, w] : quad->forms[j]) wsum += c == -1 ? Real{0} : std::abs(w);
+                        fabs_[j] = std::max(fabs_[j], wsum * floor_);
                     }
                     if (modal.build(h, *quad, fval, fabs_)) {
                         for (std::size_t q = 0; q < np; ++q) {

@@ -621,7 +621,7 @@ def _products(af, sq=True):
 _QUAD_CACHE_BYTES = 96 << 20
 
 
-def _standard_products(res):
+def _standard_products(res, sq=False):
     """Each node's square, each device's current squared and its power (V*L) on this
     circuit (wave 61: one native pass for them; a pass per new probe cost 4.5 s for 12
     probes where the release took 0.11 s)."""
@@ -635,7 +635,8 @@ def _standard_products(res):
     for a in std:
         af = _atom_forms(builder, res, a, True)   # None for a reading it has not
         if af is not None:
-            out += _products(af, False)
+            out += _products(af, False) if not sq else (
+                _products(af, True)[1:] if af[0] == "p" else [])
     return out
 
 
@@ -659,6 +660,13 @@ def _quad_cache(res, t, prods):
         room = _QUAD_CACHE_BYTES // (8 * max(int(t.size), 1)) - len(todo)
         todo += [pq for pq in dict.fromkeys(_standard_products(res))
                  if pq not in cache and pq not in todo][:max(room, 0)]
+    if todo and "\0stdsq" not in cache and any(len(pq) > 2 for pq in todo):
+        # wave 61b: the first rms of a p() takes every device's p() squares in the same
+        # pass (one pass per rms p() was 14 passes on llc)
+        cache["\0stdsq"] = None
+        room = _QUAD_CACHE_BYTES // (8 * max(int(t.size), 1)) - len(todo) - (len(cache) - 1)
+        todo += [pq for pq in dict.fromkeys(_standard_products(res, True))
+                 if pq not in cache and pq not in todo][:max(room, 0)]
     if todo:
         forms = list(dict.fromkeys(f for pq in todo for f in pq))
         got = res._interval_sq_fn([list(f) for f in forms],
@@ -668,12 +676,13 @@ def _quad_cache(res, t, prods):
         t0, t1 = cache.get("\0t", (None, None))
         if t0 is None or t0.shape != got[0].shape:
             t0, t1 = _np.array(got[0], dtype=float), _np.array(got[1], dtype=float)
-            cache = {"\0t": (t0, t1), "\0std": None}   # another interval set: the old answers go
+            # another interval set: the old answers go (the markers of this pass stay)
+            cache = {k: None for k in ("\0std", "\0stdsq") if k in cache} | {"\0t": (t0, t1)}
         vals = _np.asarray(got[2], dtype=float)
         for j, pq in enumerate(todo):
             cache[pq] = vals[:, j].copy()
         del vals, got
-        keys = [k for k in cache if k not in ("\0t", "\0std", "\0map")]
+        keys = [k for k in cache if k not in ("\0t", "\0std", "\0stdsq", "\0map")]
         size = sum(cache[k].nbytes for k in keys)
         for k in keys[:-4]:
             if size <= _QUAD_CACHE_BYTES:

@@ -121,7 +121,7 @@ def test_reading_cache_bounded_and_freed(monkeypatch):
         r.avg(f"p({nm})")
         r.rms(f"p({nm})")
     cache = r._dsed_quad_cache
-    assert len([k for k in cache if k not in ("\0t", "\0std", "\0map")]) <= 4
+    assert len([k for k in cache if k not in ("\0t", "\0std", "\0stdsq", "\0map")]) <= 4
     ref = weakref.ref(r)
     del r
     gc.collect()
@@ -148,6 +148,46 @@ def test_many_probes_take_one_native_pass():
     assert len(calls) == 1 and calls[0] == 2
 
 
+def test_rms_of_every_power_takes_one_pass():
+    # wave 61b: one pass per rms of a p() (its products of three and four forms) made the
+    # battery's llc read 55 s where the release took 3.6 s; the first takes every device's
+    # power and square products
+    b, fn, te, _ = _ring_q500()
+    r = p.simulate(b, te / 4, engine="dsed", switch_fn=fn)
+    calls = []
+    fn0 = r._interval_sq_fn
+
+    def counted(forms, prods, *a):
+        calls.append(max(len(pq) for pq in prods))
+        return fn0(forms, prods, *a)
+    r._interval_sq_fn = counted
+    for nm in ("R", "L", "SH", "SL", "Vin"):
+        r.rms(f"p({nm})")
+    assert calls == [4]
+
+
+@pytest.mark.parametrize("periods", [0.3, 3.0, 100.0])
+def test_rms_of_power_matches_its_closed_form(periods):
+    # mean of p(R)^2 = R^2 i^4 on a free RLC (zeta 0.3): i = K (e^{l1 t} - e^{l2 t}),
+    # i^4 a sum of five exponentials. 0.3 and 3 periods per row take the modal
+    # Gauss-Legendre panels, 100 the multiplied-out closed form (measured ~1e-15)
+    b, x0, R, Cc = _free_rlc(0.3)
+    L = 1e-6
+    a, w2 = R / (2 * L), 1.0 / (L * Cc)
+    d = np.sqrt(complex(a * a - w2))
+    l1, l2 = -a + d, -a - d
+    h = periods * 2 * math.pi / abs(d.imag)
+    T = 4 * h
+    r = p.simulate(b, T, engine="dsed", initial_state=x0, dt=h)
+    K = 10.0 / (L * (l1 - l2))
+    i4 = sum(math.comb(4, k) * (-1) ** k * np.expm1(((4 - k) * l1 + k * l2) * T)
+             / ((4 - k) * l1 + k * l2) for k in range(5))
+    exact = math.sqrt((K ** 4 * i4).real * R * R / T)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        assert float(r.rms("p(R)")) == pytest.approx(exact, rel=1e-9)
+
+
 def _free_rlc(zeta):
     L = 1e-6
     Cc = 1.0 / ((2 * math.pi * 1e6) ** 2 * L)
@@ -161,12 +201,15 @@ def _free_rlc(zeta):
     return b, x0, R, Cc
 
 
-@pytest.mark.parametrize("zeta,wh", [(0.3, 2 * math.pi * 1e3), (3.0, 2 * math.pi * 1e5)])
+@pytest.mark.parametrize("zeta,wh", [(0.3, 2 * math.pi * 1e3), (3.0, 2 * math.pi * 1e5),
+                                     (0.1, 2 * math.pi * 1e3)])
 def test_decay_inside_one_row_reads_its_energy(zeta, wh):
     # i(R) starts at 0 and has died by the row's middle: all three sampled points of the form
     # vanish, and the fit check (scaled by them) handed the row to the quadrature. Review:
     # -100 % with a warning (zeta 0.3, 1000 periods per row), -5.8e-4 silently (zeta 3).
-    # Energy identity R * int i^2 = C V^2 / 2 (closed form: measured within 1e-15)
+    # Energy identity R * int i^2 = C V^2 / 2 (closed form: measured within 1e-15).
+    # zeta 0.1: the stored rows after the first hold round-off (1e-42 .. 1e-300 A); the
+    # landing check, scaled by those rows alone, left them NaN and warned (wave 61b)
     b, x0, R, Cc = _free_rlc(zeta)
     h = wh / (2 * math.pi * 1e6)
     r = p.simulate(b, 4 * h, engine="dsed", initial_state=x0, dt=h)
