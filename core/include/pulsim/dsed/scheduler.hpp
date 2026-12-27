@@ -1895,6 +1895,38 @@ private:
                 }
                 return signal_bound_(*dio, tau, xx, s0, v0);
             };
+            // The certificate above bounds a ring by twice its amplitude (2/|λ|²·|q z̈|), so a
+            // ring whose peak stays just short of the threshold is never certified at any size
+            // and the halving below spent its whole budget in every piece (100 pH / 1 pF ring
+            // 1 µV under a clamp: 8.5× the run's cost, no event). Here a ring's own share
+            // m_k(τ) = Re(q_k z̈_k(0) e^{λ_k τ} / λ_k²) is taken out of the ends exactly (the
+            // rest of z_k is affine in τ) and bounded once by its envelope |m_k| ≤ |q z̈|/|λ|²:
+            // s·g ≥ min(s·h_a, s·h_b) − E_rest − Σ envelope, h = g − Σ m_k. Read only in capped
+            // scan intervals (the uncapped path is unchanged); not with the pair margin
+            // (scan_defect: z̈ scaled) or an unsigned predicate.
+            const auto ring_clear = [&](Real a, Real g_a, Real b, Real g_b) {
+                if (halve_budget == 256 || s == 0 || cert->scan_defect > Real{0}) return false;
+                const Eigen::VectorXcd& q = cert->scan_q[ip];
+                const Real tau = a - t0, d = b - a;
+                Real e = Real{0}, ha = g_a, hb = g_b, mag = std::abs(g_a) + std::abs(g_b);
+                for (Eigen::Index k = 0; k < scan_aq_.size(); ++k) {
+                    const std::complex<Real> lam = cert->lambda[k];
+                    const Real re = lam.real(), r2 = std::norm(lam);
+                    const Real grow = std::exp(re * tau) * (re > Real{0} ? std::exp(re * d) : Real{1});
+                    const Real curv = scan_aq_[k] * grow * d * d / Real{8};
+                    const Real env = r2 > Real{0} ? scan_aq_[k] * grow / r2 : curv;
+                    if (!(env < curv)) { e += curv; continue; }
+                    const std::complex<Real> c = q[k] * scan_zdd_[k] / (lam * lam);
+                    ha -= (c * std::exp(lam * tau)).real();
+                    hb -= (c * std::exp(lam * (tau + d))).real();
+                    e += env;
+                    mag += Real{2} * env;
+                }
+                // 64 ulp of the values in play: a margin at round-off is no certificate
+                const Real sg = static_cast<Real>(s);
+                return std::min(sg * ha, sg * hb)
+                    > e + Real{64} * std::numeric_limits<Real>::epsilon() * mag;
+            };
             std::optional<Real> root;
             // An exact zero that just fired here (the decision kept the mode) or that
             // leaves on its event side is no zero-length event, but its drift out of
@@ -2057,7 +2089,7 @@ private:
                         const Piece v = st[static_cast<std::size_t>(--sp)];
                         const bool change = v.ga * v.gb < Real{0};
                         if (change ? (v.depth >= 40 || !(v.b - v.a > t_tol) || monotone(v.a, v.ga, v.b, v.gb))
-                                   : (certified(v.a, v.ga, v.b, v.gb) || v.depth >= 40 || !(v.b - v.a > t_tol))) {
+                                   : (certified(v.a, v.ga, v.b, v.gb) || ring_clear(v.a, v.ga, v.b, v.gb) || v.depth >= 40 || !(v.b - v.a > t_tol))) {
                             if (!change) continue;
                             if (r0 >= v.a && r0 <= v.b) return r0;
                             if (drift_exit_.size() > ip) drift_exit_[ip] = dx0;
@@ -2092,7 +2124,8 @@ private:
                 } else if (dio && ga * gb > Real{0} && static_cast<Real>(s) * ga > Real{0}
                            && aq_of()
                            && (Gauge ? !clear(ta, ga, tb, gb) && (gside >= 0 || affine())
-                                          : !certified(ta, ga, tb, gb) && affine())
+                                          : !certified(ta, ga, tb, gb) && affine()
+                                             && !ring_clear(ta, ga, tb, gb))
                            && std::abs(ga) > bound_at(ta, xa())
                            && std::abs(gb) > bound_at(tb, x_at(k + 1))) {
                     // F-X-5: halve until each piece is certified or holds a significant
@@ -2105,7 +2138,7 @@ private:
                     while (sp > 0 && !root && budget-- > 0) {
                         const Piece v = st[static_cast<std::size_t>(--sp)];
                         if (v.depth > 0 && (Gauge ? clear(v.a, v.ga, v.b, v.gb)
-                                                       : certified(v.a, v.ga, v.b, v.gb))) continue;
+                                                       : certified(v.a, v.ga, v.b, v.gb) || ring_clear(v.a, v.ga, v.b, v.gb))) continue;
                         if (v.depth >= 40 || !(v.b - v.a > t_tol)) continue;
                         const Real m = Real{0.5} * (v.a + v.b);
                         const Real gm = g_at(m);
