@@ -1423,6 +1423,9 @@ finds the turn-ons of a `dt=1e-9` run, also when each part value is changed by o
   chattering"; they run with `dt=1e-9`), and a DCM flyback with coupling 0.9999 at 20
   times finds a turn-on 6.3 ns late at 182.5 us.
 
+- A break that only grazes its threshold (an overshoot of 5.7e-12 V on a ramp under a
+  fast ring) is found 2.0 to 3.6 ns late at 3 of 17 run lengths; it changes no state.
+
 Compare the event count of a long `dsed` run with a `dt` run when a diode conducts in
 short blips on a fast ring. Measured 2026-12-27.
 
@@ -1435,6 +1438,12 @@ flyback, buck, synchronous buck and three-phase inverter references: device loss
 
 - A probe that is an expression of several readings (`"v(a)*i(b)"`) keeps the row
   reading (1.9e-4 off on a ring).
+- `device_loss_summary` splits a collapsed transient by its own rule, so a switch's
+  `P_avg` can differ from `res.avg("p(S)")` while the entries still add up to the source
+  energy (synchronous buck, high-side switch: 2.86e-3 W in the summary, 4.31e-3 W from
+  `res.avg`); when two switches of a full bridge turn on at the same instant the whole
+  collapse energy is booked to one of them (3.37e-3 W and 1.27e-3 W for two equal
+  switches). With or without a grid.
 - Branch-form circuits (`form: branch`) keep the old collapse with `dt` /
   `output_rtol=0` (a branch-form voltage doubler is 1.5e-6 V off the exact state after
   events).
