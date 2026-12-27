@@ -258,3 +258,45 @@ def test_window_bound_inside_a_row_reads_the_flow(kw, win):
     assert float(r.rms("i(L)", a, c)) == pytest.approx(math.sqrt(mean(i * i)), rel=1e-6)
     assert float(r.avg("p(R)", a, c)) == pytest.approx(R * mean(i * i), rel=1e-6)
     assert float(r.integral("v(n)", a, c)) == pytest.approx(mean(v) * (c - a), rel=1e-6, abs=1e-15)
+
+
+def test_many_rows_keep_the_standard_products(monkeypatch):
+    # wave 65: at 599k rows the 32 MiB bound held 7 of llc's 27 standard products, and 7 of
+    # 12 probes paid a full native pass each (49 s; one pass ~6 s). The standard products
+    # are now kept up to 8x the bound. Shrunk here so the old bound holds 2 products and
+    # the new one 16: the old code took 6 passes for these probes, now 1 (work counted).
+    from pulsim import _dsed_dispatch as dd
+    b, fn, te, _ = _ring_q500()
+    r = p.simulate(b, te / 4, engine="dsed", switch_fn=fn)
+    n_std = len(set(dd._standard_products(r)))
+    assert 3 <= n_std <= 14
+    monkeypatch.setattr(dd, "_QUAD_CACHE_BYTES", 2 * 8 * len(r.times))
+    calls = []
+    fn0 = r._interval_sq_fn
+
+    def counted(forms, prods, *a):
+        calls.append(len(prods))
+        return fn0(forms, prods, *a)
+    r._interval_sq_fn = counted
+    for nm in ("R", "L", "SH", "SL"):
+        r.avg(f"p({nm})")
+        r.rms(f"i({nm})")
+    assert len(calls) == 1
+    ref = weakref.ref(r)
+    del r, fn0, counted
+    gc.collect()
+    assert ref() is None
+
+
+def test_interval_means_are_shared_read_only_views():
+    # wave 65: each read of res.interval_means copied every mean row (65 MB at 599k rows,
+    # read twice per res.avg); now read-only views over the result, freed with it
+    b, fn, te, _ = _ring_q500()
+    r = p.simulate(b, te / 4, engine="dsed", switch_fn=fn)
+    a, c = r.interval_means, r.interval_means
+    assert np.shares_memory(a["states"], c["states"]) and np.shares_memory(a["t0"], c["t0"])
+    assert not a["states"].flags.writeable and not a["t1"].flags.writeable
+    ref = weakref.ref(r)
+    del r, a, c
+    gc.collect()
+    assert ref() is None

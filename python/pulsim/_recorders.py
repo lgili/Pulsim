@@ -674,12 +674,17 @@ def record_result(res, recs: "list[Recorder]", stream: bool = True,
         if flips:
             qa = q if q is not None else (t, left, idx, right)
             nogrid = getattr(res, "_sq_nogrid", False)
+            # wave 65: windows alone (res.avg / rms / integral): only the row intervals
+            # they overlap are read (each interval's pieces are its own)
+            span = (min(a for r in recs for a, _ in r.windows),
+                    max(b for r in recs for _, b in r.windows)) if all(
+                r.windows and not r.period and r.keep == "none" for r in recs) else None
             # dsed without a grid option (wave 60): rms from the exact flow, integral / avg
             # from the pass that reads i() / v() as before (bit for bit); only one of them
             # asked (sq False / "rms"): that pass only
-            qm = None if nogrid and not sq else _mean_pass(res, atoms, *qa, sq=bool(sq))
+            qm = None if nogrid and not sq else _mean_pass(res, atoms, *qa, sq=bool(sq), span=span)
             if nogrid and sq != "rms":
-                q0 = _mean_pass(res, atoms, *qa, exact_affine=False, sq=bool(sq))
+                q0 = _mean_pass(res, atoms, *qa, exact_affine=False, sq=bool(sq), span=span)
                 qm = q0 if not sq else (qm, q0) if qm is not None else None
     out = {}
     for r in recs:
@@ -751,7 +756,7 @@ _GL_S = (0.5 - 0.15 ** 0.5, 0.5, 0.5 + 0.15 ** 0.5)
 _GL_B = (5.0 / 18.0, 13.0 / 18.0)
 
 
-def _mean_pass(res, atoms, t, left, idx, right, exact_affine=True, sq=True):
+def _mean_pass(res, atoms, t, left, idx, right, exact_affine=True, sq=True, span=None):
     """``(times, left, event_rows, right)`` for the integral-type fields of
     a result that stores interval means (``res.interval_means``: esdirk43's
     stage quadrature, the exact engine's closed form): on each interval
@@ -781,18 +786,23 @@ def _mean_pass(res, atoms, t, left, idx, right, exact_affine=True, sq=True):
     st = states_as_array(res)
     if ms.ndim != 2 or st.ndim != 2 or ms.shape[1] != st.shape[1]:
         return None
+    # wave 65: rows of ms picked by one index chain, copied once and only for an affine
+    # reading (four copies of a 55 MB mean-state array per reading at 599k rows)
     r = np.searchsorted(t, t1)
-    ok = (r > 0) & (r < t.size)
-    r, t0, ms = r[ok], t0[ok], ms[ok]
-    ok = (t[r] == t1[ok]) & (t[r - 1] == t0)
-    r, ms = r[ok], ms[ok]
+    sel = np.flatnonzero((r > 0) & (r < t.size))
+    r = r[sel]
+    ok = (t[r] == t1[sel]) & (t[r - 1] == t0[sel])
+    r, sel = r[ok], sel[ok]
     if r.size:   # one mean per interval (a row stored twice keeps its first)
         r, first = np.unique(r, return_index=True)
-        ms = ms[first]
+        sel = sel[first]
+    if span is not None:   # ``span`` (a, b): only the intervals that overlap it
+        ok = (t[r] > span[0]) & (t[r - 1] < span[1])
+        r, sel = r[ok], sel[ok]
     ta, tb, h = t[r - 1], t[r], t[r] - t[r - 1]
     tp = (ta + _GL_B[0] * h, ta + _GL_B[1] * h)
     ok = (tp[0] > ta) & (tp[1] > tp[0]) & (tb > tp[1])
-    r, ms, h = r[ok], ms[ok], h[ok]
+    r, sel, h = r[ok], sel[ok], h[ok]
     tp = (tp[0][ok], tp[1][ok])
     builder = getattr(res, "_builder", None)
     affine = np.array([a[0] == "v" or (a[0] == "i" and builder is not None and (
@@ -804,7 +814,7 @@ def _mean_pass(res, atoms, t, left, idx, right, exact_affine=True, sq=True):
     ybar = np.zeros((r.size, len(atoms)))
     if affine.any():   # p() alone needs no mean rows (a full states copy)
         mst = np.array(st, dtype=float, copy=True)
-        mst[r] = ms
+        mst[r] = ms[sel]
         mv = _ResultView(res)
         mv.states = mst
         with warnings.catch_warnings():   # not states: the sample pass checked those
@@ -844,8 +854,8 @@ def _mean_pass(res, atoms, t, left, idx, right, exact_affine=True, sq=True):
     ev[rows[idx]] = True
     ev[rows[r - 1]] = True
     ev[rows[r]] = True
-    er = np.flatnonzero(ev)
-    return (tt, np.ascontiguousarray(ll), [int(j) for j in er], np.ascontiguousarray(rr[er]))
+    er = np.flatnonzero(ev)   # an int64 array: a list of 2.4M Python ints was 86 MB
+    return (tt, np.ascontiguousarray(ll), er, np.ascontiguousarray(rr[er]))
 
 
 def _quadrature_pass(res, atoms, t):
