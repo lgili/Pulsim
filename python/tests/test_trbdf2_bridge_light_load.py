@@ -79,16 +79,28 @@ def test_light_load_pair_located_on_its_sum(integrator):
     assert np.max(np.abs(v - v_ref)) <= 5e-5
 
 
-@pytest.mark.xfail(strict=False, reason="docs/known-limitations.md: light-load bridge "
-                   "recharges are missed on trbdf2 below a droop that grows with C (about "
-                   "10 mV at 0.1 and 1 mF, past 20 mV at 10 mF)")
+_R1E7 = pytest.mark.xfail(strict=False, reason="docs/known-limitations.md: light-load bridge "
+                          "at 0.1 mV of droop (R 1e7, 1 mF): every recharge taken on trbdf2 but "
+                          "v_C up to 37 % of a droop off dsed; esdirk43 0.80 mV and missed counts")
+
+
 @pytest.mark.parametrize("integrator", ["trbdf2", "esdirk43"])
-@pytest.mark.parametrize("R,C", [(3e5, 1e-3), (1e6, 1e-3), (1e7, 1e-3),
+@pytest.mark.parametrize("R,C", [(3e5, 1e-3), (1e6, 1e-3), pytest.param(1e7, 1e-3, marks=_R1E7),
                                  (1e4, 1e-2), (5e3, 1e-2)])
-def test_light_load_recharges_known_limitation(R, C, integrator):
+def test_light_load_recharges_taken(R, C, integrator):
+    """The light-load cases the release missed (nominal draw, recharges of dsed's 10, trbdf2 /
+    esdirk43: 3e5 8 / 10, 1e6 5 / 8, 1e7 1 / 1, 1e4 at 10 mF 7 / 9): a jumped forward window is
+    retaken and a pair forward on its sum is a crossing. Count exact; v_C between recharges
+    within 2 % of one droop (T/2 * V / (R C)) of dsed's, a missed recharge being 100 %.
+    Measured over FUZZ_SEED 0..60: every count exact, worst v_C 0.88 % of a droop (esdirk43
+    at 1e6; trbdf2 0.83 % at 1e4 / 10 mF). At 1e7 trbdf2 takes every recharge but reads v_C
+    up to 37 % of a droop off; esdirk43 misses counts on 7 of 61 draws (the xfail)."""
     on_ref, v_ref = _run(R, C, engine="dsed")
     on, v = _run(R, C, engine="trbdf2", **({} if integrator == "trbdf2" else {"integrator": "esdirk43"}))
-    assert on == on_ref and np.max(np.abs(v - v_ref)) <= 5e-5
+    droop = 0.01 * 98.6 / (R * C)
+    assert on_ref == 10
+    assert on == on_ref
+    assert np.max(np.abs(v - v_ref)) <= 2e-2 * droop
 
 
 @pytest.mark.parametrize("R", [1e5, 3e5, 1e6])
@@ -99,11 +111,14 @@ def test_esdirk43_light_load_diode_charge_and_loss(R):
     (the methods' gap, not a zero), the interpolated landing put the conduction's charge in
     the capacitor's history, and the stored rows carried ~0 A. Measured over FUZZ_SEED
     0..60 (2026-12-18): charge (integral and the entry's i_avg·T) within 1.23e-5 of dsed,
-    P_avg within 1.59e-5. At 1e6, 29 of 61 ulp draws miss one or two early recharges (the
-    known limitation below; +12 % in the window from the catch-up): the KCL check still
-    holds there, the dsed one xfails. Bands: KCL is the engine's own (C dv + int v/R, both
-    diodes of a pair) to 1e-3, the esdirk43 quadrature's share; charge 1.5e-4 and loss
-    2e-4 of dsed, about ten times the measured gap and far under the defect."""
+    P_avg within 1.59e-5. At 1e6 the release missed one or two early recharges on 49 of 61
+    ulp draws (+12 % in the window from the catch-up; the dsed check xfailed); every recharge
+    is now taken (v_C within 8.7e-6 V of dsed over FUZZ_SEED 0..60) and the charge and loss
+    read within 3.97e-4 / 3.56e-4 of dsed (median 4.6e-5 / 4.4e-5): a recharge of a 1 mV droop
+    is short enough that esdirk43's landing shares the window's charge less exactly. Bands:
+    KCL is the engine's own (C dv + int v/R, both diodes of a pair) to 1e-3, the esdirk43
+    quadrature's share; charge 1.5e-4 and loss 2e-4 of dsed at 1e5 / 3e5, about ten times
+    the measured gap; 1e-3 at 1e6 (2.5 times the worst draw); a missed recharge is >= 10 %."""
     from pulsim.losses import device_loss_summary
     out = {}
     for eng, kw in (("dsed", dict(engine="dsed")),
@@ -138,11 +153,12 @@ def test_esdirk43_light_load_diode_charge_and_loss(R):
     assert abs(q - q_kcl) <= 1e-3 * q_kcl
     assert abs(q_avg - q_kcl) <= 1e-3 * q_kcl
     if np.max(np.abs(v - v_ref)) > 5e-5:   # a missed recharge (>= 1 mV droop at 1e6)
-        pytest.xfail("a recharge missed (test_light_load_recharges_known_limitation): "
+        pytest.xfail("a recharge missed (test_light_load_recharges_taken): "
                      "the window holds the catch-up, the charge is right for this v_C")
-    assert abs(q - q_ref) <= 1.5e-4 * q_ref
-    assert abs(q_avg - q_ref) <= 1.5e-4 * q_ref
-    assert abs(P - P_ref) <= 2e-4 * P_ref
+    bq, bp = (1e-3, 1e-3) if R >= 1e6 else (1.5e-4, 2e-4)
+    assert abs(q - q_ref) <= bq * q_ref
+    assert abs(q_avg - q_ref) <= bq * q_ref
+    assert abs(P - P_ref) <= bp * P_ref
 
 
 @pytest.mark.parametrize("R,C", [(1e5, 1e-3), (3e5, 1e-3), (1e6, 1e-3), (1e4, 1e-2)])
