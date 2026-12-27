@@ -9658,7 +9658,7 @@ inline SimulationResult run_transient(
             const Real* ca = s_rl ? cap(lines.rl_c_start) : nullptr;
             const Real* sa = s_rl ? cap(lines.rl_s_start) : nullptr;
             for (Size j = 0; j < lines.n; ++j) {
-                if (lines.held[j] && !lines.piece[j]) continue;
+                if (lines.held[j]) continue;   // pieces too: their left's currents are no event's
                 hooks->line(ta, *xa, *ma, lines.t[j], lines.left[j], lines.m_left[j], ca,
                             cap(lines.c_left[j]), sa, cap(lines.s_left[j]));
                 ta = lines.t[j];
