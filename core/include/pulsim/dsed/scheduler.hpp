@@ -1992,7 +1992,7 @@ private:
                         ga = p.value(tstart, x_tmp_);
                         ta0 = tstart;
                         scan_from = k0;
-                        rung_start = sg == s && halve_budget != 256 && !std::getenv("PULSIM_NOFIXA");
+                        rung_start = sg == s && halve_budget != 256;
                     } else if (ga == Real{0}) {
                         continue;
                     }
@@ -2001,7 +2001,7 @@ private:
                     // step, so a crossing inside the step may still be significant to it)
                 }
             } else if (dio && just_fired && halve_budget != 256
-                       && static_cast<Real>(s) * ga < Real{0} && !std::getenv("PULSIM_NOFIXB")) {
+                       && static_cast<Real>(s) * ga < Real{0}) {
                 // A re-start past the threshold where this predicate just fired and the decision
                 // kept the mode (a graze: g dips ~1e-8 V under it for ~0.5 ps; the root is the
                 // dip's entry, g = -9.9e-13 here): g comes back to the admissible side within the
