@@ -2691,6 +2691,14 @@ inline SimulationResult run_transient(
         // commutation-record loop runs per diode), a const local is not.
         Real t_step = Real{0};
         Real t_prev_step = Real{0};
+        // The step's width: dt, but t_end − t_prev on the one short step that ends a
+        // run whose t_end is off the dt grid (store_every 1: a decimated grid stays uniform)
+        Real h_step = opts.dt;
+        const bool end_off_grid = opts.store_every <= 1 && n_steps > 0 &&
+            opts.t_end - fixed_grid.at(k_off + n_steps - 1) >
+                std::max(Real{1e-9} * opts.dt, Real{64} * std::numeric_limits<Real>::epsilon() *
+                                                   std::abs(opts.t_end));
+        const Size n_run = n_steps + (end_off_grid ? 1 : 0);
         Real gate_t = Real{0};
         Size n_ev = 0;
         bool ev_overflow = false;
@@ -6210,10 +6218,11 @@ inline SimulationResult run_transient(
             }
         };
         auto step_begin = [&](Size k) PULSIM_STEP_PHASE {
-            const Real t = t_step = fixed_grid.at(k_off + k);
+            const Real t = t_step = k == n_steps ? opts.t_end : fixed_grid.at(k_off + k);
             t_reached = t;
             k_reached = k;
             const Real t_prev = t_prev_step = fixed_grid.at(k_off + k - 1);
+            h_step = k == n_steps ? t - t_prev : opts.dt;
             if (opts.b_extra_linear) [[unlikely]] {   // the last step's end read starts this one
                 if (lin_r1 == t_prev) {
                     std::swap(lin_b0, lin_b1);
@@ -8449,7 +8458,7 @@ inline SimulationResult run_transient(
             // step; the retry's sub_dt when a step had to be
             // re-taken. Also distinguishes the corrected path — no
             // separate flag is needed.
-            committed_dt = opts.dt;
+            committed_dt = h_step;
             step_retried = false;
             mask_cycle = false;    // per OUTER step, not per sub-step
             // a gated device's record compares with the last OUTER step's
@@ -8510,7 +8519,7 @@ inline SimulationResult run_transient(
                     }
                     if (has_b_jumps) tj = std::min(tj, b_jump_after(t_prev - left_by));
                     if (tj < t) {
-                        rs_trig_loc = std::clamp(tj - t_prev, Real{0}, kGamma * opts.dt);
+                        rs_trig_loc = std::clamp(tj - t_prev, Real{0}, kGamma * h_step);
                     }
                 }
             }
@@ -8519,12 +8528,12 @@ inline SimulationResult run_transient(
             // The final solve of this step was a restart stage, so the
             // deferred commit below is a backward-Euler one (at γh).
             committed_be = false;
-            be_commit_h = kGamma * opts.dt;   // set by run_restart
+            be_commit_h = kGamma * h_step;   // set by run_restart
             if (lt) lt->trap_piece(Real{0});   // no trapezoidal piece yet
             // (A split step accumulates per sub-interval: no discarded
             // b_extra_fn call at (t, dt).)
             if (!restart && n_ev == 0) {
-                accumulate_b_extra(t, opts.dt);
+                accumulate_b_extra(t, h_step);
             }
             try {
                 if (split) {
@@ -8555,7 +8564,7 @@ inline SimulationResult run_transient(
                             const Real b = last ? t : ev_t[i];
                             // The whole step keeps opts.dt exactly (t - t_prev
                             // is not, in floating point): the nominal factor.
-                            Real h = (i == 0 && last) ? opts.dt : b - a;
+                            Real h = (i == 0 && last) ? h_step : b - a;
                             bool be = i == 0 ? restart : true;
                             bool move_at_b = false;   // a located turn-off within snap of b, not last
                             if (i > 0) {
@@ -8573,7 +8582,7 @@ inline SimulationResult run_transient(
                                                                   : kGamma * h,
                                             i > 0 ? !(has_ramps && ramp_corners_only(i - 1)) : (rs_trig_t == t_prev && rs_trig_ev));
                             } else {
-                                if (i > 0 || h != opts.dt) {
+                                if (i > 0 || h != h_step) {
                                     accumulate_b_extra(b, h);
                                 }   // else: accumulated at (t, dt) above
                                 if (sx.on) [[unlikely]] sx.begin(a, x);
@@ -8797,7 +8806,7 @@ inline SimulationResult run_transient(
                         // stage 1 already spans γ²·dt, and the probe would record the
                         // rest of a resolved collapse as a jump at t (a 50 ns junction
                         // capacitor after a 0.5·dt piece: a second right-limit row).
-                        if (committed_be && rs_piece_a > t_prev && t - rs_piece_a < kGamma * opts.dt) {
+                        if (committed_be && rs_piece_a > t_prev && t - rs_piece_a < kGamma * h_step) {
                             anchor_t = t;
                             restart_left = std::max(restart_left, Size{1});
                         }
@@ -8806,7 +8815,7 @@ inline SimulationResult run_transient(
                     split_step();
                 } else {
                 if (!restart) {
-                    run_event_iteration(t, opts.dt);
+                    run_event_iteration(t, h_step);
                     if (restart_rule && iters > 1) {
                         // A diode flipped inside a trapezoidal step:
                         // that is a discontinuity too. Back to the step
@@ -8823,8 +8832,8 @@ inline SimulationResult run_transient(
                     }
                 }
                 if (restart) {
-                    restart_lined(restart_lined, run_event_iteration, t_prev, opts.dt,
-                                rs_trig_t == t_prev ? rs_trig_loc : kGamma * opts.dt,
+                    restart_lined(restart_lined, run_event_iteration, t_prev, h_step,
+                                rs_trig_t == t_prev ? rs_trig_loc : kGamma * h_step,
                                 rs_trig_t == t_prev && rs_trig_ev);
                     committed_be = true;
                 }
@@ -8924,7 +8933,7 @@ inline SimulationResult run_transient(
                     kink_next_t = std::numeric_limits<Real>::quiet_NaN();   // (run unflagged: no carry)
 
                     const Size n_sub = step::HalvingLadder::n_sub(h);
-                    const Real sub_dt = step::HalvingLadder::sub_dt(opts.dt, h);
+                    const Real sub_dt = step::HalvingLadder::sub_dt(h_step, h);
                     bool all_ok = true;
                     for (Size j = 0; j < n_sub; ++j) {
                         const Real t_sub =
@@ -9026,7 +9035,7 @@ inline SimulationResult run_transient(
                         "snubber, a softer device model, or a look at "
                         "the device the message above names.{}{}",
                         t, step::HalvingLadder::n_sub(halving_cap),
-                        step::HalvingLadder::sub_dt(opts.dt, halving_cap),
+                        step::HalvingLadder::sub_dt(h_step, halving_cap),
                         step::HalvingLadder::n_sub(halving_cap), why,
                         newton_failed
                             ? "\nIf the node named above sits in a "
@@ -9074,7 +9083,7 @@ inline SimulationResult run_transient(
                 }
                 if (!sens_inline) {
                     sens_begin(t_prev, x_prev);
-                    sens_stage(0, step::psi_trapezoidal(opts.dt), t, opts.dt);
+                    sens_stage(0, step::psi_trapezoidal(h_step), t, h_step);
                 }
                 sens_inline = false;
             }
@@ -9923,7 +9932,7 @@ inline SimulationResult run_transient(
         auto run_twin = [&]() PULSIM_STEP_DRIVER {
             step::FixedController clock{.clock = {fixed_grid.t0, fixed_grid.dt, k_off},
                                         .k = 1,
-                                        .n_steps = n_steps};
+                                        .n_steps = n_run};
             (void)step::run<step::Trapezoidal>(clock, body);
         };
         // stepper 14.1 S4: with ticks the same phases run by segments; a
@@ -9939,7 +9948,7 @@ inline SimulationResult run_transient(
         auto run_twin_ticks = [&]() PULSIM_STEP_DRIVER {
             step::FixedController clock{.clock = {fixed_grid.t0, fixed_grid.dt, k_off},
                                         .k = 1,
-                                        .n_steps = n_steps};
+                                        .n_steps = n_run};
             auto at_instant = [&]() PULSIM_STEP_PHASE {
                 return fixed_grid.at(k_off + clock.k)
                     >= tick_queue.next_of(events::Kind::ControlTick) - tick_tol;

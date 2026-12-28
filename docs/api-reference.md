@@ -100,7 +100,7 @@ The same rows ride on every exact run as `result.exact["segments"]`, with
 exact (what `'auto'` would route to exact; report only, read by nothing).
 
 Returns a `SimulationResult` with parallel arrays:
-- `result.times` — `list[float]`. With a fixed `dt`: length `floor((t_end − t_start) / dt) + 1`, or that divided by `store_every` (rounded up) when decimation is on. Without one the grid is **variable-step** and the spacing is not uniform — average with [the time-weighted helpers](#statistics-over-a-result-time-weighted), not `.mean()`.
+- `result.times` — `list[float]`. With a fixed `dt`: length `floor((t_end − t_start) / dt) + 1`, plus one row at `t_end` when it is off the `dt` grid (`engine='pwl'` ends with one short step there), or that divided by `store_every` (rounded up) when decimation is on (a decimated run stops at its last grid row). Without one the grid is **variable-step** and the spacing is not uniform — average with [the time-weighted helpers](#statistics-over-a-result-time-weighted), not `.mean()`.
 - `result.states` — read-only `numpy.ndarray` of shape
   `(num_steps, pool.state_size(graph))`. A **zero-copy view** over the
   kernel's contiguous sample buffer (v2.0): indexing, slicing,
