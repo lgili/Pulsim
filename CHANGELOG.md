@@ -13,6 +13,31 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   opening v(da) 24.00002377 V (`dsed` 24.0000238 V) beside the right limit's 3.24e9 V. The
   default view is unchanged.
 
+### Fixed (wave 62, variable step)
+
+- `trbdf2`: a light-load diode bridge no longer misses recharges. A V_f = 0.7 V bridge
+  onto 1 mF at R = 3e5 / 1e6 took 8 / 5 of 10 recharges, onto 10 mF at R = 1e4 7 of 10
+  (ripple 6.56 / 2.96 / 20.0 mV against 3.28 / 0.985 / 9.81 mV on `dsed`); it now takes
+  10 of 10 on both integrators and the ripple is within 0.12 % of `dsed` (esdirk43 at 1e6:
+  +0.59 %). A 20 kHz bridge
+  at 1e5 / 100 uF took 0 of 128 and now takes 128. A step that jumps a diode's forward
+  window is retaken to end inside it (`res._trbdf2_stats['n_hidden_windows']` counts
+  them); such runs take 3 to 55 % more steps.
+- `trbdf2`: a step cap `dt` no longer makes a diode bridge miss its recharges. The step's
+  round-off bound on each diode grows as the step shrinks (75 mV at `dt` = 1 us onto 1 mF)
+  while the floating island's common mode does not move, so one diode of the pair read forward
+  alone first and the pair's sum crossed later, under that bound: neither was taken. A
+  V_f = 0.7 V bridge onto 1 mF took 4 / 1 / 0 of 8 recharges at R = 1e4 / 1e5 / 1e6 with
+  `dt` = 1 us (ripple 196 / 68.9 / 7.9 mV against 97.1 / 9.81 / 0.985 mV on `dsed`) and 4 of 8
+  at 1e6 with `dt` = 10 us; the pair's sum is now the crossing whatever its diodes read
+  alone, and every `dt` from 100 us to 0.1 us takes 8 of 8 with the ripple within 0.01 % of
+  `dsed`.
+- `trbdf2`: the diode charge of a light-load rectifier read from the rows stays open
+  (bridge onto 1 mF at R = 1e5 / 3e5 / 1e6: -0.59 / -1.76 / -6.3 % against `dsed`; 10 mF at
+  1e4 -3.8 %; 3 mF at 1e6 -48.9 %; the half-wave and 3 mF / 3 MOhm / 60 Hz worse). Storing
+  the step's quadrature mean was tried and not landed: it broke the charge balance between
+  series diodes and made the readers disagree (`docs/known-limitations.md`).
+
 ### Fixed (wave 67, exact engine: fast rings without `dt`)
 
 - `engine="dsed"` without `dt` still lost turn-ons of a diode that conducts on every
