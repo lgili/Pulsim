@@ -741,7 +741,9 @@ struct SimulationResult {
     /// (the event split): after sample `inner_event_after[j]`, at
     /// `inner_event_times[j]`, the left limit (the sub-step that ended
     /// there, under its mask) and the right limit as above (a NaN row:
-    /// none). `has_event_limits` false: no record (Python reads None).
+    /// none); also each piece of a sub-stepped restart interval (a solved
+    /// state; right = left where nothing jumps), so the readers take the
+    /// pieces' lines. `has_event_limits` false: no record (Python reads None).
     bool has_event_limits = false;
     Size event_limit_width = 0;
     Size event_limit_switches = 0;

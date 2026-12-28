@@ -7495,7 +7495,7 @@ inline SimulationResult run_transient(
             }
             if (inner && j >= lines.cap) return;
             if (inner) {   // the event's right limit (state value)
-                lines.held[j] = false;
+                lines.held[j] = lines.piece[j] = false;
                 lines.rl_right_jump[j] = ip_jump;
                 lines.rl_right_ok[j] = lines.rl_ok && !rl_unpub;
                 lines.rl_left_right[j] = lines.rl_left;
@@ -7602,6 +7602,7 @@ inline SimulationResult run_transient(
                 lines.right_ok[q] = true;
                 if (lt_newton) [[unlikely]] lines.p_right_ok[q] = false;
                 lines.held[q] = true;   // quadrature only: no inner event
+                lines.piece[q] = false;
                 lines.n = q + 1;
             }
             if (caps) {
@@ -7876,7 +7877,8 @@ inline SimulationResult run_transient(
                     lined(lined, rei, ta, hk, k == 0 ? loc : kGamma * hk, k == 0 && ev);
                     rs_sub.inner = false;
                     // a sub-step's start is quadrature only, no event row
-                    if (k > 0 && j0 < lines.n && j0 < lines.cap && lines.t[j0] == ta) lines.held[j0] = true;
+                    if (k > 0 && j0 < lines.n && j0 < lines.cap && lines.t[j0] == ta)
+                        lines.held[j0] = lines.piece[j0] = true;
                     if (!last) commit_backward_euler(be_commit_h);
                     ta += hk;
                 }
@@ -9555,13 +9557,19 @@ inline SimulationResult run_transient(
                 }
                 put_mask(lines.rl_m_start, result.right_limit_switch_bits);
             }
+            // a sub-stepped interval's pieces are rows too (solved states at their
+            // times; continuous there): the readers took one line over the whole
+            // interval, so a product (i², v·i) of a snubber dump read 58 % low
             for (Size j = 0; j < lines.n; ++j) {
-                if (lines.held[j]) continue;
+                if (lines.held[j] && !lines.piece[j]) continue;
                 result.inner_event_after.push_back(before);
                 result.inner_event_times.push_back(lines.t[j]);
                 put_x(lines.left[j], result.inner_event_left);
                 put_mask(lines.m_left[j], result.inner_event_left_bits);
-                if (lines.rl_right_ok[j]) {
+                if (lines.piece[j] && !lines.rl_right_ok[j]) {
+                    put_x(lines.left[j], result.inner_event_right);
+                    put_mask(lines.m_left[j], result.inner_event_right_bits);
+                } else if (lines.rl_right_ok[j]) {
                     put_x(lines.rl_right[j], result.inner_event_right);
                     put_mask(lines.rl_m_right[j], result.inner_event_right_bits);
                 } else {
@@ -9594,10 +9602,16 @@ inline SimulationResult run_transient(
                   lines.start ? &lines.m_start
                               : before == 0 && row0_redecided ? &given_mask : nullptr,
                   false);
+            // a sub-step piece is a row (inner event above): not held for the readers,
+            // unless a Newton law is in the run: the readers evaluate it AT a start, and a
+            // piece's start is a stage combination (a Shockley freewheel diode read
+            // 0.279 C for 1.1e-5 C); held, its row's line runs on solved states
+            const bool piece_q = !nl_refresh_effective;
             for (Size j = 0; j < lines.n; ++j) {
                 const bool r = lines.right_ok[j];
                 put_q(lines.t[j], r ? lines.right[j] : lines.left[j],
-                      r ? &lines.m_right[j] : &lines.m_left[j], lines.held[j]);
+                      r ? &lines.m_right[j] : &lines.m_left[j],
+                      lines.held[j] && !(lines.piece[j] && piece_q));
             }
         };
         // F-4-4: a step taken on lines to the in-loop recorder line by line
@@ -9644,7 +9658,7 @@ inline SimulationResult run_transient(
             const Real* ca = s_rl ? cap(lines.rl_c_start) : nullptr;
             const Real* sa = s_rl ? cap(lines.rl_s_start) : nullptr;
             for (Size j = 0; j < lines.n; ++j) {
-                if (lines.held[j]) continue;
+                if (lines.held[j]) continue;   // pieces too: their left's currents are no event's
                 hooks->line(ta, *xa, *ma, lines.t[j], lines.left[j], lines.m_left[j], ca,
                             cap(lines.c_left[j]), sa, cap(lines.s_left[j]));
                 ta = lines.t[j];
