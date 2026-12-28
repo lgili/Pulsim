@@ -2199,6 +2199,10 @@ class CircuitBuilder:
         """
         Role hint for `node_id`. Returns 'ground' for the ground node and 'internal' for all others.
         """
+    def nominal_of(self, name: str) -> float | None:
+        """
+        The nominal declared with set_nominal for `name` (same spellings), or None.
+        """
     def open_scope(self, path: str, kind: str = '') -> str:
         """
         Open scope `path` (relative to the open scope; returns its full path). Parameters declared until close_scope() belong to it and expressions look names up from it outward. Prefer `with builder.scope(path):`.
@@ -2257,6 +2261,10 @@ class CircuitBuilder:
         capacitor (volts), inductor or voltage source (amps). Raises
         out_of_range if the name doesn't match a registered
         branch, ValueError for any other kind of device.
+        """
+    def set_nominal(self, name: str, value: float, *, through: float | None = None) -> None:
+        """
+        Declare the magnitude of one unknown: a node's across value ("out" or "v(out)": V, degC, rad/s, A on a magnetic node) or a device's state ("L1" or "i(L1)": an inductor / winding / source current). through= sets a node's KCL-row scale (default: the largest declared current nominal incident on it, else value x 1 S). Stored only in this release: no number changes. ValueError for a value that is not finite and > 0, ground, or a name that is both a node and a device; NetlistError for an unknown name or a device without a state (set it on its nodes). A second call on the same name replaces the first. pulsim.suggest_nominals(builder) proposes values.
         """
     def set_param(self, name: str, value: float) -> None:
         """
@@ -4512,6 +4520,14 @@ class Circuit:
     def node_id_of(self, name: str) -> int:
         """
         As CircuitBuilder.node_id_of().
+        """
+    def nominal_of(self, name: str) -> float | None:
+        """
+        The nominal declared for node / device `name` (CircuitBuilder.set_nominal; "v(out)" / "i(L1)" too), or None.
+        """
+    def nominal_tables(self) -> tuple:
+        """
+        (nominal, row_nominal): one nominal per unknown (state layout, CircuitBuilder.state_var_names()) and one per residual row, both empty when nothing is declared. No engine reads them yet.
         """
     def parameters(self) -> list[Parameter]:
         """

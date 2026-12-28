@@ -337,6 +337,46 @@ how far off that inference can be. ρ is therefore taken, in order, from:
 
 `set_nominal(node, v, through=i)` overrides it.
 
+**Phase 2 decisions (2026-12-28, where the text above is silent).**
+- Storage: `CircuitBuilder` keeps the declarations by canonical name (node or device),
+  so a renumbering (winding, saturable core) carries them; `ir::Circuit` lowers them once,
+  lazily, with its other tables. Spellings: `"out"`, `"L1"`, `"v(out)"`, `"i(L1)"`; a bare
+  name that is both a node and a device is refused (spell it), ground is refused,
+  `through=` on a device is refused.
+- YAML: not on node / device entries (netlist nodes are implicit and a nominal may be
+  spelled `v()` / `i()`). The IR document takes a top-level `nominals:` list of
+  `{node | device, value, through}`; the netlist format takes `circuit.nominals:`, a map
+  name -> magnitude (no `through`).
+- ρ of a branch's own row (a voltage equation; the rule above covers KCL rows only): the
+  larger ν_v of its two pins, 1 if both are ground. Revisit when phase 4/5 consumes it.
+- `NominalView` is a member of `SimulationOptions`, `TrBdf2Options` and the dsed adapter,
+  but `simulate()` does not fill it in phase 2 (nothing reads it; filling it would be work
+  per run for no effect). The phase that first consumes it fills it from
+  `Circuit::nominal()` / `row_nominal()`.
+- `suggest_nominals`: a "network" is the nodes joined by branches other than through
+  ground; the node rule takes the largest voltage-like source level (thermal and mechanical
+  sources in their own unit) or a larger capacitor IC; the branch rule takes that level over
+  the smallest resistance of the network, or the largest current source. No device rating
+  is read (no kind carries one), so the thermal "ambient plus rating" rule reduces to the
+  ambient source. Keys are spelled `v()` / `i()`, so applying them is never ambiguous.
+- Battery (§4) as built: halfwave, bridge 1e4 Ω, a buck with a level-1 MOSFET, a thermal
+  RC; 120 cells. The flyback with a nA clamp is not built (the 244-reject clamp case is
+  phase 3's own pinning test). The MOSFET has no body diode (its fixed 1e3 S does not
+  scale) and the buck is graded against pwl (dsed refuses level-1 MOSFETs). The thermal RC
+  is driven by a VCCS from a PWM source (a loss port's electrical side does not scale).
+  pwl runs at dt 1e-6 / 1e-5 / 1e-7 (its invariance does not depend on dt). Counts pass
+  within max(5 %, 2). A "forbids" warning at a level is a failure.
+- Measured on today's build (63 of 120 cells fail, pinned as `xfail(strict=False)`):
+  refusals at kz = 1e6 on the bridge, all four engines; trbdf2 halfwave 1081..2647 steps
+  and 46..188 rejects (base 2045 / 112); esdirk43 20..140 rejects (base 62); dsed rows
+  10 062..10 422 (halfwave), 3 900..9 898 (bridge), 441 vs 2 668 (thermal RC at
+  kv = 1e-6); per-unit value drift: pwl up to 5.6e-4, trbdf2 2.0e-5, esdirk43 1.1e-3, all
+  on the level-1 MOSFET buck (Newton tolerances, phase 5); trbdf2 / esdirk43 warn
+  "held diode ... forbids" on the bridge at kz = 1e-3 and kv = 1e4. The halfwave µV loss
+  shift (+1.4e-4 absolute on trbdf2) is inside the §4 band (2x its 1.0e-4 distance to dsed),
+  so that cell fails on its counts only. The pwl 10 MV warning of §3.1 does not appear at
+  the battery's kv = 1e4.
+
 ### 5.2 Where the scale vector lives
 
 `ir::Circuit` stores two vectors in the lowered tables, beside `unit`: `nominal` (one per MNA

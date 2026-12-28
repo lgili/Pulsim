@@ -941,6 +941,26 @@ void init_module(py::module_& m) {
               py::arg("name"),
               "Look up or create a node by name. "
               "\"gnd\" / \"GND\" / \"0\" alias to ground.")
+        .def("set_nominal", &builder::CircuitBuilder::set_nominal,
+              py::arg("name"), py::arg("value"), py::kw_only(),
+              py::arg("through") = py::none(),
+              "Declare the magnitude of one unknown: a node's across value "
+              "(\"out\" or \"v(out)\": V, degC, rad/s, A on a magnetic node) or "
+              "a device's state (\"L1\" or \"i(L1)\": an inductor / winding / "
+              "source current). through= sets a node's KCL-row scale (default: "
+              "the largest declared current nominal incident on it, else "
+              "value x 1 S). Stored only in this release: no number changes. "
+              "ValueError for a value that is not finite and > 0, ground, or a "
+              "name that is both a node and a device; NetlistError for an "
+              "unknown name or a device without a state (set it on its nodes). "
+              "A second call on the same name replaces the first. "
+              "pulsim.suggest_nominals(builder) proposes values.")
+        .def("nominal_of",
+              [](const builder::CircuitBuilder& b, std::string_view name) {
+                  return b.nominal_of(name);
+              }, py::arg("name"),
+              "The nominal declared with set_nominal for `name` (same "
+              "spellings), or None.")
         .def("add_voltage_source",
               &builder::CircuitBuilder::add_voltage_source,
               py::arg("name"), py::arg("n_pos"),

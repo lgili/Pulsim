@@ -6,6 +6,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added (nominal values declared, stored only: no number changed)
+
+- `CircuitBuilder.set_nominal(name, value, *, through=None)` declares the magnitude of one unknown: a node's across value (`"out"` / `"v(out)"`) or a device's state current (`"L1"` / `"i(L1)"`); `nominal_of(name)` on the builder and on `Circuit` reads it back. Refused: a value that is not finite and > 0, ground, an unknown name, a name that is both a node and a device, a device without a state (`"R1" has no state; set the nominal on its nodes`). YAML both ways (`nominals:` in `Circuit.to_yaml` / `from_yaml`; `circuit.nominals: {out: 400}` in a netlist). `value_hash` folds nominals in only when some are declared, so every existing circuit keeps its hash. `Circuit.nominal_tables()` gives the per-unknown and per-row tables (empty when undeclared). No engine reads them yet: a run with nominals is bit-identical to one without.
+- `pulsim.suggest_nominals(builder)` proposes `{"v(node)" | "i(dev)": (value, reason)}` from the circuit's sources, capacitor ICs and smallest resistances, and applies nothing.
+- `python/tests/test_scale_invariance.py`: one circuit scaled over impedance (1e-3..1e6) and voltage (1e-6..1e4) levels on four engines; the 63 of 120 cells that are not scale invariant today are pinned with their measured values (the 1e4-ohm bridge refused by all engines at 1e6, trbdf2 halfwave steps 1081..2647 against 2045, up to 1.1e-3 per-unit drift on a level-1 MOSFET buck).
+
+### Fixed (units on results, review)
+
+- `res.record_units(rec)` refuses (`NetlistError`) a record whose devices or nodes this run's circuit does not hold, instead of answering by name; the loss-unit cache no longer gives a numeric key no unit after a call where it was `None`.
+
 ### Added (units on results, no number changed)
 
 - `res.unit(probe)` on every engine (`pwl`, `trbdf2`, `esdirk43`, `dsed`): `v(node)` / `v(a,b)` / a node name read the node's across unit (`V`, `degC`, `rad/s`, `rad`, `A` on a magnetic pin), `i(dev)` / a device name its domain's through unit (`A`, `W` heat flow, `N·m`, `V` flux rate), `p(dev)` `W`, `sw.on` `1`. A `v(a,b)` across two domains or units, or an expression of several readings, raises `ValueError` naming it. `res.state_units` lists one unit per state column; `pulsim.scope` labels its axes with it.

@@ -1,0 +1,169 @@
+"""Declaring nominal values (add-variable-nominal-and-units 2.1-2.3).
+
+``CircuitBuilder.set_nominal`` stores a magnitude per unknown; in this phase
+nothing reads it, so every number is unchanged (the battery's control test
+pins bit-identity on four engines). Here: validation, spellings, the value
+hash, YAML both ways, the lowered tables and the rho rule, carrying by name
+through a winding / saturable core, and ``suggest_nominals``.
+"""
+from __future__ import annotations
+
+import math
+
+import pytest
+
+import pulsim as p
+
+
+def _rl():
+    b = p.CircuitBuilder()
+    b.add_voltage_source("V", "in", "gnd", 400.0)
+    b.add_resistor("R1", "in", "a", 2.0)
+    b.add_inductor("L1", "a", "out", 1e-3)
+    b.add_capacitor("C", "out", "gnd", 1e-6)
+    b.add_resistor("R2", "out", "gnd", 10.0)
+    return b
+
+
+@pytest.mark.parametrize("value", [0.0, -1.0, math.nan, math.inf])
+def test_value_must_be_finite_and_positive(value):
+    b = _rl()
+    with pytest.raises(ValueError, match="finite magnitude > 0"):
+        b.set_nominal("out", value)
+    with pytest.raises(ValueError, match="finite magnitude > 0"):
+        b.set_nominal("out", 1.0, through=value)
+
+
+def test_refusals_name_what_is_wrong():
+    b = _rl()
+    with pytest.raises(p.NetlistError, match='"R1" has no state; set the nominal on its nodes'):
+        b.set_nominal("R1", 1.0)
+    with pytest.raises(p.NetlistError, match='no node or device of this circuit is named "zz"'):
+        b.set_nominal("zz", 1.0)
+    with pytest.raises(p.NetlistError, match="named \"L1\""):
+        b.set_nominal("v(L1)", 1.0)   # v() names a node
+    with pytest.raises(ValueError, match="ground is the reference"):
+        b.set_nominal("gnd", 1.0)
+    with pytest.raises(ValueError, match="through= is a node's residual scale"):
+        b.set_nominal("L1", 1.0, through=2.0)
+    b.add_resistor("out2", "out", "gnd", 1.0)
+    b.add_inductor("x", "out", "x", 1e-3)
+    b.add_resistor("Rx", "x", "gnd", 1.0)
+    with pytest.raises(ValueError, match='both a node and a device; spell "v\\(x\\)" or "i\\(x\\)"'):
+        b.set_nominal("x", 1.0)
+    b.set_nominal("v(x)", 3.0)
+    b.set_nominal("i(x)", 4.0)
+    assert (b.nominal_of("v(x)"), b.nominal_of("i(x)")) == (3.0, 4.0)
+
+
+def test_spellings_replace_and_read_back():
+    b = _rl()
+    assert b.nominal_of("out") is None and b.nominal_of("L1") is None
+    b.set_nominal("v(out)", 100.0)
+    b.set_nominal("out", 400.0)            # same node: replaces
+    b.set_nominal("i(L1)", 20.0)
+    b.set_nominal("V", 30.0)               # a source current is a state
+    assert b.nominal_of("out") == b.nominal_of("v(out)") == 400.0
+    assert b.nominal_of("L1") == b.nominal_of("i(L1)") == 20.0
+    c = b.build()
+    assert (c.nominal_of("out"), c.nominal_of("i(L1)"), c.nominal_of("in")) == (400.0, 20.0, None)
+    with pytest.raises(p.NetlistError):
+        c.nominal_of("nope")
+
+
+def test_value_hash_folds_nominals_only_when_declared():
+    h0, s0 = _rl().build().value_hash(), _rl().build().structure_hash()
+    b = _rl()
+    b.set_nominal("out", 400.0)
+    b.set_nominal("L1", 20.0)
+    c = b.build()
+    assert c.value_hash() != h0 and c.structure_hash() == s0
+    b2 = _rl()   # declaration order does not matter
+    b2.set_nominal("L1", 20.0)
+    b2.set_nominal("out", 400.0)
+    assert b2.build().value_hash() == c.value_hash()
+    b2.set_nominal("out", 401.0)
+    assert b2.build().value_hash() != c.value_hash()
+
+
+def test_yaml_round_trip_keeps_nominals():
+    b = _rl()
+    b.set_nominal("out", 400.0, through=5.0)
+    b.set_nominal("i(L1)", 20.0)
+    c = b.build()
+    text = c.to_yaml()
+    assert "nominals:" in text
+    c2 = p.Circuit.from_yaml(text)
+    assert c2.value_hash() == c.value_hash()
+    assert c2.nominal_tables() == c.nominal_tables()
+    assert "nominals:" not in _rl().build().to_yaml()
+    with pytest.raises(ValueError, match="nominals"):
+        p.Circuit.from_yaml(text.replace("value: 20", "value: -20"))
+
+
+def test_netlist_yaml_takes_a_nominals_map():
+    text = (
+        "circuit:\n  devices:\n"
+        "    - {type: voltage_source, name: V1, from: a, to: gnd, V: 10.0}\n"
+        "    - {type: resistor, name: R1, from: a, to: b, R: 1.0}\n"
+        "    - {type: inductor, name: L1, from: b, to: gnd, L: 1e-3}\n"
+        "  nominals: {a: 10, \"i(L1)\": 2}\n")
+    b = p.load_yaml_string(text)
+    b = getattr(b, "builder", b)
+    assert (b.nominal_of("a"), b.nominal_of("L1")) == (10.0, 2.0)
+    with pytest.raises(RuntimeError, match="no state"):
+        p.load_yaml_string(text.replace('"i(L1)": 2', "R1: 2"))
+
+
+def test_tables_empty_undeclared_and_the_rho_rule():
+    b = _rl()
+    assert b.build().nominal_tables() == ([], [])
+    names = b.state_var_names()   # V(in) V(a) V(out) Is(V) I(L1)
+    b.set_nominal("out", 400.0)
+    b.set_nominal("a", 50.0, through=7.0)
+    b.set_nominal("L1", 20.0)
+    nu, rho = b.build().nominal_tables()
+    assert len(nu) == len(rho) == len(names)
+    col = {n: i for i, n in enumerate(names)}
+    assert nu[col["V(out)"]] == 400.0 and nu[col["V(a)"]] == 50.0 and nu[col["I(L1)"]] == 20.0
+    assert nu[col["V(in)"]] == nu[col["Is(V)"]] == 1.0
+    assert rho[col["V(a)"]] == 7.0        # through= overrides
+    assert rho[col["V(out)"]] == 20.0     # the declared current incident on it
+    assert rho[col["V(in)"]] == 1.0       # nu_v x 1 S
+    assert rho[col["I(L1)"]] == 400.0     # a branch row: the larger pin nu_v
+    assert rho[col["Is(V)"]] == 1.0
+
+
+def test_device_nominals_follow_the_name_through_winding_and_core():
+    b = p.CircuitBuilder()
+    b.add_sine_voltage_source("Vs", "e", "gnd", 0.0, 10.0, 1e3)
+    b.add_resistor("Rs", "e", "p", 1.0)
+    b.add_winding("W", "p", "gnd", "m1", "gnd", 20)
+    b.add_permeance("Pc", "m1", "gnd", 2.6e-6)
+    b.add_saturable_inductor("Ls", "e", "q", 1e-3, 2.0)
+    b.add_resistor("Rq", "q", "gnd", 1.0)
+    b.set_nominal("W", 3.0)
+    b.set_nominal("Ls", 5.0)
+    b.set_nominal("m1", 60.0)
+    names = b.state_var_names()
+    nu, _ = b.build().nominal_tables()
+    got = {n: v for n, v in zip(names, nu) if v != 1.0}
+    assert got == {"I(W)": 3.0, "I(Ls)": 5.0, "V(m1)": 60.0}, got
+
+
+def test_suggest_nominals_proposes_and_applies_nothing():
+    b = _rl()
+    s = p.suggest_nominals(b)
+    assert s["v(out)"][0] == s["v(in)"][0] == 400.0
+    assert s["i(L1)"][0] == pytest.approx(400.0 / 2.0) and "2 Ohm" in s["i(L1)"][1]
+    assert s["i(V)"][0] == pytest.approx(200.0)
+    assert b.nominal_of("out") is None   # nothing applied
+    for k, (v, _) in s.items():
+        b.set_nominal(k, v)
+    assert b.nominal_of("L1") == pytest.approx(200.0)
+    # an initial condition above every source wins; a node no source reaches has none
+    b2 = p.CircuitBuilder()
+    b2.add_capacitor("C", "c", "gnd", 1e-6, 50.0)
+    b2.add_resistor("R", "c", "gnd", 1.0)
+    assert p.suggest_nominals(b2) == {"v(c)": (50.0, "initial condition 50 V on a capacitor at c")}
+    assert p.suggest_nominals(p.CircuitBuilder()) == {}

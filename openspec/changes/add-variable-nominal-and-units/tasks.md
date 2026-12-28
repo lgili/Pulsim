@@ -50,19 +50,26 @@ Tick a task only when its whole text holds with a test.
 
 ## 2. Nominal declaration, storage and the acceptance battery
 
-- [ ] 2.1 Add `CircuitBuilder.set_nominal(name, value, *, through=None)`, with validation
+- [x] 2.1 Add `CircuitBuilder.set_nominal(name, value, *, through=None)`, with validation
   (finite, > 0, a state-less device refused by name), `Circuit.nominal_of`, the YAML
   `nominal:` key both ways (loader and emitter), and `value_hash` folding nominals in only when
-  some are declared.
-- [ ] 2.2 Lowered tables: `nominal` (per unknown) and `row_nominal` (per residual row, by the
+  some are declared. Done as decided in `design.md` §5.1 "Phase 2 decisions": YAML key
+  `nominals:` (IR document list both ways; netlist `circuit.nominals:` map, read);
+  test `test_nominal_declaration.py`; the 114 references' value / structure hashes unchanged.
+- [x] 2.2 Lowered tables: `nominal` (per unknown) and `row_nominal` (per residual row, by the
   ρ rule of `design.md` §5.1), both empty when undeclared. Add `NominalView` in
   `SimulationOptions`, `TrBdf2Options` and the dsed adapter. No consumer yet.
-- [ ] 2.3 Add `pulsim.suggest_nominals(builder)` in the new module `pulsim/nominals.py`. It
+  `Circuit::nominal()` / `row_nominal()` (`Circuit.nominal_tables()` in Python); branch rows
+  by the rule recorded in §5.1; `simulate()` does not fill the view yet (§5.1).
+- [x] 2.3 Add `pulsim.suggest_nominals(builder)` in the new module `pulsim/nominals.py`. It
   returns `{name: (value, reason)}` and applies nothing.
-- [ ] 2.4 Add `python/tests/test_scale_invariance.py`, the battery of `design.md` §4. Today's
+- [x] 2.4 Add `python/tests/test_scale_invariance.py`, the battery of `design.md` §4. Today's
   failing cells enter as `xfail(strict=False)` with their measured values (the kz = 1e6 bridge
   refusals on three engines; the trbdf2 kv = 1e-6 loss +2.1e-3; the count spread; the pwl
   10 MV warning). Add the undeclared-path control.
+  As built (§5.1 "Phase 2 decisions"): 120 cells, 63 pinned; the bridge refuses on all four
+  engines; the µV loss shift is inside the §4 band (the cell fails on counts); the 10 MV
+  warning does not appear at the battery's kv = 1e4; no nA flyback (phase 3's clamp test).
 - [ ] 2.5 Copy the battery's circuits into `pulsim_wt/tools/battery`.
 - **Oracle:** the hash of all 114 references is unchanged, YAML round-trips with nominals, and
   the battery runs with every xfail reproducing its recorded value.

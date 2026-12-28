@@ -509,6 +509,15 @@ namespace yaml_detail {
         o += "probes:\n";
         for (const auto& p : b.probes()) o += "  - " + quote(p) + "\n";
     }
+    if (!b.nominals().empty()) {   // add-variable-nominal-and-units 2.1
+        o += "nominals:\n";
+        for (const auto& x : b.nominals()) {
+            Map m;
+            m.add(x.node ? "node" : "device", quote(x.name)).add("value", num(x.value));
+            if (x.through > Real{0}) m.add("through", num(x.through));
+            o += "  - " + m.str() + "\n";
+        }
+    }
     std::vector<Index> channels;
     for (Index bi = 0; bi < g.num_branches(); ++bi) {
         if (b.power_mosfet_record(bi)) channels.push_back(bi);
@@ -806,14 +815,14 @@ struct YamlIo {
                                 "branch_form", "scopes", "parameters", "bindings",
                                 "initial_conditions", "aliases", "power_mosfets",
                                 "controls", "magnetic_nodes", "magnetic_geometry",
-                                "composites", "probes"});
+                                "composites", "probes", "nominals"});
         if (text(root["pulsim_circuit"], "document", "pulsim_circuit") != "1") {
             fail("document", "pulsim_circuit must be 1");
         }
         for (const auto* k : {"nodes", "devices", "couplings", "branch_form", "scopes", "parameters",
                               "bindings", "initial_conditions", "aliases",
                               "power_mosfets", "controls", "magnetic_nodes",
-                              "magnetic_geometry", "composites", "probes"}) {
+                              "magnetic_geometry", "composites", "probes", "nominals"}) {
             if (root[k] && !root[k].IsSequence()) fail(k, "must be a list");
         }
         builder::CircuitBuilder b;
@@ -988,6 +997,20 @@ struct YamlIo {
                 (void)record::declare_probe(b, text(pr, "probes", "probes"));
             } catch (const record::ProbeNameError& e) {
                 fail("probes", e.what());
+            }
+        }
+        for (const auto& nm : root["nominals"]) {   // add-variable-nominal-and-units 2.1
+            keys(nm, "a nominal", {"node", "device", "value", "through"});
+            if (!nm["node"] == !nm["device"]) fail("nominals", "each entry names one node or one device");
+            const bool node = static_cast<bool>(nm["node"]);
+            const auto who = text(nm[node ? "node" : "device"], "a nominal", node ? "node" : "device");
+            const auto target = node ? std::format("v({})", who) : std::format("i({})", who);
+            std::optional<Real> through;
+            if (nm["through"]) through = real(nm["through"], who, "through");
+            try {
+                b.set_nominal(target, real(nm["value"], who, "value"), through);
+            } catch (const std::invalid_argument& e) {
+                fail("nominals", e.what());
             }
         }
         return Circuit::from_builder(b);

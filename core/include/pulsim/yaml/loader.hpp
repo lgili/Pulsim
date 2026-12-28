@@ -23,6 +23,7 @@
 //         name: <string, optional — used in error messages>
 //         <type-specific fields, see design.md>
 //     probes: [optional, probe names: "v(out)", "i(L1)", "p(D1)", "S1.on"]
+//     nominals: [optional, {name: magnitude}: "out": 400, "i(L1)": 20]
 //
 //   simulation: [optional, TOP-LEVEL — a sibling of `circuit:`]
 //     t_start: <Real>
@@ -2157,7 +2158,8 @@ namespace detail {
             "'circuit:' — dedent the block. As written, t_end and dt "
             "would not be read and would load as 0.");
     }
-    detail::warn_unknown_keys(circuit, {"nodes", "devices", "parameters", "subsystems", "probes"},
+    detail::warn_unknown_keys(circuit, {"nodes", "devices", "parameters", "subsystems", "probes",
+                                        "nominals"},
                               "circuit:", loaded.warnings);
     if (circuit["parameters"]) {
         detail::load_parameters(loaded.builder, circuit["parameters"]);
@@ -2202,6 +2204,25 @@ namespace detail {
                 (void)record::declare_probe(loaded.builder, p.as<std::string>());
             } catch (const std::invalid_argument& e) {
                 throw std::runtime_error(std::string{"yaml::load_string: circuit.probes: "} + e.what());
+            }
+        }
+    }
+    // add-variable-nominal-and-units 2.1: `nominals: {out: 400, "i(L1)": 20}`
+    // (set_nominal's spellings; `through=` only from Python or the IR document)
+    if (const YAML::Node nm = circuit["nominals"]) {
+        if (!nm.IsMap()) {
+            throw std::runtime_error("yaml::load_string: 'circuit.nominals:' must be a map "
+                                     "of node / device name to a magnitude");
+        }
+        for (const auto& kv : nm) {
+            const auto name = kv.first.as<std::string>();
+            try {
+                loaded.builder.set_nominal(name, kv.second.as<Real>());
+            } catch (const std::invalid_argument& e) {
+                throw std::runtime_error(std::string{"yaml::load_string: circuit.nominals: "} + e.what());
+            } catch (const YAML::Exception&) {
+                throw std::runtime_error("yaml::load_string: circuit.nominals: \"" + name +
+                                         "\" must be a number");
             }
         }
     }

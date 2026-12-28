@@ -601,6 +601,7 @@ __all__ = [
     "PulsimError",
     "OptionsError",
     "NetlistError",
+    "suggest_nominals",
     "SingularError",
     "InternalError",
     "ControlGraphBuildError",
@@ -1846,6 +1847,7 @@ SimulationResult.at = _rec_mod.result_at              # type: ignore[attr-define
 SimulationResult.device_output = _rec_mod.result_device_output  # type: ignore[attr-defined]
 from . import _units as _units_mod  # noqa: E402
 _units_mod.install(SimulationResult)  # res.unit, res.state_units, record .units
+from .nominals import suggest_nominals  # noqa: E402
 
 
 class DerivedReadings:

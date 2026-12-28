@@ -34,6 +34,7 @@
 #include <format>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -347,6 +348,16 @@ public:
     /// conditions and aliases.
     [[nodiscard]] std::uint64_t value_hash() const { return tables_().value_hash; }
 
+    /// add-variable-nominal-and-units 2.2: the nominal of each unknown and
+    /// of each residual row (`CircuitBuilder::nominal_tables`), both empty
+    /// when nothing is declared. No engine consumes them yet.
+    [[nodiscard]] std::span<const Real> nominal() const { return tables_().nominal; }
+    [[nodiscard]] std::span<const Real> row_nominal() const { return tables_().row_nominal; }
+    /// The declared nominal of a node / device (`"v(out)"`, `"i(L1)"` too), or none.
+    [[nodiscard]] std::optional<Real> nominal_of(std::string_view name) const {
+        return d_->lowered.nominal_of(name);
+    }
+
     /// The lowered form: today's `Graph` + `DevicePool`, read-only.
     [[nodiscard]] const builder::CircuitBuilder& lowered() const noexcept { return d_->lowered; }
     [[nodiscard]] const topology::Graph& graph() const noexcept { return d_->lowered.graph(); }
@@ -442,6 +453,7 @@ private:
         std::vector<Alias> aliases;
         std::uint64_t structure_hash = 0;
         std::uint64_t value_hash = 0;
+        std::vector<Real> nominal, row_nominal;   // empty when undeclared
     };
     struct Data {
         Data(builder::CircuitBuilder&& b, std::shared_ptr<pwl::SymbolicPlan> p)
@@ -842,6 +854,18 @@ private:
         if (const auto& pr = dd.lowered.probes(); !pr.empty()) {
             v.word(pr.size());
             for (const auto& name : pr) v.str(name);
+        }
+        // add-variable-nominal-and-units 2.1 / 2.2: declared nominals are
+        // values, hashed only when present so every other hash stays
+        if (const auto& nm = dd.lowered.nominals(); !nm.empty()) {
+            auto sorted = nm;
+            std::ranges::sort(sorted, {}, [](const auto& x) { return std::pair{x.name, x.node}; });
+            v.word(0x6e6f6d696e616cULL);  // "nominal", then the count
+            v.word(sorted.size());
+            for (const auto& x : sorted) { v.str(x.name); v.word(x.node); v.real(x.value); v.real(x.through); }
+            auto tabs = dd.lowered.nominal_tables();
+            d->nominal = std::move(tabs.nu);
+            d->row_nominal = std::move(tabs.rho);
         }
 
         d->structure_hash = s.h;

@@ -110,3 +110,22 @@ nodes (`C` and `V*s` on an electrical loop or cut, `N·m·s` and `rad` on a
 machine shaft, `?` where its devices read two units, as a clutch's two
 sides do). Units are computed on the first query and cached with the run;
 `simulate()` computes none. Reading a unit changes no number.
+
+## Declaring nominal values
+
+`builder.set_nominal(name, value)` declares the magnitude of one unknown, in
+its unit: a node (`"out"` or `"v(out)"`: V, degC, rad/s, A on a magnetic
+node) or a device's state current (`"L1"` or `"i(L1)"`; a device without a
+state, such as a resistor, is refused: set its nodes). `through=` sets a
+node's current scale. `pulsim.suggest_nominals(builder)` proposes values
+with their reasons and applies nothing:
+
+```python
+for name, (value, _reason) in pulsim.suggest_nominals(b).items():
+    b.set_nominal(name, value)
+```
+
+In this release nominals are stored only (`nominal_of`, YAML `nominals:`,
+the circuit's `value_hash`); no engine reads them, so every number is the
+same with or without them. A later release scales the solver's tolerances
+by them.

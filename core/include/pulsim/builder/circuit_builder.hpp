@@ -47,6 +47,7 @@
 #include "pulsim/pwl/device_pool.hpp"
 #include "pulsim/xdev/checks.hpp"
 #include "pulsim/pwl/preflight.hpp"
+#include "pulsim/sim/error.hpp"
 #include "pulsim/topology/graph.hpp"
 
 #include <algorithm>
@@ -3440,7 +3441,149 @@ public:
     }
     [[nodiscard]] const std::vector<std::string>& probes() const noexcept { return probes_; }
 
+    /// add-variable-nominal-and-units 2.1: a declared magnitude of one
+    /// unknown (stored by canonical name, so a renumbering keeps it). Phase 2
+    /// stores it only: no engine reads it yet, and no number changes.
+    struct Nominal {
+        std::string name;    // canonical node or device name
+        bool node = true;    // a node's across value, else a device's state branch
+        Real value = 1.0;
+        Real through = 0.0;  // a node's residual-row scale (0: the rho rule decides)
+    };
+    /// `set_nominal("out", 400)`, `set_nominal("L1", 20)` (its current),
+    /// `"v(out)"` / `"i(L1)"` as aliases, `through=` a node's KCL-row scale.
+    /// Refuses a value that is not finite and > 0, an unknown name, ground,
+    /// a name that is both a node and a device, and a device without a state
+    /// branch (by name). A second call on the same name replaces the first.
+    void set_nominal(std::string_view name, Real value, std::optional<Real> through = std::nullopt) {
+        const auto bad = [](Real x) { return !(std::isfinite(x) && x > Real{0}); };
+        if (bad(value) || (through && bad(*through))) {
+            throw std::invalid_argument(std::format(
+                "set_nominal(\"{}\", {}{}): a nominal is a finite magnitude > 0", name, value,
+                through ? std::format(", through={}", *through) : std::string{}));
+        }
+        auto d = nominal_target_(name);
+        if (d.node) {
+            d.through = through.value_or(Real{0});
+        } else {
+            if (through) {
+                throw std::invalid_argument(std::format(
+                    "set_nominal(\"{}\"): through= is a node's residual scale; a device "
+                    "takes one value (its state's)", name));
+            }
+            if (state_column_(branch_id_of(d.name)) < 0) {
+                throw NetlistError(d.name, "", std::format(
+                    "set_nominal(\"{0}\"): \"{0}\" has no state; set the nominal on its nodes",
+                    d.name));
+            }
+        }
+        d.value = value;
+        for (auto& x : nominals_) {
+            if (x.name == d.name && x.node == d.node) { x = std::move(d); return; }
+        }
+        nominals_.push_back(std::move(d));
+    }
+    /// The declared nominal of `name` (same spellings as set_nominal), or none.
+    [[nodiscard]] std::optional<Real> nominal_of(std::string_view name) const {
+        const auto d = nominal_target_(name);
+        for (const auto& x : nominals_) {
+            if (x.name == d.name && x.node == d.node) return x.value;
+        }
+        return std::nullopt;
+    }
+    [[nodiscard]] const std::vector<Nominal>& nominals() const noexcept { return nominals_; }
+
+    /// The lowered nominal tables (design 5.1 / 5.2): `nu` one per unknown
+    /// (state layout: nodes, then branch currents), `rho` one per residual
+    /// row. Both empty when nothing is declared; else ones except where a
+    /// declaration (or the rho rule) sets them. A node's KCL row takes its
+    /// `through=`, else the largest declared current nominal of a branch
+    /// incident on it, else nu_v x 1 S; a branch's own row (a voltage
+    /// equation) takes the larger nu of its two pins.
+    struct NominalTables { std::vector<Real> nu, rho; };
+    [[nodiscard]] NominalTables nominal_tables() const {
+        NominalTables t;
+        if (nominals_.empty()) return t;
+        const auto n = static_cast<std::size_t>(pool_.state_size(graph_));
+        t.nu.assign(n, Real{1});
+        std::vector<Real> incident(n, Real{0});
+        for (const auto& d : nominals_) {
+            if (d.node) {
+                t.nu[static_cast<std::size_t>(node_id_of(d.name))] = d.value;
+                continue;
+            }
+            const Index b = branch_id_of(d.name);
+            t.nu[static_cast<std::size_t>(state_column_(b))] = d.value;
+            const auto& br = graph_.branch(b);
+            for (const Index p : {br.from, br.to}) {
+                if (p == topology::Graph::ground()) continue;
+                auto& m = incident[static_cast<std::size_t>(p)];
+                m = std::max(m, d.value);
+            }
+        }
+        t.rho = t.nu;
+        for (Index i = 0; i < graph_.num_nodes(); ++i) {
+            const auto k = static_cast<std::size_t>(i);
+            if (incident[k] > Real{0}) t.rho[k] = incident[k];
+        }
+        for (const auto& d : nominals_) {
+            if (d.node && d.through > Real{0}) {
+                t.rho[static_cast<std::size_t>(node_id_of(d.name))] = d.through;
+            }
+        }
+        for (Index b = 0; b < graph_.num_branches(); ++b) {
+            const Index col = state_column_(b);
+            if (col < 0 || static_cast<std::size_t>(col) >= n) continue;
+            const auto& br = graph_.branch(b);
+            Real r = Real{0};
+            for (const Index p : {br.from, br.to}) {
+                if (p != topology::Graph::ground()) r = std::max(r, t.nu[static_cast<std::size_t>(p)]);
+            }
+            t.rho[static_cast<std::size_t>(col)] = r > Real{0} ? r : Real{1};
+        }
+        return t;
+    }
+
 private:
+    /// The state column of branch `b` (inductor / source / branch-form
+    /// switch current), or -1: what a device nominal attaches to.
+    [[nodiscard]] Index state_column_(Index b) const {
+        if (pool_.is_inductor(b)) return pool_.branch_var_id_for_inductor(b, graph_);
+        if (pool_.is_voltage_source(b)) return pool_.branch_var_id_for_source(b, graph_);
+        return pool_.branch_var_id_for_switch(b, graph_);
+    }
+    /// The canonical target of a nominal spelling: `"out"`, `"L1"`,
+    /// `"v(out)"`, `"i(L1)"`.
+    [[nodiscard]] Nominal nominal_target_(std::string_view name) const {
+        std::string_view key = name;
+        char want = 0;
+        if (name.size() > 3 && name.back() == ')' && (name.starts_with("v(") || name.starts_with("i("))) {
+            want = name[0];
+            key = name.substr(2, name.size() - 3);
+        }
+        std::optional<Index> n, b;
+        if (want != 'i') {
+            if (is_ground_alias_(key)) {
+                throw std::invalid_argument(std::format(
+                    "set_nominal(\"{}\"): ground is the reference and takes no nominal", name));
+            }
+            try { n = node_id_of(key); } catch (const std::out_of_range&) {}
+        }
+        if (want != 'v') {
+            try { b = branch_id_of(key); } catch (const std::out_of_range&) {}
+        }
+        if (n && b) {
+            throw std::invalid_argument(std::format(
+                "set_nominal(\"{0}\"): \"{0}\" is both a node and a device; spell "
+                "\"v({0})\" or \"i({0})\"", key));
+        }
+        if (n) return Nominal{graph_.node(*n).name, true};
+        if (b) return Nominal{std::string{name_of(*b)}, false};
+        throw NetlistError(want == 'v' ? "" : std::string{key}, want == 'v' ? std::string{key} : "",
+                           std::format("set_nominal(\"{}\"): no node or device of this circuit "
+                                       "is named \"{}\"", name, key));
+    }
+
     /// The composite builders' body / freewheeling-diode drop.
     CircuitBuilder& add_gated_(std::string_view fn, std::string_view name,
                                std::string_view a, std::string_view k,
@@ -4070,6 +4213,7 @@ private:
     // canonical lookups (`node_id_of`, `branch_id_of`).
     std::unordered_map<std::string, AliasTarget> aliases_;
     std::vector<std::string> probes_;   // declared probes (7.4)
+    std::vector<Nominal> nominals_;     // add-variable-nominal-and-units 2.1
     // add-power-mosfet-datasheet-device: channel branch id -> composite.
     std::unordered_map<Index, models::PowerMosfet::Record> power_mosfets_;
     std::vector<CompositeRecord> composites_;
