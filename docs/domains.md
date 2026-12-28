@@ -79,7 +79,11 @@ floating thermal network (no path to ambient) reads
 | `sw.on` | `1` |
 
 `?` marks a unit the circuit does not establish (an external device's
-internal unknowns); `pulsim.scope` then prints no unit. A bare name that is
+internal unknowns, a device between two nodes of different units, a node a
+generic network joins to two stated units); `pulsim.scope` then prints no
+unit. A stated unit (a machine's speed / angle pin) spreads along generic
+devices to the nodes nothing else decides, as the domain does: a spring and a
+second inertia on a DC machine's shaft read `rad/s` and `N·m`. A bare name that is
 both a node and a device raises `ValueError` (`res[...]` reads no bare names
 at all). A DC machine's speed and angle nodes read `rad/s` and `rad` from the
 helper's record; a node of plain primitives reads electrical units unless it

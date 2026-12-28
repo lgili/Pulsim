@@ -63,20 +63,23 @@ public:
     /// Across unit of a branch: that of its first non-ground pin.
     [[nodiscard]] std::string_view branch_across(Index bi) const {
         const auto& br = b_.graph().branch(bi);
+        if (br.from >= 0 && br.to >= 0 && node_unit(br.from) != node_unit(br.to)) {
+            return kUnknownUnit;   // between two units (v(a,b) refuses it too)
+        }
         return node_unit(br.from >= 0 ? br.from : br.to);
     }
     /// Through unit of a branch; an external device with internal unknowns
     /// carries one of them on each of its branches: unknown.
     [[nodiscard]] std::string_view branch_through(Index bi) const {
-        const auto& pool = b_.pool();
-        for (const Index x : pool.external_device_branches()) {
-            const auto& p = pool.external_device_params(x);
-            if (p.inst->model().d().n_internal == 0) continue;
-            for (const Index y : p.branches) {
-                if (y == bi) return kUnknownUnit;
-            }
+        if (const auto* x = xdev_of_(bi); x && x->inst->model().d().n_internal > 0) {
+            return kUnknownUnit;
         }
         return through_of(branch_across(bi));
+    }
+    /// Unit of p(dev): an external device's is its pins' power (its trace's).
+    [[nodiscard]] std::string branch_power(Index bi) const {
+        const auto a = branch_across(bi);
+        return power_of(a, xdev_of_(bi) ? through_of(a) : branch_through(bi));
     }
     /// (across, through) of every branch, by branch id (the loss summary's).
     [[nodiscard]] std::vector<std::pair<std::string, std::string>> branch_units() const {
@@ -161,12 +164,12 @@ public:
                 return std::string{node_unit(e.a)};
             }
             case K::PinCurrent: return std::string{branch_through(e.branch)};
-            case K::DevicePower: return power_of(branch_across(e.branch), branch_through(e.branch));
+            case K::DevicePower: return branch_power(e.branch);
             case K::ModeBit: return "1";
             case K::DeviceOutput:
                 if (d.channel == "power") {   // a recorded external device's trace only
-                    for (const Index x : b_.pool().external_device_branches()) {
-                        if (x == e.branch && b_.pool().external_device_params(x).record) return "W";
+                    if (const auto* x = xdev_of_(e.branch); x && x->record) {
+                        return branch_power(e.branch);
                     }
                     throw std::invalid_argument(std::format(
                         "res.unit(\"{}\"): \"{}\" has no power channel (res[...] refuses it "
@@ -184,6 +187,17 @@ public:
 
 private:
     static constexpr Index kNoNode = -2;
+    /// The external device `bi` belongs to (any of its branches), or null.
+    [[nodiscard]] const pwl::DevicePool::ExternalDeviceParams* xdev_of_(Index bi) const {
+        const auto& pool = b_.pool();
+        for (const Index x : pool.external_device_branches()) {
+            const auto& p = pool.external_device_params(x);
+            for (const Index y : p.branches) {
+                if (y == bi) return &p;
+            }
+        }
+        return nullptr;
+    }
     [[nodiscard]] Index find_node_(const std::string& n) const {
         try { return b_.node_id_of(n); } catch (const std::exception&) { return kNoNode; }
     }

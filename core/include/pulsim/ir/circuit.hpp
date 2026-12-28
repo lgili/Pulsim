@@ -134,6 +134,7 @@ public:
         std::vector<int> dom(n, -1);           // -1: not decided yet
         std::vector<std::string_view> unit(n, std::string_view{});
         std::vector<std::string> why(n);       // what decided it
+        std::vector<char> spread(n, 0);        // its stated unit spreads to its group
         for (const auto& [i, d] : b.declared_domains()) {
             dom[static_cast<std::size_t>(i)] = static_cast<int>(d);
             why[static_cast<std::size_t>(i)] = "declared";
@@ -156,7 +157,10 @@ public:
             }
             dom[k] = static_cast<int>(d);
             if (why[k].empty()) why[k] = std::format("pin {} of \"{}\"", pin, dev);
-            if (!u.empty()) unit[k] = u;
+            if (!u.empty()) {
+                unit[k] = u;
+                spread[k] = d != Domain::Electrical;   // an internal electrical node keeps its own
+            }
         };
         // Magnetic nodes (winding / permeance pins, add-permeance-magnetic-
         // domain): MMF in A. A winding joins an electrical and a magnetic
@@ -190,6 +194,14 @@ public:
                 if (bi >= 0 && g.branch(bi).from >= 0) shaft.emplace_back(g.branch(bi).from, u);
             }
         }
+        for (const auto& [nd, u] : shaft) {
+            const auto k = static_cast<std::size_t>(nd);
+            if (unit[k].empty() && (dom[k] < 0 || dom[k] == static_cast<int>(Domain::Electrical)
+                                    || dom[k] == static_cast<int>(Domain::Mechanical))) {
+                unit[k] = u;
+                spread[k] = 1;
+            }
+        }
         std::vector<Index> pins;
         for (Index bi = 0; bi < g.num_branches(); ++bi) {
             const auto kind = pool.kind_of(bi);
@@ -206,6 +218,8 @@ public:
         // from a thermal junction to a new case node makes the case thermal).
         // Two decided domains meeting in one pair are refused; a group no
         // declaration or typed pin reaches is electrical.
+        std::vector<char> decided(n, 0);   // declared or typed before the spread
+        for (std::size_t k = 0; k < n; ++k) decided[k] = why[k].empty() ? 0 : 1;
         std::vector<std::size_t> up(n);
         for (std::size_t k = 0; k < n; ++k) up[k] = k;
         auto root = [&](std::size_t k) {
@@ -240,10 +254,23 @@ public:
             const int d = dom[root(k)];
             dom[k] = d < 0 ? 0 : d;
         }
-        for (const auto& [nd, u] : shaft) {
-            const auto k = static_cast<std::size_t>(nd);
-            const auto d = static_cast<Domain>(dom[k]);
-            if (unit[k].empty() && (d == Domain::Electrical || d == Domain::Mechanical)) unit[k] = u;
+        // A stated unit (typed pin, shaft) spreads along generic devices to the
+        // nodes nothing decided, as the domain does; a group holding two
+        // stated units gives those nodes the unknown marker "?".
+        {
+            std::vector<std::string_view> gu(n);
+            std::vector<char> clash(n, 0);
+            for (std::size_t k = 0; k < n; ++k) {
+                if (!spread[k]) continue;
+                const auto r = root(k);
+                if (gu[r].empty()) gu[r] = unit[k];
+                else if (gu[r] != unit[k]) clash[r] = 1;
+            }
+            for (std::size_t k = 0; k < n; ++k) {
+                const auto r = root(k);
+                if (!unit[k].empty() || decided[k] || gu[r].empty()) continue;
+                unit[k] = clash[r] ? std::string_view{"?"} : gu[r];
+            }
         }
         Domains out;
         out.domain.reserve(n);

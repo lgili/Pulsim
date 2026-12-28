@@ -410,7 +410,9 @@ none**:
 - A DC machine's speed / angle node (`add_dc_machine`, recorded as a composite) reads `rad/s` /
   `rad`: unit only, the node keeps its domain (no new refusal, no hash change). A node of plain
   primitives cannot be told from an electrical one: it reads electrical units unless declared,
-  and `docs/known-limitations.md` (Node domains) says so.
+  and `docs/known-limitations.md` (Node domains) says so. A stated non-electrical unit spreads along
+  generic devices to undecided nodes (two stated units in one group: `?`); a device between two
+  nodes of different units reads `?`.
 - **Deviation from the spec text** ("`p(dev)` W"): `p(dev)` reads `W` only for a power pair
   (V·A, MMF·flux rate, speed·torque) and the product otherwise. A thermal element's `p(Rjc)` is
   ΔT·Q (46.08 on the review's circuit): not a power, so it reads `degC*W` in `res.unit` and in

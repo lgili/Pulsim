@@ -399,3 +399,26 @@ def test_every_reference_loss_key_has_a_sound_unit(cfg):
                 if want is not None:
                     assert u == want, (rel, e["name"], e["kind"], k, u)
     assert ran >= 90 and len(kinds) >= 4, (ran, sorted(kinds))   # dsed: 4 kinds, 104 refs
+
+
+@pytest.mark.parametrize("flip", [False, True])
+def test_dc_machine_shaft_unit_spreads_along_its_network(flip):
+    # review n2: a spring + second inertia on the shaft read V / A before
+    b = _dcm()
+    b.add_inductor("K", *(("w", "w2") if flip else ("w2", "w")), 1e-3)
+    b.add_capacitor("J2", "w2", "gnd", 1e-4)
+    b.add_resistor("B2", "w2", "gnd", 1e3)
+    r = _run(b, 1e-4, "trbdf2")
+    assert (r.unit("v(w2)"), r.unit("i(J2)"), r.unit("i(B2)"), r.unit("i(K)")) == (
+        "rad/s", "N·m", "N·m", "N·m")
+    loss = {e["name"]: e["units"] for e in p.device_loss_summary(b, r)}
+    assert (loss["B2"]["P_avg"], loss["B2"]["i_rms"]) == ("W", "N·m")
+
+
+def test_a_device_between_two_units_reads_unknown():
+    b = _im()
+    b.add_resistor("R1", "M_psi_ra", "ua", 1e6)
+    b.add_resistor("R2", "ub", "M_psi_rb", 1e6)
+    r = _run(b, 1e-4, "trbdf2")
+    assert (r.unit("i(R1)"), r.unit("p(R1)"), r.unit("i(R2)"), r.unit("p(R2)")) == ("?",) * 4
+    assert (r.unit("v(ua)"), r.unit("v(M_psi_ra)")) == ("V", "V*s")
