@@ -8,17 +8,6 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed (wave 64a-5, fixed step `pwl`)
 
-- `engine='pwl'`: an inrush inside one restart step (a rectifier into an uncharged capacitor,
-  a bank closed onto another, at a `dt` near or above the charging time constant) is now
-  sub-stepped, so products over the step (i², v·i) read the fast mode instead of one line.
-  `res.avg` against `dsed`: half-wave rectifier dt 10 µs `p(D)` 7.704 → 5.1287 W (5.1263),
-  325 V bridge dt 20 µs `p(D1)` 30.52 → 21.040 W (21.032), three-phase dt 20 µs `p(Dah)`
-  0.0794 → 2.4333 W (2.4246), 100 µF bank dt 1 µs `p(S)` 288.1 → 228.78 W (228.66). The
-  three-phase rectifier after its inrush moves slightly away from `dsed` (window from 50 µs:
-  `i(Dah)` avg error 1.2e-3 → 2.4e-3, `v(p)` 2.7e-5 → 5.3e-5): the 1 mF bus keeps the inrush's
-  charge error for the run. Not sub-stepped: a diode turn-off (three-phase with 50 µH line
-  inductors keeps `v(p)` rms 110.848 V, `dsed` 110.846) and a window step that starts off
-  the exact state. Ordinary converters: no step sub-stepped, rows identical.
 - `engine='pwl'`: a capacitor loop closed inside one step (a charged bank switched onto an
   uncharged one through S 10 mΩ and D 1 mΩ, dt 10 µs) now names every dissipating device of
   the series loop on its `capacitor_loop` record with its share by on-resistance
