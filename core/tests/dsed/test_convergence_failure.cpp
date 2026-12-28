@@ -71,7 +71,7 @@ struct ZeroMask {
 // The binding's wiring (python/dsed_bindings.cpp, run_ped_native_builder):
 // two predicates per PWL diode, diode commutation on, optionally the LCP.
 ConvergenceFailure run_builder(builder::CircuitBuilder& b, Real t_end, Real lcp_h_e,
-                               int settle_cap = 64) {
+                               int settle_cap = 64, Real chatter_floor = -1.0) {
     pwl::PwlStateSpaceCache cache{b.graph(), b.pool()};
     using Adapter = NativeCircuitBuilderAdapter<>;
     Adapter ad{b.graph(), b.pool(), cache};
@@ -107,6 +107,7 @@ ConvergenceFailure run_builder(builder::CircuitBuilder& b, Real t_end, Real lcp_
     sim.enable_diode_commutation(owned, topology::SwitchStateMask(n_sw), std::move(diodes));
     sim.set_event_projection(true);
     sim.set_settle_round_cap(settle_cap);
+    sim.set_chatter_advance_floor(chatter_floor);
     if (lcp_h_e > 0) sim.enable_mode_lcp(lcp_h_e, ad.passivity());
     ad.set_mask(topology::SwitchStateMask(n_sw));
     const Vector x0 = Vector::Zero(ad.n_state());
@@ -197,17 +198,18 @@ TEST_CASE("ConvergenceFailure: a settle that hits its round cap is kind settle",
 
 TEST_CASE("ConvergenceFailure: a chattering diode is kind chatter and named",
           "[v2][dsed][convergence]") {
-    // The guard counts > 32 fires of one diode inside dt_max / 100 = 100 ns.
-    // A half-wave rectifier at 500 MHz (tau = 1 ps, so the diode really
-    // commutes twice per 2 ns period) fires ~100 times per window: a
-    // deterministic burst. (The ten-bridge bank at rest chattered on Eigen 5
-    // but not on Eigen 3.4.0: rounding-dependent, so not used here.)
+    // The guard counts > 32 fires of one diode in a row, each with no time advance the
+    // locator resolves (2 t_tol). No circuit reaches that loop deterministically (the
+    // ten-bridge bank at rest chattered on Eigen 5 but not on Eigen 3.4.0), so the test
+    // hook raises the floor to 1 us: a 500 MHz half-wave rectifier's fires, 1 ns apart
+    // (tau = 1 ps: it really commutes twice per 2 ns period), all count. Without the hook
+    // that rectifier is not refused as chatter (test_convergence_failure_typed.py).
     builder::CircuitBuilder b;
     b.add_sine_voltage_source("V", "s", "gnd", 0.0, 10.0, 5e8, 0.0);
     b.add_diode("D1", "s", "o", 1e3, 1e-9, 0.0);
     b.add_resistor("R", "o", "gnd", 1e3);
     b.add_capacitor("C", "o", "gnd", 1e-15);
-    const auto e = run_builder(b, 1e-6, 0.0);
+    const auto e = run_builder(b, 1e-6, 0.0, 64, 1e-6);
     REQUIRE(e.kind() == ConvergenceKind::Chatter);
     REQUIRE(e.device().rfind("D1 ", 0) == 0);   // "D1 (branch #N)"
     REQUIRE(e.time() < 2e-7);
