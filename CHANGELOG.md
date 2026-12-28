@@ -6,16 +6,6 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-### Changed (wave 64a-2, event-limit view at a collapse)
-
-- `pulsim.with_event_limits` on `engine="pwl"`: at a re-initialisation record's step (a current
-  cut by an opening switch, a capacitor loop closed) the view adds a row one ulp after the right
-  limit holding the state after the record's collapse (what `with_right_limits(collapse=True)`
-  computes). The right limit itself is unchanged (the state before the collapse). Push-pull
-  (4 windings, k 0.97, 500 µH, `R_off` 1 GΩ, dt 1e-7) at Qa's opening: the right-limit row keeps
-  v(da) 3.24e9 V and the new row reads 24.00002377 V, where `engine="dsed"` stores 24.0000238 V;
-  before, the next row was the step's end, 1e-7 s later. A view gets one more row per record.
-
 ### Changed (wave 65, exact engine readings on many rows)
 
 - `engine="dsed"`: `res.avg` / `res.rms` / `res.integral` on a result with many rows keep
