@@ -6,6 +6,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added (units on results, no number changed)
+
+- `res.unit(probe)` on every engine (`pwl`, `trbdf2`, `esdirk43`, `dsed`): `v(node)` / `v(a,b)` / a node name read the node's across unit (`V`, `degC`, `rad/s`, `rad`, `A` on a magnetic pin), `i(dev)` / a device name its domain's through unit (`A`, `W` heat flow, `N·m`, `V` flux rate), `p(dev)` `W`, `sw.on` `1`. A `v(a,b)` across two domains or units, or an expression of several readings, raises `ValueError` naming it. `res.state_units` lists one unit per state column; `pulsim.scope` labels its axes with it.
+- `device_loss_summary` entries carry a `units` map naming the unit of every numeric key; `commutation_events` and `reinit_records` members carry `units` (a reinit record's `lambda_`: `V*s` on a cut set, `C` on a capacitor loop).
+- The units are read from the circuit's domain tables when asked: no run cost, every stored array and reading unchanged. The "Result traces carry no unit" limitation is removed.
+
 ### Changed (wave 65, exact engine readings on many rows)
 
 - `engine="dsed"`: `res.avg` / `res.rms` / `res.integral` on a result with many rows keep

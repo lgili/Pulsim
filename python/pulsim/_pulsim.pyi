@@ -953,6 +953,26 @@ class SimulationResult:
         The pulsim.Circuit this run simulated (with any regularising ties); the caller's builder is never changed.
         """
         ...
+    def unit(self, probe: str) -> str:
+        """
+        Unit of a reading of this result: ``"v(tj)"`` -> ``"degC"``,
+        ``"v(w)"`` of a PMSM speed node -> ``"rad/s"``, ``"i(R1)"`` -> ``"A"``
+        (``"W"`` for a thermal element, ``"N·m"`` mechanical, ``"V"`` (flux rate)
+        for a magnetic one), ``"p(D1)"`` -> ``"W"``, ``"S1.on"`` -> ``"1"``; a
+        bare node name gives its across unit, a device name its current's unit.
+        The same on every engine. ``ValueError`` for ``v(a,b)`` across two
+        domains or an expression of several readings (``"v(a)*i(L1)"``: products
+        of units are not computed); :class:`NetlistError` (a ``ValueError``) for
+        an unknown name. An integral's unit is this unit times ``s``.
+        """
+        ...
+    @property
+    def state_units(self) -> list[str]:
+        """
+        One unit per column of ``res.states`` (node across units, then the
+        source / inductor / branch-switch currents' through units).
+        """
+        ...
 class SolverSnapshot:
     """
     The COMPLETE state of a run at one instant.
@@ -3001,6 +3021,15 @@ class ReinitRecord:
     @property
     def t(self) -> float:
         ...
+    # --- members attached by the pulsim Python layer (scripts/stubs_overlay.pyi) ---
+    @property
+    def units(self) -> dict[str, str]:
+        """
+        Units of the members that hold a physical value (``projection_gap``
+        is the largest residual of mixed constraint rows: no one unit;
+        ``lambda_`` is a flux on a cut set, a charge on a capacitor loop).
+        """
+        ...
 class CommutationEvent:
     """
     Sub-step commutation timing event (V2.2 + V3).
@@ -3013,6 +3042,13 @@ class CommutationEvent:
         ...
     @property
     def t_estimated(self) -> float:
+        ...
+    # --- members attached by the pulsim Python layer (scripts/stubs_overlay.pyi) ---
+    @property
+    def units(self) -> dict[str, str]:
+        """
+        Units of the members that hold a physical value.
+        """
         ...
 class NewtonCounters:
     """
@@ -5110,6 +5146,10 @@ def probe_current(builder: CircuitBuilder, device: str) -> ProbeSet:
     """
     The probe i(device) with the device name taken whole (no grammar): what res.i(device) reads.
     """
+def probe_unit(builder: CircuitBuilder, probe: str) -> str:
+    """
+    Unit of a probe on this circuit (v(n), v(a,b), i(dev), p(dev), sw.on, or a node / device name). ValueError: a difference across domains or an expression of several readings; LookupError((probe, part, token, valid, message)): an unknown name.
+    """
 def radau_iia3_solve(f: collections.abc.Callable, t0: float, t_end: float, x0: typing.Annotated[numpy.typing.ArrayLike, numpy.float64, "[m, 1]"], rtol: float = 1e-05, atol: float = 1e-08, dt_min: float = 1e-12, dt_max: float = 0.0, safety: float = 0.9, growth_max: float = 5.0, shrink_min: float = 0.2, newton_max_iter: int = 8, newton_tol: float = 1e-08, dt_init: float = -1.0) -> dict[typing.Any, typing.Any]:
     """
     Radau IIA(3) implicit Runge-Kutta solver (Phase 2.4 C++ port). L-stable, order 3 — designed for stiff ODEs. 2-stage Newton block per step + step-doubling error estimate.
@@ -5175,6 +5215,10 @@ def shockley_saturation_current_at(I_S_ref: float, T_kelvin: float, T_ref_kelvin
 def shockley_voltage_for_current(i: float, I_S: float = 1e-12, n: float = 1.0, V_T: float = 0.025852) -> float:
     """
     Closed-form inverse of the Shockley law: the forward voltage that carries `i` amps. Useful for sizing and for checking a simulation against the model.
+    """
+def state_units(builder: CircuitBuilder) -> list[str]:
+    """
+    One unit per state column: node across units, then the through unit of each source, inductor and branch-form switch current.
     """
 def static_device_readings(graph: Graph, pool: DevicePool, states: typing.Annotated[numpy.typing.ArrayLike, numpy.float64], branch_id: int) -> typing.Any:
     """

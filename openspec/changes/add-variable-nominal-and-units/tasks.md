@@ -7,18 +7,29 @@ Tick a task only when its whole text holds with a test.
 
 ## 1. Units on results (B), with no numerics touched
 
-- [ ] 1.1 Add `state_units` to `SimulationResult`, filled by the kernel from the circuit
+- [x] 1.1 Add `state_units` to `SimulationResult`, filled by the kernel from the circuit
   domain tables where it fills state names, on all four configurations. Add `res.unit(probe)`
   in the binding for `v(node)`, `v(a,b)`, `i(dev)`, `p(dev)` and state names. A cross-domain
   `v(a,b)` or a multi-reading expression raises `ValueError` naming it.
-- [ ] 1.2 Add a `"units"` map to `device_loss_summary` entries, through the new module
+  Done as decided in `design.md` §5.4: both are computed when read from the run's circuit
+  (`ir/units.hpp`, `_pulsim.probe_unit` / `state_units`), not stored by the kernel, so every
+  engine's result (the dsed one assembled in Python too) has them at no run cost.
+  Test: `test_result_units.py` (buck, thermal, PMSM, magnetic on all four configurations).
+- [x] 1.2 Add a `"units"` map to `device_loss_summary` entries, through the new module
   `pulsim/_units.py`. Check the summary's bytecode against its ratchet, and wire through an
-  existing helper if needed.
-- [ ] 1.3 Add a `unit` field to the members of `commutation_events` / `reinit_records`. Make
+  existing helper if needed. No ratchet on the summary exists in the tests; measured on the
+  2-switch buck (trbdf2, 4 entries): 10 064 -> 11 571 opcodes per call (one call at the end);
+  `simulate()`'s ratchet is unchanged (the summary does not run in it).
+- [x] 1.3 Add a `unit` field to the members of `commutation_events` / `reinit_records`. Make
   the scope and the AI-guide line read `res.unit`, swapping a line in the guide so it stays
-  within 32 KiB.
+  within 32 KiB. Done as a `units` map (member -> unit) on each record, the loss summary's
+  shape; the scope labels each axis from `state_units`, the table `res.unit` reads; the guide
+  went from 32 026 to 32 001 bytes.
 - [ ] 1.4 Docs: remove the "Result traces carry no unit" row from `docs/known-limitations.md`
   (Node domains) and the matching row in the 3.2 list. Add a CHANGELOG entry and the stubs.
+  partial: the known-limitations row, `docs/domains.md` "Units on results", the CHANGELOG and
+  the stubs (`_pulsim.pyi`, `scripts/stubs_overlay.pyi`) are done; the 3.2 list
+  (`pulsim_wt/LIMITACOES_3.2.md` §3.5) is outside this tree and is not edited.
 - **Oracle:** the Node-domains row disappears. Expected units:
   - a thermal node reads `degC`, its heat flow `W`;
   - a PMSM speed node reads `rad/s`;

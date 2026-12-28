@@ -6,7 +6,7 @@
 Short version:
 
 - Build: `p.CircuitBuilder()`; run: `p.simulate(b, t_end, dt=None)`;
-  read: `res.v("node")`, `res.i("branch")`, `res.times`.
+  read: `res.v("node")`, `res.i("dev")`, `res.times`; unit: `res.unit("v(node)")`.
 - Pass `dt` for PWM converters (`pwl`), edges on the `dt` grid (3.2);
   without `dt`, `engine='auto'` usually picks variable-step TR-BDF2.
 - Never `.mean()` a waveform. A switched current's mean or charge:
@@ -39,8 +39,6 @@ print(p.CircuitBuilder.add_current_source.__doc__.splitlines()[0])
 ```text
 add_current_source(self: pulsim._pulsim.CircuitBuilder, name: str, n_pos: str, n_neg: str, I: typing.SupportsFloat | typing.SupportsIndex) -> pulsim._pulsim.CircuitBuilder
 ```
-
-That union is pybind11's `float`, as in the stub.
 
 ## 2. Mental model
 

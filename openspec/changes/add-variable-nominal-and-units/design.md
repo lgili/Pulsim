@@ -382,9 +382,12 @@ Otherwise use (b) with the per-variable branch out of line (`PULSIM_STEP_DRIVER`
 
 ### 5.4 Units on results
 
-The units live in C++. `SimulationResult` gains `state_units` and `state_nominals` (filled by
-the kernel from the circuit tables when it fills the state names, so `simulate()` is not
-touched). It also gains `unit(probe) -> str`, implemented in the binding:
+The units live in C++ (`ir/units.hpp`, bound as `_pulsim.probe_unit` / `_pulsim.state_units`).
+`SimulationResult` gains `state_units` and `unit(probe) -> str`. Decided in phase 1: both are
+computed when read, from the run's circuit (`res._builder`, set on every engine's result),
+not stored by the kernel. The kernel fills no state names to sit beside; the dsed result is
+assembled in Python; and a read-time table costs nothing per run or per step and adds no
+`simulate()` bytecode. `state_nominals` follows the same rule in phase 2. `unit(probe)`:
 - `v(node)` and `v(a,b)` take the node's domain unit; across two domains the call raises.
 - `i(dev)` takes the through unit of the device's domain:
   - electrical: A;
@@ -402,7 +405,8 @@ Then:
 - `device_loss_summary` entries gain `"units": {"P_avg": "W", "E_on": "J", "i_rms": "A",
   …}`. This is built in `pulsim/_units.py`, and the summary function gets one call that
   replaces an existing dict literal (the ratchet is checked in phase 1).
-- `commutation_events` / `reinit_records` gain a `unit` field on their value members.
+- `commutation_events` / `reinit_records` members gain a `units` map (member name to unit, the
+  shape of the loss summary's map) over their value members.
 - The scope and the AI guide label from `res.unit`. The AI guide stays within 32 KiB: the
   line is swapped, not added.
 

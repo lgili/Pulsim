@@ -15,6 +15,7 @@
 #include "pulsim/builder/circuit_builder.hpp"
 #include "pulsim/ir/circuit.hpp"
 #include "pulsim/ir/expr.hpp"
+#include "pulsim/ir/units.hpp"
 #include "pulsim/pwl/cache.hpp"
 #include "pulsim/pwl/device_pool.hpp"
 #include "pulsim/pwl/nonlinear_refresh_mosfet_level1.hpp"
@@ -265,6 +266,25 @@ void init_module(py::module_& m) {
     }, "Every device kind's value fields (ir::kKindFields): name, key (the "
        "builder argument), unit, bound, default, description, listed (in "
        "components()), derived (stored as another field).");
+    // add-variable-nominal-and-units phase 1 (res.unit / res.state_units).
+    m.def("probe_unit", [](const CircuitBuilder& b, const std::string& probe) {
+            try {
+                return pulsim::ir::UnitTable{b}.probe_unit(probe);
+            } catch (const pulsim::record::ProbeNameError& e) {
+                PyErr_SetObject(PyExc_LookupError, py::make_tuple(
+                    e.probe, e.part, e.token, e.valid, std::string(e.what())).ptr());
+                throw py::error_already_set();
+            }
+        }, py::arg("builder"), py::arg("probe"),
+        "Unit of a probe on this circuit (v(n), v(a,b), i(dev), p(dev), sw.on, "
+        "or a node / device name). ValueError: a difference across domains or "
+        "an expression of several readings; LookupError((probe, part, token, "
+        "valid, message)): an unknown name.");
+    m.def("state_units", [](const CircuitBuilder& b) {
+            return pulsim::ir::UnitTable{b}.state_units();
+        }, py::arg("builder"),
+        "One unit per state column: node across units, then the through unit "
+        "of each source, inductor and branch-form switch current.");
     m.def("_eval_expr", [](const std::string& text, const std::vector<std::string>& names,
                            const std::vector<pulsim::Real>& values, const std::string& who) {
             if (names.size() != values.size()) {

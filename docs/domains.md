@@ -63,5 +63,26 @@ floating thermal network (no path to ambient) reads
 - Hashes of an untagged circuit. A non-electrical tag is structure, so
   it changes `structure_hash` (and `value_hash`, which folds the
   structure in).
-- Result traces keep their names; `Circuit.unit_of(node)` gives the
-  unit. Result objects do not carry units yet.
+- Result traces keep their names and their numbers; the unit is read
+  from the circuit when asked (below).
+
+## Units on results
+
+`res.unit(probe)` gives the unit of any reading, the same on every engine:
+
+| Probe | Unit |
+|---|---|
+| `v(node)`, `v(a,b)`, a bare node name | the node's across unit: `V`, `degC`, `rad/s`, `rad`, `A` (magnetic MMF) |
+| `i(dev)`, `i(dev.to)`, a bare device name | its domain's through unit: `A`, `W` (heat flow), `N·m`, `V` (magnetic flux rate) |
+| `p(dev)`, `dev.power` | `W` |
+| `sw.on` | `1` |
+
+`v(a,b)` across two domains (or two units, a PMSM's speed and angle) and an
+expression of several readings (`"v(a)*i(L1)"`) raise `ValueError` naming
+them: products of units are not computed. An integral's unit is the unit
+times `s`. `res.state_units` lists one unit per column of `res.states`;
+`pulsim.scope` labels its axes from it. `device_loss_summary` entries carry
+a `units` map (`W`, `J`, `A`, `C`, `V`, `s`, `Hz`, `T`, `Ohm`, `1` for counts
+and fractions), and `commutation_events` / `reinit_records` members a
+`units` map (a reinit record's `lambda_` is `V*s` on a cut set, `C` on a
+capacitor loop). Reading a unit changes no number.
