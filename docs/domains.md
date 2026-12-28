@@ -87,7 +87,11 @@ second inertia on a DC machine's shaft read `rad/s` and `N·m`. A bare name that
 both a node and a device raises `ValueError` (`res[...]` reads no bare names
 at all). A DC machine's speed and angle nodes read `rad/s` and `rad` from the
 helper's record; a node of plain primitives reads electrical units unless it
-is declared (see known limitations).
+is declared (see known limitations). The spread stops at a two-port: a
+second shaft behind an ideal transformer or gyrator (a gearbox) reads `V` /
+`A` / `W` unless its node is declared mechanical. A switch pin on a
+mechanical node is refused, so the far side of a clutch built from an ideal
+switch cannot be declared: it reads electrical units.
 
 `v(a,b)` across two domains (or two units, a PMSM's speed and angle) and an
 expression (`"v(a)*i(L1)"`, `"v(a)/2"`) raise `ValueError` naming them:
@@ -98,5 +102,10 @@ a `units` map (`W`, `J`, `A`, `C`, `V`, `s`, `Hz`, `T`, `Ohm`, `1` for counts
 and fractions; a resistor in a thermal network reads `W` for its "current" and
 `degC*W` for its "power"; a magnetic resistance `A/V`, `W`, `J`; a DC
 machine's friction resistor `N·m`, `W`), and `commutation_events` / `reinit_records` members a
-`units` map (a reinit record's `lambda_` is `V*s` on a cut set, `C` on a
-capacitor loop). Reading a unit changes no number.
+`units` map. A reinit record does not see its circuit: its `units` give
+`?` for `charges`, `areas`, `lambda_`, `dW` and `energies`, and
+`res.record_units(rec)` names them from the domains of its devices and
+nodes (`C` and `V*s` on an electrical loop or cut, `N·m·s` and `rad` on a
+machine shaft, `?` where its devices read two units, as a clutch's two
+sides do). Units are computed on the first query and cached with the run;
+`simulate()` computes none. Reading a unit changes no number.
