@@ -326,6 +326,9 @@ struct TrBdf2Stats {
     /// un-hysteresed (V_th = 0) diode RIDING its conduction
     /// boundary (a sliding-mode model). The Python layer warns.
     Size n_chatter_breaks = 0;
+    /// Steps retaken to end inside a diode's forward window that all three of the
+    /// step's points read reverse (the parabola through them peaks forward).
+    Size n_hidden_windows = 0;
     /// Steps ACCEPTED with err > 1 because h had already hit
     /// h_min (typically the sliver between two events), or the
     /// span*1e-7 floor that holds for span*1e-4 after the chatter
@@ -2535,6 +2538,11 @@ inline SimulationResult run_transient_trbdf2(
     Real chatter_t = opts.t_start - span;
     Size chatter_n = 0;
     Real chatter_short_t = opts.t_start - span;
+    Real hidden_window_t = opts.t_start - span;   // last t re-stepped for a jumped forward window
+    // each diode's signal at the scan's last two distinct step starts (hw_t0 < hw_t1): the
+    // fourth point that a jumped forward window's parabola must reproduce
+    Real hw_t0 = opts.t_start - span, hw_t1 = hw_t0;
+    std::vector<Real> hw_s0, hw_s1;
     Real chatter_x1_t = opts.t_start - span;
     Real chatter_exhaust_t = opts.t_start - span;
     // floor steps rejected on their filtered error (see the forced accept;
@@ -4826,6 +4834,45 @@ inline SimulationResult run_transient_trbdf2(
         SwitchStateMask sw_now;
         SwitchStateMask mode_start;
         SwitchStateMask mask_step;
+        // Per mode: cl_on[d] = ON diode d closes a loop of capacitors, voltage sources and the
+        // mode's other ON switches (a dump: dump_holds). Recomputed only when the mode changes.
+        SwitchStateMask cl_mask;
+        bool cl_valid = false;
+        std::vector<char> cl_on;
+        auto cap_loop = [&](const SwitchStateMask& m) PULSIM_STEP_DRIVER {
+            if (cl_valid && cl_mask == m) return;
+            using SK = pwl::DevicePool::StoredKind;
+            const Index gnd = graph.num_nodes();
+            const auto& ents = diodes.entries();
+            cl_on.assign(ents.size(), 0);
+            std::vector<Index> uf(static_cast<Size>(gnd) + 1);
+            auto root = [&](Index a) {
+                a = a < 0 ? gnd : a;
+                while (uf[static_cast<Size>(a)] != a) a = uf[static_cast<Size>(a)];
+                return a;
+            };
+            for (Size d = 0; d < ents.size(); ++d) {
+                if (!m.get(ents[d].switch_idx)) continue;
+                std::iota(uf.begin(), uf.end(), Index{0});
+                Size si = 0;
+                for (Index b = 0; b < graph.num_branches(); ++b) {
+                    const auto& br = graph.branch(b);
+                    bool join = false;
+                    if (br.kind == topology::BranchKind::Switch) {
+                        join = m.get(si++) && b != ents[d].branch_id;
+                    } else if (pool.is_registered(b)) {
+                        const SK k = pool.kind_of(b);
+                        join = k == SK::Capacitor || k == SK::VoltageSource
+                            || k == SK::PWMVoltageSource || k == SK::SineVoltageSource
+                            || k == SK::PulseVoltageSource;
+                    }
+                    if (join) uf[static_cast<Size>(root(br.from))] = root(br.to);
+                }
+                cl_on[d] = root(ents[d].from) == root(ents[d].to);
+            }
+            cl_mask = m;
+            cl_valid = true;
+        };
         std::vector<const pwl::DependentStructure*> reinit_new;
         Real h_lo = Real{0};
         // A Newton failure at h_lo retakes the step shorter: the floor holds
@@ -6850,6 +6897,9 @@ inline SimulationResult run_transient_trbdf2(
                 Real t_star = opts.t_end + span;   // earliest
                 Size cross_idx = Size(-1);
                 bool held_found = false;
+                Real hid_th = Real{1};   // earliest jumped forward window's peak, in units of h
+                if (t != hw_t1) { hw_t0 = hw_t1; hw_s0.swap(hw_s1); hw_t1 = t; }
+                hw_s1.resize(diodes.entries().size());
                 // The step's own round-off bound on each diode's signal
                 // (as decide_diodes): with a bus floating on a 1 MΩ tie
                 // the common mode carries ~1e-4 V of noise even at a
@@ -6942,37 +6992,75 @@ inline SimulationResult run_transient_trbdf2(
                     // switching elements (a dump): a full-bridge LLC's rectifier diode turns on
                     // in series with a winding (no dump), and holding it moved that run's output
                     // 102.360 -> 102.314 V, away from rtol 1e-6's 102.357 V.
-                    {
-                        using SK = pwl::DevicePool::StoredKind;
-                        const Index gnd = graph.num_nodes();
-                        std::vector<Index> uf(static_cast<Size>(gnd) + 1);
-                        std::iota(uf.begin(), uf.end(), Index{0});
-                        auto root = [&](Index a) {
-                            a = a < 0 ? gnd : a;
-                            while (uf[static_cast<Size>(a)] != a) a = uf[static_cast<Size>(a)];
-                            return a;
-                        };
-                        Size si = 0;
-                        for (Index b = 0; b < graph.num_branches(); ++b) {
-                            const auto& br = graph.branch(b);
-                            bool join = false;
-                            if (br.kind == topology::BranchKind::Switch) {
-                                join = mask_step.get(si++) && b != e.branch_id;
-                            } else if (pool.is_registered(b)) {
-                                const SK k = pool.kind_of(b);
-                                join = k == SK::Capacitor || k == SK::VoltageSource
-                                    || k == SK::PWMVoltageSource || k == SK::SineVoltageSource
-                                    || k == SK::PulseVoltageSource;
-                            }
-                            if (join) uf[static_cast<Size>(root(br.from))] = root(br.to);
-                        }
-                        if (root(e.from) != root(e.to)) return false;
+                    cap_loop(mask_step);
+                    if (!cl_on[d]) return false;
+                    // A signal falling through the step about linearly (s0 > sg > s1, at most half
+                    // way from the chord to a drop completed by the stage) is the current's own
+                    // zero: a light-load bridge pair's recharge ending at the source peak was held
+                    // 3.6 us past it by a step that straddled the peak (its backward-Euler slope
+                    // still forward) and v_C read 0.11 mV low at R 1e6. Measured share of the drop
+                    // by the stage (s0 - sg) / (s0 - s1): that zero 0.58 at g 0.586 (linear); a dump
+                    // 0.89 .. 0.95 (10 pF flyback, 370 pF capped bridge: decayed before the stage).
+                    if (s0 > sg && sg > s1
+                        && s0 - sg <= Real{0.5} * (Real{1} + h_pt / h) * (s0 - s1)) {
+                        return false;
                     }
                     if (tw == 0) tw = be_probe_step(mask_step, t, h, x_tw) ? 1 : -1;
                     if (tw < 0) return false;
                     const Real sw = detail_trbdf2::crossing_signal(diodes, d, x_tw);
                     return !detail_trbdf2::forbidden(diodes, d, sw)
                         && std::abs(sw) > detail_trbdf2::held_tolerance(diodes, d, x_tw);
+                };
+                // An OFF partner e of OFF diode d in series across a floating island (d's anode on
+                // it, e's cathode, the other ends outside, or the reverse) with the pair's sum
+                // reverse at t and forward past both tolerances at t + h (pair_e below, located
+                // on that sum). Islands found once per step, only when asked.
+                std::vector<events::Island> isl_pf;
+                bool isl_pf_ready = false;
+                // the forward pair's sums and their band (island_pair_forward); late_d[d]: d's crossing
+                // is a pair_late one, located on the sum's exit from that band
+                Real pl_s0 = Real{0}, pl_sg = Real{0}, pl_s1 = Real{0}, pl_band = Real{0};
+                std::vector<char> late_d;
+                // late: the sum may start forward inside its round-off band (sum of both tolerances):
+                // at dt = 0.3 us (R 1e5) a step ended with the sum at +7.2e-7 V against a band of
+                // 2.0e-6 V, so it was not past the band there and not reverse at the next start, and
+                // every negative half-cycle's recharge was missed (4 of 8)
+                auto island_pair_forward = [&](Size d, bool late) -> bool {
+                    if (nl_effective || opts.mode_selection == 2) return false;
+                    if (!isl_pf_ready) {
+                        isl_pf = events::find_islands(graph, pool, mask_step, Real{1e-6});
+                        isl_pf_ready = true;
+                    }
+                    if (isl_pf.empty()) return false;
+                    auto in_isl = [&](Index n) -> int {
+                        for (std::size_t k = 0; k < isl_pf.size(); ++k)
+                            if (n >= 0 && isl_pf[k].in[static_cast<std::size_t>(n)]) return int(k) + 1;
+                        return 0;
+                    };
+                    const auto& ents = diodes.entries();
+                    const int ia = in_isl(ents[d].from), ik = in_isl(ents[d].to);
+                    if ((ia == 0) == (ik == 0)) return false;
+                    const int id = ia != 0 ? ia : ik;
+                    for (Size e = 0; e < ents.size(); ++e) {
+                        if (e == d || ents[e].is_on) continue;
+                        const int ea = in_isl(ents[e].from), ek = in_isl(ents[e].to);
+                        if (!(ia != 0 ? (ea == 0 && ek == id) : (ek == 0 && ea == id))) continue;
+                        const Real s0p = detail_trbdf2::crossing_signal(diodes, d, x_sig)
+                                       + detail_trbdf2::crossing_signal(diodes, e, x_sig);
+                        const Real s1p = detail_trbdf2::crossing_signal(diodes, d, x_1)
+                                       + detail_trbdf2::crossing_signal(diodes, e, x_1);
+                        const Real band = detail_trbdf2::held_tolerance(diodes, d, x_1)
+                                        + detail_trbdf2::held_tolerance(diodes, e, x_1);
+                        if (s0p <= (late ? band : Real{0}) && s1p > band) {
+                            pl_band = band;
+                            pl_s0 = s0p;
+                            pl_s1 = s1p;
+                            pl_sg = detail_trbdf2::crossing_signal(diodes, d, x_g)
+                                  + detail_trbdf2::crossing_signal(diodes, e, x_g);
+                            return true;
+                        }
+                    }
+                    return false;
                 };
                 for (Size d = 0; d < diodes.entries().size(); ++d) {
                     // s0 from the state the bits were DECIDED on (see
@@ -6983,6 +7071,7 @@ inline SimulationResult run_transient_trbdf2(
                         diodes, d, x_g);
                     const Real s1 = detail_trbdf2::crossing_signal(
                         diodes, d, x_1);
+                    hw_s1[d] = s0;
                     if (dump_holds(d, s0, sg, s1)) continue;
                     // A crossing exists if the signal changes sign
                     // anywhere among (t, t+γh, t+h) and leaves the
@@ -6998,7 +7087,27 @@ inline SimulationResult run_transient_trbdf2(
                         && (edge_layer[d] == 2) == diodes.entries()[d].is_on) {
                         continue;
                     }
-                    const bool crossed =
+                    // An OFF diode of a series pair across a floating island (a bridge's diagonal
+                    // onto C) that ends the step forward past its round-off tolerance, with the
+                    // pair's sum forward too: each diode reads half the pair's overdrive plus the
+                    // island's common mode, under the step's noise bound (1.2 / 2.1 mV against
+                    // 2.5 mV at R 3e5; 10 mF / 1e4 ended a step +6 mV forward and took no
+                    // recharge). The sum is free of the common mode: the crossing is located on it.
+                    // Also when d alone read forward first, inside its noise bound (pair_late):
+                    // the bound grows as h shrinks (2C/h in |J||x|), the island's common mode
+                    // does not move, so at small steps d crosses alone with the sum still reverse
+                    // and the sum crosses steps later with d's own s0 already forward. Measured at
+                    // dt = 1 us, 1 mF / 1e6: D1 +0.21 mV at its own crossing (sum -1.37 mV), the
+                    // sum's crossing 5 us later with D1 at +1.44 mV, D4 at -1.58 mV throughout;
+                    // neither was taken and the pair stayed OFF 5.6 mV forward: 0 of 8 recharges.
+                    // (Where d's end is past its bound the old paths re-decided at t on d's own
+                    // reading; pair_late lands on the sum there too: 1e5 at dt 10 us, turn-on
+                    // 14.957099 -> 14.957090 ms, dsed 14.955354; review 2026-12-28.)
+                    const bool pair_late = !diodes.entries()[d].is_on && !(s0 < Real{0})
+                        && s1 > tol_d && island_pair_forward(d, true) && s0 <= noise_at(d);
+                    const bool pair_cross = pair_late || (!diodes.entries()[d].is_on
+                        && s0 < Real{0} && s1 > tol_d && island_pair_forward(d, false));
+                    const bool crossed = pair_cross || (
                         ((s0 > Real{0}) != (s1 > Real{0})
                          || (s0 > Real{0}) != (sg > Real{0}))
                         && std::max({std::abs(s0), std::abs(sg),
@@ -7026,7 +7135,7 @@ inline SimulationResult run_transient_trbdf2(
                              && std::abs(s0) <= noise_at(d))
                         // ESDIRK43: the stage-only crossing its re-step ruled out (below)
                         && !(kE && t == ed_nox_t && h == ed_nox_h && d < ed_nox.size()
-                             && ed_nox[d] != 0 && (s0 > Real{0}) == (s1 > Real{0}));
+                             && ed_nox[d] != 0 && (s0 > Real{0}) == (s1 > Real{0})));
                     // A diode on its forbidden side at the step's START, clear of noise on
                     // the committed state, is held at t whatever its end reads: a sign
                     // change back to the allowed side is not a crossing to locate (located,
@@ -7038,7 +7147,8 @@ inline SimulationResult run_transient_trbdf2(
                     // recharges, v_C 9.9 mV low (docs/known-limitations.md, the rest).
                     // (The default settle only: 'lcp' poses its site on the probe and keeps
                     // the bits there, mask_cycles 1-5 on the bridges of test_mode_trbdf2.)
-                    if (crossed && opts.mode_selection != 2 && !diodes.entries()[d].is_on
+                    if (crossed && !pair_late && opts.mode_selection != 2
+                        && !diodes.entries()[d].is_on
                         && detail_trbdf2::forbidden(diodes, d, s0)
                         && std::abs(s0) > tol_d && near_side_clear(d, s0)
                         && !(t == land_noise_t && d < held_ruled_out.size()
@@ -7064,6 +7174,39 @@ inline SimulationResult run_transient_trbdf2(
                             cross_idx = d;
                         }
                         continue;
+                    }
+                    // An OFF diode reverse at t and t + h whose signal's parabola through t,
+                    // t + h_pt and t + h peaks forward inside the step: the step jumped a forward
+                    // window, or saw it at its stage only (a light-load bridge's recharge near the
+                    // source peak, 52 us wide at R 3e5 / 1 mF, stepped at 100 us: 8 of 10 taken).
+                    // (not over ESDIRK43's stage-only crossing: its own re-step handles those, and a
+                    // retake there moved an active-clamp forward's D_fw duty away from dsed and broke
+                    // the bridge's charge balance by 17 % on one ulp draw)
+                    if (const Real g = h_pt / h; !(kE && crossed) && !diodes.entries()[d].is_on
+                        && s0 < Real{0} && s1 < Real{0} && g > Real{0} && g < Real{1}
+                        // necessary for a forward peak, no division: the parabola rises above
+                        // its chord by at most (sg's excess) / (4 g (1 - g)), and the chord stays
+                        // below max(s0, s1); ordinary OFF diodes fail it here
+                        && (sg - s0) - g * (s1 - s0)
+                               > Real{4} * g * (Real{1} - g) * std::min(-s0, -s1)) {
+                        const Real qa = ((sg - s0) - g * (s1 - s0)) / (g * (g - Real{1}));
+                        const Real qb = (s1 - s0) - qa;
+                        const Real th = -qb / (Real{2} * qa);
+                        // The parabola must also reproduce the previous step's start (at least g h
+                        // back) to within the window's height plus a quarter of the signal: three
+                        // points of a fast mode's decay fit one too (a DCM buck's switch node,
+                        // -22.6 / -5.35 / -5.39 V over 1.1 us, read a 2 V peak after a 34 ns step:
+                        // the OFF-switch twin moved); a bridge diode's own reading carries the
+                        // island's common mode, which missed the fit by up to 9 mV under a 6 mV peak.
+                        const Real pk = s0 - qb * qb / (Real{4} * qa);
+                        const Real tp = (hw_t0 - t) / h;
+                        if (qa < Real{0} && th > Real{0} && th < hid_th && pk > tol_d
+                            && hw_t0 < t && tp <= -g && d < hw_s0.size()
+                            && std::abs(s0 + tp * (qb + qa * tp) - hw_s0[d])
+                                   <= pk + Real{0.25} * std::max({std::abs(s0), std::abs(s1),
+                                                                  std::abs(hw_s0[d])})) {
+                            hid_th = th;
+                        }
                     }
                     if (!crossed) {
                         // No sign change, but the diode may sit on the
@@ -7095,7 +7238,17 @@ inline SimulationResult run_transient_trbdf2(
                     // Linear first estimate against the earlier of
                     // the two sub-intervals that crosses.
                     Real ta = t, sa = s0, tb = t + h, sb = s1;
-                    if ((s0 > Real{0}) != (sg > Real{0})) {
+                    if (pair_late) {   // on the pair's sum past its band (d's own is forward at both ends)
+                        if (late_d.size() != diodes.entries().size())
+                            late_d.assign(diodes.entries().size(), 0);
+                        late_d[d] = 1;
+                        sa = pl_s0 - pl_band;
+                        sb = pl_s1 - pl_band;
+                        if (pl_sg > pl_band) {
+                            tb = t + h_pt;
+                            sb = pl_sg - pl_band;
+                        }
+                    } else if ((s0 > Real{0}) != (sg > Real{0})) {
                         tb = t + h_pt;
                         sb = sg;
                     }
@@ -7107,6 +7260,21 @@ inline SimulationResult run_transient_trbdf2(
                         t_star = est;
                         cross_idx = d;
                     }
+                }
+                // A jumped forward window (see the scan): retake the step to end at its peak,
+                // where the diode reads forward and the crossing is located as any other. Once
+                // per t: a parabola that overshot the retake reads its end reverse and moves on.
+                // (also over a crossing seen at the stage only, both ends reverse: located on one
+                // bridge diode's own zero there, the pair's sum read +0.41 mV and stayed OFF)
+                if ((cross_idx == Size(-1)
+                     || (!held_found && !diodes.entries()[cross_idx].is_on
+                         && detail_trbdf2::crossing_signal(diodes, cross_idx, x_1) < Real{0}))
+                    && hid_th < Real{1} && t != hidden_window_t && hid_th * h > h_lo ) {
+                    hidden_window_t = t;
+                    ++st.n_hidden_windows;
+                    ++st.n_reject;
+                    h = hid_th * h;
+                    return step::Verdict::Reject;
                 }
                 if (cross_idx != Size(-1)) {
                     // Conditioning floor for localization solves:
@@ -7379,6 +7547,8 @@ inline SimulationResult run_transient_trbdf2(
                     // within noise, and the next 90 us step crossed the whole 90 us
                     // forward window: 7 of 10 recharges. Located on the sum and turned
                     // on as a pair at the landing (default settle, linear circuits).
+                    const bool cross_late = cross_idx < late_d.size() && late_d[cross_idx] != 0;
+                    Real loc_band = Real{0};
                     const Size pair_e = [&]() -> Size {
                         const auto ents = diodes.entries();
                         const auto& dc = ents[cross_idx];
@@ -7411,18 +7581,22 @@ inline SimulationResult run_transient_trbdf2(
                             // (held_tolerance's 1e-8 of them): noise_at adds the island's
                             // common mode, which cancels in the sum (a 1.4 mV overdrive read
                             // under its 1.5 mV and the recharge was missed)
-                            if (!(s0p <= Real{0})
-                                || !(sfp > detail_trbdf2::held_tolerance(diodes, cross_idx, x_1)
-                                               + detail_trbdf2::held_tolerance(diodes, e, x_1)))
+                            const Real band = detail_trbdf2::held_tolerance(diodes, cross_idx, x_1)
+                                            + detail_trbdf2::held_tolerance(diodes, e, x_1);
+                            if (!(s0p <= (cross_late ? band : Real{0})) || !(sfp > band))
                                 continue;
-                            if (best == Size(-1) || sfp > best_s) { best = e; best_s = sfp; }
+                            if (best == Size(-1) || sfp > best_s) {
+                                best = e;
+                                best_s = sfp;
+                                if (cross_late) loc_band = band;
+                            }
                         }
                         return best;
                     }();
                     auto loc_signal = [&](const Vector& xs) {
                         const Real sd = detail_trbdf2::crossing_signal(diodes, cross_idx, xs);
                         return pair_e == Size(-1)
-                            ? sd : sd + detail_trbdf2::crossing_signal(diodes, pair_e, xs);
+                            ? sd : sd + detail_trbdf2::crossing_signal(diodes, pair_e, xs) - loc_band;
                     };
                     Real ta = t;
                     Real sa = loc_signal(x_sig);
