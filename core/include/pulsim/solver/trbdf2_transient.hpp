@@ -459,15 +459,6 @@ using events::crossing_signal;
 using events::forbidden;
 using events::held_tolerance;
 
-// A TR-BDF2 step stores its quadrature mean (result.interval_mean_*) when an ON diode's
-// current misses the chord of the step's two rows by more than this share of its larger end:
-// a miss under 1e-3 of the current is under 1e-3 of h·max|i|, i.e. under 0.1 % of a step's
-// charge where the current holds and under 0.2 % of a turn-on step's (chord h·I/2), at the
-// 0.1 % reading target, so storing it cannot improve a reading by more. Measured margins (c_line_design.md
-// sec. 3): ordinary converters miss by at most 2e-4 (full_bridge_dc; 8.9e-5 the rest), the
-// light-load recharge steps that carry the charge by 1e-2 .. 3.2.
-inline constexpr Real kMeanMissRel = 1e-3;
-
 }  // namespace detail_trbdf2
 
 /// Variable-step TR-BDF2 transient. Returns the trace on the
@@ -5130,38 +5121,6 @@ inline SimulationResult run_transient_trbdf2(
             ed_mean = (h * ed_mean - s * Eigen::Map<const Vector>(
                 result.states.data() + (nr - 1) * static_cast<Size>(w), w)) / (h - s);
         };
-        // TR-BDF2: the step's mean on its own quadrature (b = (w, w, 1 - 2w) at (0, γh, h); a
-        // restart step SDIRK(2,2)'s (1 - gs, gs) at (gs h, h)), from the last stored row (its
-        // right limit where one is stored). Stored only where the diode scan flagged the step
-        // (tr_mean_due, detail_trbdf2::kMeanMissRel): a light-load bridge's recharge taken in
-        // one to three steps longer than the pair's RC read 0 and 0.055 A at the rows where the
-        // step carried 0.12 A at its stage (diode charge from the rows -49 % at 3 mF / 1e6, the
-        // capacitor's +0.5 %). The quadrature is what the capacitors integrated (C dv = mean i_C h).
-        bool tr_mean_due = false;
-        Real tr_mean_t = Real{0}, tr_mean_h = Real{0};
-        auto tr_mean = [&](Real t0, Real h, const Vector& xg, const Vector& x1,
-                           Real& t_row) PULSIM_STEP_DRIVER -> bool {
-            const Real s_row = ed_row_sliver(t0, h, static_cast<Size>(x1.size()));
-            if (s_row < Real{0}) return false;
-            const Size nr = result.times.size();
-            const Size w = static_cast<Size>(x1.size());
-            if (sdirk) {
-                ed_mean = (Real{1} - gs) * xg + gs * x1;
-            } else {
-                const bool rl = !result.right_limit_index.empty()
-                    && result.right_limit_index.back() == nr - 1
-                    && result.right_limit_states.size() >= w;
-                const Real* x0 = rl ? result.right_limit_states.data()
-                                          + result.right_limit_states.size() - w
-                                    : result.states.data() + (nr - 1) * w;
-                const Real wq = Real{0.5} / (Real{2} - gamma);
-                ed_mean = wq * (Eigen::Map<const Vector>(x0, static_cast<Index>(w)) + xg)
-                          + (Real{1} - Real{2} * wq) * x1;
-            }
-            ed_mean_cut(s_row, h);
-            t_row = result.times[nr - 1];
-            return true;
-        };
         std::vector<pwl::HistoryEntry> ed_hist;
         bool ed_land = false;   // the pending landing was an ESDIRK step
         bool ed_forced = false;  // this SDIRK step was forced by kE (slots of another mode)
@@ -6935,7 +6894,6 @@ inline SimulationResult run_transient_trbdf2(
                 }
             }
             if (has_diodes && !reinit_step) {
-                tr_mean_due = false;
                 Real t_star = opts.t_end + span;   // earliest
                 Size cross_idx = Size(-1);
                 bool held_found = false;
@@ -7114,24 +7072,6 @@ inline SimulationResult run_transient_trbdf2(
                     const Real s1 = detail_trbdf2::crossing_signal(
                         diodes, d, x_1);
                     hw_s1[d] = s0;
-                    if constexpr (!kE) {   // esdirk43 stores a mean on every step
-                        const auto& e = diodes.entries()[d];
-                        if (e.is_on && !tr_mean_due) {
-                            // b = (w, w, 1 - 2w) at (0, γh, h); a restart step's (1 - gs, gs)
-                            // at (gs h, h)
-                            const Real wq = sdirk ? Real{0} : Real{0.5} / (Real{2} - gamma);
-                            const Real wg = sdirk ? Real{1} - gs : wq;
-                            const Real w1 = sdirk ? gs : Real{1} - Real{2} * wq;
-                            const Real k = e.var >= 0 ? Real{1} : e.g_on;   // signal -> current
-                            if (k * std::abs(wq * s0 + wg * sg + w1 * s1 - Real{0.5} * (s0 + s1))
-                                > opts.atol + detail_trbdf2::kMeanMissRel * k
-                                                  * std::max(std::abs(s0), std::abs(s1))) {
-                                tr_mean_due = true;
-                                tr_mean_t = t;
-                                tr_mean_h = h;
-                            }
-                        }
-                    }
                     if (dump_holds(d, s0, sg, s1)) continue;
                     // A crossing exists if the signal changes sign
                     // anywhere among (t, t+γh, t+h) and leaves the
@@ -8446,10 +8386,7 @@ inline SimulationResult run_transient_trbdf2(
                         ed_mean_cut(s_row, h);
                         ed_mean_t0 = result.times[nr - 1];
                     }
-                } else if (tr_mean_due && tr_mean_t == t && tr_mean_h == h) [[unlikely]] {
-                    ed_mean_ok = tr_mean(t, h, x_g, x_1, ed_mean_t0);
                 }
-                tr_mean_due = false;
                 x = x_1;
                 if (cm_on && !cm_u) [[unlikely]] island_cm(x, mask_step, hg);   // cm_u: at its solve
                 x_sig = x;

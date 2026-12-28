@@ -233,21 +233,25 @@ def _bridge_rs(R, C, half=False):
     return b, [d[0] for d in ds], lo
 
 
-_HW_LANDED = pytest.mark.xfail(strict=False, reason="docs/known-limitations.md: the half-wave's "
-                               "recharge at 85 ms is taken inside an interpolated turn-off landing "
-                               "(rows ~0 A at both ends, no step mean): -8.6 % against its own balance")
+# The step means that closed this gap (round 5, kMeanMissRel) were not landed: the review of
+# 2026-12-28 found them breaking Kirchhoff's current law between series devices (a bridge with
+# one unequal diode read D1 6.700e-5 C against its series partner D4 5.929e-5 C; dsed 5.928e-5)
+# and the readers disagreeing (loss summary vs res.avg +1.0 %). docs/known-limitations.md.
+_NO_MEAN = pytest.mark.xfail(strict=False, reason="docs/known-limitations.md: light-load diode charge "
+                             "on trbdf2 is read from the rows (no step mean stored); rows vs the "
+                             "capacitor's balance -6.3 / -48 / -3.8 / -36 % on these four cases")
 
 
-@pytest.mark.parametrize("R,C,half", [(1e6, 1e-3, False), (1e6, 3e-3, False),
-                                      (1e4, 1e-2, False), pytest.param(1e6, 1e-2, True, marks=_HW_LANDED)])
+@pytest.mark.parametrize("R,C,half", [(1e6, 1e-3, False), (1e6, 3e-3, False), (1e4, 1e-2, False),
+                                      (1e6, 1e-2, True)])
+@_NO_MEAN
 def test_trbdf2_diode_charge_matches_the_capacitor(R, C, half):
     """A recharge taken in one to three TR-BDF2 steps longer than the pair's RC: the rows read
     ~0 and 0.055 A where the step carried 0.12 A at its stage, so the diode charge read from the
-    rows missed the charge the capacitor received (C dv + int v / R, the solve's own balance) by
-    -6.3 / -48 / -3.8 / -36 % on these four cases. The step's quadrature mean is now stored
-    where an ON diode's current misses the chord by more than 1e-3 of it; the readers take it.
-    Property, not a value: the diodes' charge equals the capacitor's within 2e-3 (measured
-    +0.002 / +0.025 / +0.001 %). (The remaining gap to dsed is v_C trajectory error inside rtol.)"""
+    rows misses the charge the capacitor received (C dv + int v / R, the solve's own balance) by
+    -6.3 / -48 / -3.8 / -36 % on these four cases. Expected failure until a step mean that keeps
+    KCL between series devices, read by every reader on one quadrature, lands.
+    Property, not a value: the diodes' charge equals the capacitor's within 2e-3."""
     b, ds, lo = _bridge_rs(R, C, half)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
@@ -268,10 +272,8 @@ def test_trbdf2_ordinary_converters_keep_their_row_charge(rel, diode):
     """Negative control: a diode carrying an inductor's current is smooth at the step's scale
     (its quadrature misses the chord by <= 8.9e-5 of its current on these references, 11x under
     the 1e-3 threshold), so the diode's charge read by res.integral stays the trapezoid of its
-    rows. Measured: cl_buck_pi stores no step mean; boost_classic two, its first two start-up
-    steps (10 .. 82 ns, the current rising from 1.3 mA, miss 2.5e-3 of it), which move the
-    charge by 3.6e-10. Round 3's predicate stored 75 / 500 and moved readings by up to 4.5e-5:
-    band 1e-6."""
+    rows. A guard for any future step-mean store: round 3's predicate stored 75 / 500 means
+    here and moved readings by up to 4.5e-5: band 1e-6."""
     import sys
     from pathlib import Path
     pytest.importorskip("yaml")

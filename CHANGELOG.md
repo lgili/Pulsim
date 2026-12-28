@@ -25,15 +25,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   at 1e6 with `dt` = 10 us; the pair's sum is now the crossing whatever its diodes read
   alone, and every `dt` from 100 us to 0.1 us takes 8 of 8 with the ripple within 0.01 % of
   `dsed`.
-- `trbdf2` (default integrator): the diode charge and loss of a light-load rectifier read by
-  `res.integral`, `device_loss_summary` and the in-loop `Recorder`. A recharge taken in one
-  to three steps longer than the pair's R·C read 0 and 0.055 A at the rows where the step
-  carried 0.12 A at its stage; such a step now stores its quadrature mean
-  (`res.interval_means`) when an ON diode's current misses the chord of its rows by more
-  than 1e-3 of it. Diode charge against `dsed`, bridge onto 1 mF at R = 1e5 / 3e5 / 1e6:
-  -0.59 / -1.76 / -6.3 % -> -0.020 / -0.058 / +0.002 %; 10 mF at 1e4 -3.8 -> -0.005 %;
-  3 mF at 1e6 -48.9 -> -1.06 % (the rest is v_C inside rtol). Ordinary converters keep
-  their readings (an inductor's current misses its chord by at most 2e-4).
+- `trbdf2`: the diode charge of a light-load rectifier read from the rows stays open
+  (bridge onto 1 mF at R = 1e5 / 3e5 / 1e6: -0.59 / -1.76 / -6.3 % against `dsed`; 10 mF at
+  1e4 -3.8 %; 3 mF at 1e6 -48.9 %; the half-wave and 3 mF / 3 MOhm / 60 Hz worse). Storing
+  the step's quadrature mean was tried and not landed: it broke the charge balance between
+  series diodes and made the readers disagree (`docs/known-limitations.md`).
 
 ### Changed (wave 65, exact engine readings on many rows)
 
