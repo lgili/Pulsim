@@ -6,6 +6,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed (waves 64 and 65, fixed step)
+- `engine='pwl'`: a step the restart rule sub-steps (a diode closing onto an uncharged capacitor: a rectifier's inrush, a snubber dump) is read after the run on its pieces, not on one line over the step. `res.avg`, `res.rms`, `res.integral`, `res.avg("p(D)")` and `device_loss_summary` now equal the in-loop recorder there; with a Newton device law they read the pieces' solved states. The stored rows (`res.times`, the columns, the in-loop `Recorder`) are unchanged, bit for bit. Against `engine='dsed'`: reference `three_phase_diode_rectifier`, Dbh P_avg 11.33 → 2.694 W (2.6915), i_rms 47.60 → 23.209 A (23.198), i_avg 0.857 → 0.29654 A (0.29653); a half-wave rectifier into 1 mF at 0 V, diode i_rms +158 % → +0.047 %, P_avg +565 % → +0.094 %; a 50 kHz boost with 100 nF across D1, charge through D1 at T/3200 +2.52e-4 → −4.0e-7 and D1 conduction loss +0.73 % → +0.089 %; a level-1 MOSFET buck, inductor `avg p(L)` −0.249 → 0.0563 W (`trbdf2` at rtol 1e-8: 0.0559) and energy-balance residual −3.9e-3 → −5e-7. A circuit with no sub-stepped step reads bit-identically (15 of 19 measured).
+  - **Visible change:** `pulsim.with_event_limits` shows the pieces as rows (half-wave +126 rows, boost with 1 nF +1512, the MOSFET buck 4154 → 9446), so `res.at`, `steady_state_stats` min / max and a plot read the solved pieces: `res.at("i(D)", 10 µs)` on the half-wave rectifier 3232.9 → 553.75 A (`trbdf2` 553.748).
+  - **Cost:** the run is unchanged; the readers are up to 2.2 times slower where there are pieces to read (the MOSFET buck over 200 periods: 0.06 → 0.13 s, peak memory 89 → 107 MB), linear in the number of pieces.
+  - 19 `pwl` reference readings moved, 18 toward `dsed`; `three_phase_diode_rectifier` Dah i_avg moved 1.6e-5 away (0.0812475 → 0.0812388 for 0.0812438): the first step now equals `dsed` (−2.798e-10 C for +5.77e-7 C before) and no longer offsets the later commutation error.
+  - Still open (see known limitations): an inrush the rule does not sub-step (a coarse `dt`) still reads a product on one line per step.
+- Docs: the `pwl` rows on two ideal diodes into one capacitor at t = 0 and on a source's zero-time charge share were stale (both cured earlier in [Unreleased]) and are corrected; the cut-row numbers of a transformer with a resistive secondary and of a reversed-dot flyback are re-measured (they equal `dsed`).
+
 ### Fixed (waves 46 to 52, exact engine)
 
 - `engine="dsed"` splits the energy of a collapsed current cut (an inductor current forced
