@@ -202,6 +202,8 @@ def grade(circuit, engine, kz, kv):
 # Measured on the 2026-12-28 build (feat/nominal-phase2, nominals stored
 # only): the failing cells and what they read. A cell not listed passes.
 MEASURED: "dict[tuple, str]" = {
+    # decided at round-off: 0 rejects unperturbed, 52 on 15 of 61 fuzz seeds (tools/fuzzplug.py)
+    ('thermal_rc', 'trbdf2', 1e+06, 1e4): 'rejects 52 vs 0 at an ulp perturbation (round-off)',
     ('halfwave', 'trbdf2', 0.001, 1e-06): 'steps 1326 vs 2045; rejects 128 vs 112',
     ('halfwave', 'trbdf2', 0.001, 1): 'steps 2332 vs 2045; rejects 174 vs 112',
     ('halfwave', 'trbdf2', 0.001, 10000): 'steps 2647 vs 2045; rejects 188 vs 112',
