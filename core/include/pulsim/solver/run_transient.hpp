@@ -1165,6 +1165,8 @@ inline SimulationResult run_transient(
     struct RsSub {
         bool arm = false, in = false, want = false;
         bool cap = false;   // the next substep_run takes 2^max_dt_halvings pieces (gate ramp)
+        bool prod = false;   // inrush_judge's: pieces of z_s <= 0.05 (a product's line, not a sign)
+        Real prod_end = -1;   // the end of the last step inrush_judge sub-stepped (its tail continues)
         bool inner = false;   // a piece after substep_run's first: it starts at no event
         Real z = 0;     // the fast mode's z = λh over the whole (sub)step
         Real f = 0;     // its amplitude on the judged diode's crossing signal
@@ -4281,6 +4283,7 @@ inline SimulationResult run_transient(
                         dev0 = on0;
                     }
                     pwl::list_source_charges(&rec, &rec + 1, graph, pool, q_kcl);
+                    pwl::list_loop_shares(rec, graph, pool, q_kcl);
                 }
                 rec.cause = rec.devices.empty() ? std::string{} : rec.devices.front();
                 if (cut) {   // the jump's volt-seconds at every node (res.avg of v(node) adds them)
@@ -6985,6 +6988,68 @@ inline SimulationResult run_transient(
             flipped = flipped_k;
             mask_cycle = cycle_k;
         };
+        // An inrush (a diode conducting through the whole restart step on one fast mode: a
+        // rectifier into an uncharged capacitor, a bank closed onto another, at dt >~ tau):
+        // no sign is in question, so nothing above sub-steps it, yet a product over the step
+        // (i^2, v*i) read on one line misses the mode (half-wave rectifier at dt = 2 tau:
+        // p(D) +50 %; an inrush ending before stage 1 was read in the end's mode, -97 %).
+        // The mode is read from the three stages as the kink test does (d2/d1 =
+        // (1 + sqrt2)/(1 + u), z = -u/gamma); the step is sub-stepped (substep_run, rs_sub.prod
+        // sizing) where the line's integral of s^2 is off the mode's by more than 1 %.
+        auto inrush_judge = [&](bool be, Real h, bool ev) PULSIM_STEP_DRIVER {
+            const Vector& x0r = L && L->rl_ok && !L->rl_left && L->rl_x.size() == x.size() ? L->rl_x : band_x0;
+            if (x0r.size() != x.size() || rs_x1.size() != x.size()) return;
+            // the shortest piece that still resolves an island held only through inductors: at
+            // piece width w the common mode needs currents to w^2/(LC) relative (3-phase with
+            // 50 uH line inductors: pieces of 1.4 ps swung a 97 V bus to -600 ... +1590 V);
+            // 100 eps of margin, as piece_min. No inductor: 0.
+            Real lmax = 0, cmax = 0;
+            for (const auto& e : history.entries()) {
+                using K = pwl::DevicePool::StoredKind;
+                if (e.kind == K::Capacitor) cmax = std::max(cmax, e.C_or_L);
+                else if (e.kind == K::Inductor) lmax = std::max(lmax, e.C_or_L);
+            }
+            const Real w_min = std::sqrt(Real{100} * std::numeric_limits<Real>::epsilon() * lmax * cmax / kGamma);
+            // stage 1's conducting diodes (an event start may have turned one on: x0r is its
+            // right limit, and a conductance-form signal is v_D-based in either mode)
+            for (Size q = 0; q < rs_bits.size(); ++q) {
+                if (!rs_bits[q]) continue;
+                // a true inrush: the step starts at an event, this diode turned on in it, or it
+                // continues an inrush the step before sub-stepped (a window step that starts off
+                // the exact state, left by an unjudged step before, relaxes that error: following
+                // it moved three-phase readings away from the exact engine)
+                if (!ev && rs_bits0[q] && !(std::abs(rs_piece_a - rs_sub.prod_end) <= Real{1e-9} * h)) continue;
+                const Real s0 = events::crossing_signal(diodes, q, x0r);
+                const Real s1 = events::crossing_signal(diodes, q, rs_x1);
+                const Real s2 = events::crossing_signal(diodes, q, x);
+                const Real d1 = s1 - s0, d2 = s2 - s1;
+                if (!(d1 * d2 > Real{0} && std::abs(d2) < (Real{1} + std::sqrt(Real{2})) * std::abs(d1))) continue;
+                // stage 2 as SDIRK: d2/d1 = (1 + sqrt2)/(1 + u); as the backward-Euler re-take
+                // from x1 (be): (1 + sqrt2)/(1 + (1 + sqrt2)u)
+                const Real u = be ? ((Real{1} + std::sqrt(Real{2})) * d1 / d2 - Real{1}) / (Real{1} + std::sqrt(Real{2}))
+                                  : (Real{1} + std::sqrt(Real{2})) * d1 / d2 - Real{1};
+                const Real z = -u / kGamma;
+                if (!(z <= Real{-1}) || !(z < rs_sub.z)) continue;   // a mode slower than the step: the line
+                const Real f = d1 / (Real{1} / (Real{1} + u) - Real{1});
+                const Real tol = events::held_tolerance(diodes, q, x);
+                if (!(std::abs(f) > tol)) continue;
+                const Real si = s0 - f;
+                // an inrush decays from its start (a turn-on rising from zero is the circuit's motion)
+                if (!(f * s0 > Real{0} && std::abs(s2) < std::abs(s0))) continue;
+                // the diode conducts at the step end and on the mode's asymptote (a turn-off
+                // decays to zero current: the L*g_off mode, not an inrush)
+                if (!(s2 > tol && si > tol)) continue;
+                if (h / (Real{10} * std::abs(z)) < w_min) continue;
+                const Real E = si * si + Real{2} * si * f * std::expm1(z) / z + f * f * std::expm1(Real{2} * z) / (Real{2} * z);
+                const Real ln = (s0 * s0 + s0 * s2 + s2 * s2) / Real{3};
+                if (!(std::abs(ln - E) > Real{1e-2} * E)) continue;
+                rs_sub.want = rs_sub.prod = true;
+                rs_sub.prod_end = rs_piece_a + h;
+                rs_sub.z = z;
+                rs_sub.f = f;
+                rs_sub.tol = std::abs(f) * std::exp(Real{-5});   // e^-10 of the mode's energy left
+            }
+        };
         auto run_restart = [&](auto& run_event_iteration, Real t_from, Real h, Real loc, bool ev) {
             const Real h_s = kGamma * h;
             const Real dt_eq = Real{2} * h_s;
@@ -7245,6 +7310,10 @@ inline SimulationResult run_transient(
                           std::abs((Real{1} - std::sqrt(Real{2}) * u) * a * a - ez);
             }
             if (kink_be) diodes.snapshot_on_bits_into(rs_bits2);   // (stage 2 kept stage 1's bits)
+            if (rs_sub.arm && !on_to_off && !kink_be && !piece1_roundoff && iters_2 == 1 && has_diodes && !impulsive &&
+                !ip_jump && !ln_pre && !sx.on) [[unlikely]] {
+                inrush_judge(false, h, ev);
+            }
             if (on_to_off || kink_be) {
                 // Stage 2 changed the mode. Re-take it as backward
                 // Euler from x1 under stage 1's bits; if that keeps
@@ -7307,6 +7376,9 @@ inline SimulationResult run_transient(
                     }
                 }
                 kept_be_2 = keep_be;
+                if (keep_be && rs_sub.arm && !rs_sub.want && !kink_be && !impulsive && !ip_jump && !ln_pre && !sx.on) [[unlikely]] {
+                    inrush_judge(true, h, ev);
+                }
                 if (keep_be) {
                     ++(on_to_off ? result.stage2_be_kept : result.restart_monotone_pieces);
                     if (L) L->be_kept = true;
@@ -7827,6 +7899,11 @@ inline SimulationResult run_transient(
             const bool cap = rs_sub.cap;   // uniform pieces: the piece's share of the cap
             if (cap) n_max = gate_ramp_pieces(a, h, n_max);
             rs_sub.cap = false;
+            // a line's error on e^{z_s theta} squared is z_s^2/6 of it: 0.04 % at z_s = 0.05
+            // (z_s = 0.1 left the three-phase inrush's p(Dah) 1.0 % high: the diode's current
+            // falls faster than the judged mode as it turns off)
+            const Real per_z = rs_sub.prod ? Real{20} : std::sqrt(c3 / opts.split_snap);
+            rs_sub.prod = false;
             const Real Z = cap ? Real{1} : std::abs(rs_sub.z);
             const Real Ze = cap ? Real{1} : std::min(Z, std::log(std::abs(rs_sub.f) / rs_sub.tol));
             // the rest is one piece: none shorter than piece_min (else the pieces follow it too)
@@ -7837,7 +7914,7 @@ inline SimulationResult run_transient(
             // mode with 63 pieces of 4.2e-14 s, and the bus blew up to 5e32 V
             const Real n_u = std::min(cap ? n_max
                                           : std::min(n_max - (rest ? Real{1} : Real{0}),
-                                                     std::max(Real{1}, std::ceil(Ze * std::sqrt(c3 / opts.split_snap)))),
+                                                     std::max(Real{1}, std::ceil(Ze * per_z))),
                                       piece_min > Real{0} ? std::floor(h_f / piece_min) : n_max);
             const Size n = n_u >= Real{1} ? static_cast<Size>(n_u) + (rest ? 1 : 0) : 0;
             if (!(Ze > Real{0}) || n < 2) {   // nothing to follow: the (sub)step as before (unarmed)
@@ -7947,7 +8024,7 @@ inline SimulationResult run_transient(
             const bool eo0 = lines.end_own, st0 = lines.start, ok0 = lines.ok;
             const bool rso0 = lines.rl_start_ok, rsj0 = lines.rl_start_jump;
             const Size bek0 = result.stage2_be_kept;
-            rs_sub.want = false;
+            rs_sub.want = rs_sub.prod = false;
             rs_sub.z = 0;
             rs_sub.arm = split && !rs_sub.in && opts.max_dt_halvings > 0;
             try {
@@ -7955,7 +8032,7 @@ inline SimulationResult run_transient(
             } catch (...) {
                 rs_cut.arm = false;   // the dt-retry ladder calls run_restart unarmed
                 rs_sub.arm = false;
-                rs_sub.want = false;
+                rs_sub.want = rs_sub.prod = false;
                 throw;
             }
             rs_cut.arm = false;
@@ -9457,6 +9534,7 @@ inline SimulationResult run_transient(
                     for (Index b = 0; b < graph.num_branches(); ++b)
                         if (graph.branch_name(b) == nm) rec.charges.push_back(q_f[static_cast<Size>(b)]);
                 pwl::list_source_charges(&rec, &rec + 1, graph, pool, q_f);
+                pwl::list_loop_shares(rec, graph, pool, q_f);
             }
             // A collapse through an ideal diode the step ends OFF in (two diodes into one
             // capacitor: D2 carries C3's 2 uC at the instant, then the step's mode opens it):
@@ -9524,6 +9602,7 @@ inline SimulationResult run_transient(
                         for (Index b = 0; b < graph.num_branches(); ++b)
                             if (graph.branch_name(b) == nm) into->charges.push_back(q_kcl[static_cast<Size>(b)]);
                     pwl::list_source_charges(into, into + 1, graph, pool, q_kcl);
+                    pwl::list_loop_shares(*into, graph, pool, q_kcl);
                     if (into != &rec) return;
                 }
             }

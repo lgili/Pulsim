@@ -2135,9 +2135,14 @@ def impulse_losses(builder, result, *, t_from: Optional[float] = None,
     of the switching events). Engines without records give ``{}``. The exact
     engine's ``start_projection`` record (a given initial state the start mode
     cannot keep) is caused by no device and is not booked here. A record
-    that carries per-device shares (``rec.energies``, ``engine='dsed'``: a
-    projected collapse split by each switch / diode's law) books each share
-    to its device and the rest of ``dW`` to the cause. A share at or below
+    that carries per-device shares (``rec.energies``; ``engine='dsed'``: a
+    projected collapse split by each switch / diode's law; ``pwl``: a
+    capacitor loop closed inside one step through one series path, split by
+    the devices' on-resistances) books each share to its device's
+    ``E_impulse_total`` and the rest of ``dW`` to the cause. A pwl capacitor
+    loop's ``energy_devices`` without ``energies`` names the loop's devices
+    whose share is not derived (parallel paths, a forward drop, a Newton
+    device): ``dW`` then stays the cause's. A share at or below
     ``1e-6·|dW|`` in size is left to the cause. A negative share (the
     cause's rest included) is not an impulse: the device dissipated less during the collapse than its
     collapsed (sampled) state does, so it corrects that device's sampled
