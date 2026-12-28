@@ -45,6 +45,26 @@ def test_ring_past_the_sample_cap_reads_its_flux_balance():
     assert r.avg("v(d)") == pytest.approx(oracle, rel=1e-6)   # the chord: 2590.35
 
 
+@pytest.mark.parametrize("kw, named", [
+    ({}, "engine='dsed' without dt / dt_out"),
+    ({"output_rtol": 1e-4}, "engine='dsed', output_rtol=..."),
+])
+def test_sample_cap_warning_names_what_was_passed(kw, named):
+    # the cap warning named engine='exact', output_rtol=... on a run that passed neither
+    b = p.CircuitBuilder()
+    b.add_voltage_source("Vin", "vin", "gnd", 24.0)
+    b.add_inductor("L1", "vin", "d", 1e-6)
+    b.add_switch("S", "d", "gnd", 1e2, 1e-7)
+    b.add_capacitor("Cp", "d", "gnd", 1e-14)
+    fn = p.make_pwm_switch_fn(frequency=100e3, duty=0.2, switch_idx=0,
+                              num_switches=b.graph.num_switches)
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        p.simulate(b, 1e-4, engine="dsed", switch_fn=fn, **kw)
+    cap = [str(x.message) for x in w if "sample cap" in str(x.message)]
+    assert cap and all(m.startswith(f"simulate({named})") for m in cap), cap
+
+
 def test_switched_rc_node_reads_its_flux_balance():
     r, oracle = _switched(10e-6, 1e-9, 1e3, 50e3, 0.3, 4e-4)
     assert r.avg("v(d)") == pytest.approx(oracle, rel=1e-6)   # the chord: rel 3.7e-6

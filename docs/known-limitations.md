@@ -1402,24 +1402,32 @@ Measured 2026-12-20.
 ## `dsed`: a long run without `dt`
 
 A flyback with an RCD clamp, run on `dsed` without `dt`, used to lose clamp-diode
-turn-ons when the run got longer (coupling 0.999, 200 us: 513 turn-offs of 700). The mode
-now keeps its eigenbasis when it holds over one step, and the long run finds all 700, as a
-`dt=1e-9` run does. What is still off:
+turn-ons when the run got longer (coupling 0.999, 200 us: about a quarter of them). It now
+finds the turn-ons of a `dt=1e-9` run, also when each part value is changed by one part in
+1e12 (coupling 0.9999, 50 us: 61 of 61 runs give the same 48 events). What is still off:
 
-- The cure sits on a threshold. With coupling 0.9999 over 50 us, changing each part value
-  by one part in 1e12 brings the old result back (44 events of 48) on 16 of 61 draws, and
-  15 more draws are refused with a message. `dt=1e-9` finds all 48 on those draws.
-- Such a run stores a row for every clamp ring, about 1e10 rows per simulated second, and
-  reaches the 2-million-row budget (at 165 us of the 200 us run). After that point the
-  rows are sparse and the clamp diode's loss reads 26 % high (1.31e-3 W for 1.04e-3 W over
-  the last 30 us; 8.24e-4 W for 8.25e-4 W before it). `dt_out=1e-9` gives the same
-  trajectory in 201,000 rows and reads 8.894e-4 W over the last 100 us, as `dt=1e-9` does;
-  `output_rtol=1e-3` stores 502,000 rows and reads 8.914e-4 W.
-- A run whose `t_end` is not on a gate edge treats its last interval differently: a later
-  diode turn-off moved 1.4 ns between a 50 us and a 100 us run of an LC-clamped flyback.
+- Rows, memory and reading time. Such a run stores a row for every clamp ring, about 1e10
+  rows per simulated second, and reaches the 2-million-row budget (at 165 us of the 200 us
+  run). Readings after that point are right (clamp-diode loss over the last 30 us
+  1.0387e-3 W, as `dt=1e-9`), but reading that result takes more than 2.5 GB of memory and
+  about three times as long as before (27 s for 8.8 s, nine readings and a loss summary).
+  `dt_out=1e-9` gives the same trajectory in 201,000 rows.
+- A half-bridge LLC with two fast modes (the standing battery's, 0.5 ms) stores 599,000
+  rows where it stored 77,000: the old rows missed real rings (the line between them read
+  a 400 V node 24.6 V off), so the rows are the price of a stored waveform within
+  `output_rtol`. The run takes 12.5 s for 3.1 s, reading 12 probes 51 s for 0.33 s, and
+  the peak memory is 1438 MB for 189 MB. Pass `dt_out`, or a larger `output_rtol`, when
+  the rings do not matter.
+- Of 23 circuits run at 1, 4 and 20 times their length, 5 runs still differ from the
+  `dt=1e-9` run, as before: two DCM boosts at 4 and 20 times are refused ("D is
+  chattering"; they run with `dt=1e-9`), and a DCM flyback with coupling 0.9999 at 20
+  times finds a turn-on 6.3 ns late at 182.5 us.
+
+- A break that only grazes its threshold (an overshoot of 5.7e-12 V on a ramp under a
+  fast ring) is found 2.0 to 3.6 ns late at 3 of 17 run lengths; it changes no state.
 
 Compare the event count of a long `dsed` run with a `dt` run when a diode conducts in
-short blips on a fast ring. Measured 2026-12-21.
+short blips on a fast ring. Measured 2026-12-27.
 
 ## `dsed` losses on an output grid
 
@@ -1428,46 +1436,41 @@ grid and reads losses, averages and RMS values from the exact flow between rows 
 flyback, buck, synchronous buck and three-phase inverter references: device losses within
 7e-4 with `dt`, 6.6e-7 with `dt_out`). What is still off:
 
-- A reading window whose start or end falls inside a row interval interpolates that
-  interval: the buck reference at `output_rtol=0` (166 rows) reads averages and RMS values
-  up to 7e-3 off (1.8e-2 for the RMS of a diode's power). Put window bounds on rows, or
-  use `dt`.
-- Diodes with a forward drop on a `dt_out` grid: `device_loss_summary` reads `P_avg`
-  wrong for the devices that share a collapsed transient, even negative (a synchronous
-  buck at `dt_out=1e-6`: low-side diode -0.0010 W for 0.0342 W, high-side diode
-  -0.0060 W, low-side switch 0.0472 W for 0.0078 W). `res.avg("p(D)")` reads it right
-  (0.03419 W). `i_rms` is within 2e-4.
-- An oscillation with more than about 40 periods inside one row interval falls back to
-  the row reading, without a notice: a 1 GHz ring at `output_rtol=0` reads its resistor
-  loss -16 %, and at `dt=1e-6` a ring above about 50 MHz loses its resistor loss
-  entirely.
-- The first reading on a large result needs about 3.7 kB of memory per stored row
-  (1.7 GB on a 400,000-row run) and keeps a cache on the result afterwards.
 - A probe that is an expression of several readings (`"v(a)*i(b)"`) keeps the row
-  reading.
+  reading (1.9e-4 off on a ring).
+- `device_loss_summary` splits a collapsed transient by its own rule, so a switch's
+  `P_avg` can differ from `res.avg("p(S)")` while the entries still add up to the source
+  energy (synchronous buck, high-side switch: 2.86e-3 W in the summary, 4.31e-3 W from
+  `res.avg`); when two switches of a full bridge turn on at the same instant the whole
+  collapse energy is booked to one of them (3.37e-3 W and 1.27e-3 W for two equal
+  switches). With or without a grid.
 - Branch-form circuits (`form: branch`) keep the old collapse with `dt` /
   `output_rtol=0` (a branch-form voltage doubler is 1.5e-6 V off the exact state after
   events).
-- Critical damping: a mode at or within 1e-11 of critical damping is refused
-  (`UnsupportedError`) without a grid, with `dt_out` and with `output_rtol=0`. With `dt`
-  it runs and reads within 6.5e-5 of the exact run, except exactly at critical damping,
-  where a change of a few units in the last place of R or C can read the split between
-  devices +56 % off, silently. The acceptance itself depends on the platform: the same
-  circuit is accepted on macOS (estimated defect 7.96e-11 against a 1e-10 limit) and
-  refused on Linux and Windows (1.218e-10). Use `trbdf2` for a critically damped circuit.
+- Critical damping: a mode at or within 1e-11 of critical damping can be refused
+  (`UnsupportedError`) without a grid, with `dt_out` and with `output_rtol=0`. Whether it
+  is depends on round-off and on the platform: the acceptance estimate of one such circuit
+  read 7.96e-11 on macOS and 1.218e-10 on Linux and Windows against a 1e-10 limit. On
+  macOS an exactly critical RLC now runs and closes its energy within 1.8e-10; Linux and
+  Windows were not re-measured. With `dt` such a run reads within 6.5e-5 of the exact run,
+  except exactly at critical damping, where a change of a few units in the last place of R
+  or C can read the split between devices +56 % off, silently (not re-measured). Use
+  `trbdf2` for a critically damped circuit.
 - A run resumed from a snapshot taken within 12 us after an event that drives a node to
   megavolts (the flyback reference at 0.168 ms: 1.29e7 V) ends 8.9e-9 of range from the
   uninterrupted run; other cut points resume bit for bit.
-- Without a grid, readings still draw lines between the stored rows, and a ring that the
-  rows do not resolve is read wrong: a 5 MHz series RLC reads its resistor loss 5.5 % to
-  30 % low and its RMS current 2.8 % low, with the source power of the wrong sign
-  (+0.0428 W for -0.0086 W); a ring with Q = 500 reads its resistor loss -87 %; the
-  three-phase inverter reference reads an inductor's power 0.5 % off its energy balance.
-  The states are right; the readings are not. For a loss carried by a fast oscillation
-  use `dt` with at least 40 rows per period (`dt_out` is refused on some such circuits),
-  or `trbdf2` at a tight `rtol`.
+- Reading costs more than it did (before -> now): flyback reference without a grid, first
+  reading 0.029 -> 0.116 s, 12 probes 0.108 -> 0.265 s, loss summary 0.009 -> 0.075 s,
+  peak memory 75 -> 106 MB; three-phase inverter on a 400,000-row grid (`dt_out=1e-8`),
+  first reading 1.02 -> 1.04 s, 30 probes 9.7 -> 16.5 s, loss summary 0.91 -> 1.40 s,
+  peak memory 1864 -> 1149 MB. Results with many more rows cost more: see the section
+  above.
+- A mode without an eigenbasis (a Pade-step mode) and a product in which the basis
+  cancels keep a quadrature; when that gives up as well the reading raises a
+  `RuntimeWarning` naming the probe and returns the row reading (5 of 108 near-critical
+  cases).
 
-Measured 2026-12-21.
+Measured 2026-12-27.
 
 ## trbdf2: a diode turning on across a small capacitor
 

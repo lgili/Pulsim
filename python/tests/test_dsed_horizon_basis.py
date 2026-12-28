@@ -191,3 +191,35 @@ def test_lc_clamp_run_length_does_not_move_the_events():
     long_ = _run(lc100, 1e-4)
     _assert_same(_run(lc100, 5e-5), long_, 5e-5)
     _assert_same(long_, _run(lc100, 1e-4, dt=1e-9), 1e-4)
+
+
+def _touch(eps):
+    """An undamped 99-ps ring (250 pH, 1 pF) swinging 0..2 V; a clamp diode's threshold sits
+    eps above its peak: no event ever. Q (always on) is an unrelated branch for the gate."""
+    def make():
+        b = p.CircuitBuilder()
+        b.add_voltage_source("Vdc", "vd", "gnd", 1.0)
+        b.add_inductor("Lf", "vd", "n", 2.5e-10)
+        b.add_capacitor("Cf", "n", "gnd", 1e-12)
+        b.add_voltage_source("Vcl", "cl", "gnd", 2.0 - 0.7 + eps)
+        b.add_diode("Dc", "n", "cl", 1e3, 1e-9, V_th=0.7)
+        b.add_voltage_source("Vaux", "ax", "gnd", 1.0)
+        b.add_resistor("Rax", "ax", "am", 1e3)
+        b.add_switch("Q", "am", "gnd", 1e3, 1e-9)
+        return b, 1.0, 1.0
+    return make
+
+
+def test_ring_just_under_a_threshold_costs_no_extra_search():
+    # The grazing search's budget grows with a capped interval's length (the fix above);
+    # its certificate bounds a ring by twice its amplitude, so this ring was never
+    # certified and every piece spent the whole budget for nothing (review: a 63-ps ring,
+    # t_end 200 us, 3.3 s -> 28.5 s). Predicate reads at t_end = 20 us: 2.71e5 before that
+    # fix, 2.08e6 with it; with the ring's own share taken out of the ends (its envelope
+    # bounds the rest) 2057 at both margins (macOS; each interval certified at once).
+    # (The 63-ps ring itself is refused at t = 0 on 4 of 21 ulp draws: not used here.) Bound 5e4: 24x the
+    # measured count (no round-off can move it that far), 5x under the pre-fix count.
+    for eps in (1e-6, 1e-2):
+        r = _run(_touch(eps), 2e-5)
+        assert len(r.event_times) == 0
+        assert r.exact["n_predicate_evals"] < 50_000, (eps, r.exact["n_predicate_evals"])

@@ -68,14 +68,44 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     (switch and diode power), 99 % (RMS of a node voltage) to 2.5e-4, 1.2e-5; what stays
     above 1e-3 is a reading window that starts inside a row interval (buck reference at
     `output_rtol=0`, 166 rows: up to 7e-3, 7.5e-2 before).
-  The cost: the first such reading on a result makes one pass over the run (0.6 s on
-  40,000 rows; later ones 20 ms) and needs about 3.7 kB per row while it runs (a
-  400,000-row inverter run peaks at 1.7 GB for 0.5 GB before, and keeps a 240 MB cache);
-  `dt` and `output_rtol=0` runs store more rows (up to twice with `dt`, 4.5 times at
-  `output_rtol=0`); `dt_out` runs take longer (forward reference +16 % at 1e-7 and +37 %
-  at 1e-6, flyback +9 % and +19 %). Runs without a grid are bit for bit as before, at
-  the same speed. What stays open is in "`dsed` losses on an output grid" in
-  `docs/known-limitations.md`.
+  The cost: the first such reading of a probe makes a pass over the run (a 400,000-row
+  inverter run: 2.2 s for the first reading, about 0.8 s for each further probe, peak
+  memory 732 MB for 701 MB before; the cache on the result is bounded at 32 MiB beyond
+  the newest four products); `dt` and `output_rtol=0` runs store more rows (up to twice
+  with `dt`, 4.5 times at `output_rtol=0`); `dt_out` runs take longer (forward reference
+  +16 % at 1e-7 and +37 % at 1e-6, flyback +9 % and +19 %). The trajectory of a run
+  without a grid is bit for bit as before, at the same speed.
+- `engine="dsed"` without a grid option reads `res.avg` / `res.integral` /
+  `time_average` of `p(...)`, `res.rms` of `i(...)` / `v(...)` / `p(...)` and
+  `device_loss_summary` from the exact flow between the stored rows too (it drew lines
+  between them, and a ring the rows do not resolve was read wrong although the states
+  were right). A 5 MHz series RLC: resistor loss 0.0081161 -> 0.0085906 W, RMS current
+  0.090090 -> 0.092685 A, source power +0.04285 -> -0.008599 W, each now equal to
+  `trbdf2` at `rtol=1e-10`. A ring with Q = 500: resistor loss -83 % -> within 7e-6. The
+  three-phase inverter reference's inductor power 0.956586 -> 0.961174 W, its stored
+  energy change to 4e-14. Products of the state are integrated in closed form in the
+  mode's eigenbasis, for any number of oscillation periods in a row interval: a 1 GHz
+  ring on 1 us rows reads its resistor loss to 2e-12 (it read 0 W). Where no closed form
+  exists and the quadrature gives up, the reading warns and names the probe. Averages of
+  plain `i(...)` / `v(...)` on runs without a grid are unchanged bit for bit. Reading
+  such a run is slower than before: on the flyback reference the first reading takes
+  0.116 s for 0.029 s and 12 probes 0.265 s for 0.108 s; the cost grows with the stored
+  rows (see "`dsed`: a long run without `dt`" and "`dsed` losses on an output grid" in
+  `docs/known-limitations.md`).
+- `engine="dsed"` readings (`res.avg` / `res.rms` / `device_loss_summary`): a window whose
+  start or end falls inside a row interval is cut on the exact flow, with or without a
+  grid (it interpolated the interval: averages and RMS values up to 7e-3 off on the buck
+  reference at `output_rtol=0`; six circuits now within 6e-9 of a `dt=1e-9` run). A row
+  interval whose stored states have decayed to round-off is read in closed form instead of
+  left out with a warning (free RLC, damping 1e-4 to 0.9, 1000 and 1e5 periods per row:
+  within 1e-15). Within 1e-4 of critical damping the readings stay within 1e-9 (energy
+  identity, 108 cases; one read 6e-7 off without a warning).
+- `engine="dsed"` without `dt`: readings of the rows stored after the 2,000,000-row budget
+  are taken in closed form on the one-step eigenbasis, and no longer warn "oscillation too
+  fast". RCD flyback, coupling 0.999, 200 us, clamp-diode loss over the last 30 us:
+  1.0387220e-3 W, as the `dt=1e-9` run (it read 1.0298e-3 W, -0.9 %; two variants read
+  -0.2 % and +17.6 %, now within 1e-10). The budget warning names what the user passed
+  (`engine='dsed'` without `dt` / `dt_out`), the budget, and `dt_out` as the first remedy.
 - `engine="dsed"`: a circuit with a mode at or within 1e-11 of critical damping (a
   repeated eigenvalue with one eigenvector), run without a grid or with `output_rtol=0`,
   is refused with a typed `UnsupportedError` instead of crashing the process with a
@@ -84,15 +114,51 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   1.5e-7 of range. With `dt` such a run is not refused: it takes the same rule as without
   a grid and reads within 6.5e-5 of the exact run, except in the case listed in the same
   section of `docs/known-limitations.md`.
-- `engine="dsed"` without `dt`: a longer run could miss or delay diode turn-ons that a
-  shorter run of the same circuit found. The run's length decided whether a mode kept its
+- `engine="dsed"`: a longer run could miss or delay diode turn-ons that a
+  shorter run of the same circuit found (without `dt` above all; runs with `dt`, `dt_out`
+  or `output_rtol=0` move the same way where they were affected). The run's length decided whether a mode kept its
   eigenbasis, and with it the event scan's certificate. A mode now keeps it when it holds
   over one step. A flyback with an RCD clamp, coupling 0.9999, 50 us: 44 events -> 48, as
   with `dt=1e-9` (a 10 ns clamp turn-on was 84 ns late). Coupling 0.999, 200 us: 513 clamp
   turn-offs -> 700, as with `dt=1e-9`. The 104 benchmark references are unchanged in
-  states and events, at the same speed. Not a full cure, and such a run now stores as
-  many rows as a short one: see "`dsed`: a long run without `dt`" in
-  docs/known-limitations.md.
+  states and events, at the same speed. Such a run now stores as many rows as a short
+  one: see "`dsed`: a long run without `dt`" in docs/known-limitations.md.
+- `engine="dsed"` could lose a short diode turn-on when a mode's eigenpairs sat a few
+  rounding units above their accuracy limit (1e-10 over one step): the event scan then had
+  no no-crossing certificate. The scan keeps the certificate up to a pair error of 1e-6,
+  with a matching safety margin; the stored output and the event projection keep the 1e-10
+  rule. The same flyback (coupling 0.9999, 50 us), 61 runs with each R and C changed by a
+  few units in the last place: 16 runs took 44 events for 48 and 15 were refused -> all 61
+  give the 48 events of the `dt=1e-9` run.
+- `engine="dsed"` refused some stiff modes ("Pade defect = 1.67e-10 > 1e-10 ... no exact
+  step") that its Pade step handles: the accuracy check compared the step with three steps
+  of a third of its length, and took the rounding of the shorter exponential (1.1e-10) for
+  the step's own error (2.4e-12 against a 60-digit exponential). Near the limit the check
+  takes the smallest of three independent splits (h/3, h/5, h/7).
+- `engine="dsed"` without `dt` could find a diode turn-on one fast-ring period late, or
+  lose it, when a step was long against the fastest ring: one interval of the event scan
+  then holds several ring periods, and the first crossing was not the one returned. Such
+  an interval is now halved, earliest half first, until one crossing is left. RCD flyback
+  (coupling 0.9999, 1 mH): a clamp turn-on 8.9 ns late at 72.006 us -> exact; a flyback
+  with a 9 ns ring at 20 times its length: 2.8 ns late -> exact. The run's length no
+  longer changes the trajectory before `t_end`: on an LC-clamped switch node a diode
+  turn-off moved 1.386 ns between `t_end` = 50 us and 100 us (now 3e-18 s), and with a
+  100 pF parasitic the 100 us run was refused ("the event settle chose a wrong mode") and
+  now runs with the events of the `dt=1e-9` run. The 104 runnable benchmark references
+  are unchanged in states and events. A ring that only approaches a threshold costs no
+  extra search: the scan bounds the ring by its own amplitude once its share is taken out
+  of the interval's ends (an undamped 63 ps ring 1 uV or 10 mV under a clamp, 200 us:
+  0.04 s, no event; 3.6 s / 4.7 s before this fix, 31 s / 27 s with its first draft).
+- `device_loss_summary` (`dsed`, `dt_out`): a collapse record's cause was read between the
+  record's row and the row before it, up to `dt_out` back, so a diode that turned on in that
+  span (a dead-time turn-on) took the cause and the negative rest of the record's energy.
+  It is now read across the event (the row and its right limit). Synchronous buck, diodes
+  with `V_f` = 0.7 V, 100-200 us: low-side diode -0.00104 W (`dt_out=1e-7`), high-side
+  diode -0.00597 W and low-side switch 0.04725 W (`dt_out=1e-6`) -> 0.03419 / 0.03351 /
+  0.00776 W, as the run without a grid and `dt=1e-9`.
+- `engine="dsed"`: the output rule's sample-cap and inconsistent-mode warnings name what
+  the user passed (`engine='dsed'` without `dt` / `dt_out`, or `output_rtol=...`), as the
+  row-budget warning does; they named `engine='exact', output_rtol=...` on every run.
 
 ### Fixed (wave 45, variable step)
 

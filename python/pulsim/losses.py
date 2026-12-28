@@ -2089,13 +2089,23 @@ def _impulse_cause(builder, result, rec) -> str:
         if k < 1:
             k = int(np.searchsorted(times, float(rec.t), side="right"))
         k = min(max(k, 1), len(times) - 1)
+        before, after = states[k - 1], states[k]
+        # dsed: the event's own row k is its left limit, its right limit is kept apart; on a
+        # dt_out grid row k - 1 lies up to dt_out back and read the dead-time diode turn-on
+        # as the cause (synchronous buck, dt_out 1e-6: DL booked -10 uJ, P_avg negative)
+        ri = getattr(result, "right_limit_index", None)
+        if ri is not None and len(ri):
+            j = int(np.searchsorted(ri, k))
+            rs = np.asarray(result.right_limit_switch_states, dtype=bool)
+            if j < len(ri) and ri[j] == k and rs.shape[1:] == states.shape[1:]:
+                before, after = states[k], rs[j]
         changed = []
         for name in devices:
             try:
                 bit = int(builder.switch_index_of(name))
             except (IndexError, KeyError, ValueError):  # not a switch-kind branch
                 continue
-            if 0 <= bit < states.shape[1] and states[k, bit] != states[k - 1, bit]:
+            if 0 <= bit < states.shape[1] and before[bit] != after[bit]:
                 changed.append(name)
         if changed:
             gated = [n for n in changed if n not in _diode_names(builder)]

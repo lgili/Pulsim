@@ -277,8 +277,10 @@ def test_the_run_budget_stops_the_rule_with_one_warning(monkeypatch):
     with warnings.catch_warnings(record=True) as w:
         warnings.simplefilter("always")
         r = pulsim.simulate(b, 2e-3, engine="exact", output_rtol=1e-4)
-    budget = [x for x in w if "sample budget" in str(x.message)]
+    budget = [x for x in w if "stored-row budget" in str(x.message)]
     assert len(budget) == 1 and budget[0].category is RuntimeWarning
+    # wave 61b: it named engine='exact', output_rtol=... (never passed) and not dt_out
+    assert "dt_out" in str(budget[0].message) and "'exact'" not in str(budget[0].message)
     tb = r.diagnostics["output_grid"]["output_budget_t"]
     assert tb is not None and 0.0 < tb < 2e-3
     t = np.asarray(r.times)
