@@ -2000,8 +2000,23 @@ private:
                     // runs as before; the ladder's scale is over the decision cap, not the
                     // step, so a crossing inside the step may still be significant to it)
                 }
-            } else if (dio && just_fired && halve_budget != 256
-                       && static_cast<Real>(s) * ga < Real{0}) {
+            } else if (ga == Real{0}) {
+                const Real d = std::min(zero_probe_dt_(h),
+                                        Real{0.5} * h / static_cast<Real>(n_scan));
+                if (!zero_start_admissible_(p, static_cast<int>(ip), t0, d,
+                        [&](Real tau) {
+                            advance_(t0, x0, tau - t0, x_tmp_);
+                            ++result.n_predicate_evals;
+                            return p.value(tau, x_tmp_);
+                        }, ga)) {
+                    continue;
+                }
+                ta0 = t0 + d;
+            }
+            // (also a start inside B that the ladder reads on the event side: under a few-ulp
+            // change of the part values the graze's root lands there instead, 35 of 61 seeds)
+            if (dio && just_fired && halve_budget != 256 && ga != Real{0}
+                && static_cast<Real>(s) * ga < Real{0} && ta0 == t0) {
                 // A re-start past the threshold where this predicate just fired and the decision
                 // kept the mode (a graze: g dips ~1e-8 V under it for ~0.5 ps; the root is the
                 // dip's entry, g = -9.9e-13 here): g comes back to the admissible side within the
@@ -2023,18 +2038,6 @@ private:
                         break;
                     }
                 }
-            } else if (ga == Real{0}) {
-                const Real d = std::min(zero_probe_dt_(h),
-                                        Real{0.5} * h / static_cast<Real>(n_scan));
-                if (!zero_start_admissible_(p, static_cast<int>(ip), t0, d,
-                        [&](Real tau) {
-                            advance_(t0, x0, tau - t0, x_tmp_);
-                            ++result.n_predicate_evals;
-                            return p.value(tau, x_tmp_);
-                        }, ga)) {
-                    continue;
-                }
-                ta0 = t0 + d;
             }
             for (Size k = scan_from; k < n_scan && !root; ++k) {
                 const Real ta = k == scan_from ? ta0 : t_at(k);
