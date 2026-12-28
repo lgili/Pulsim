@@ -1509,7 +1509,30 @@ def impulse_charge(res, name: str, a: float, b: float) -> float:
     return q
 
 
+def impulse_energy(res, name: str, a: float, b: float) -> float:
+    """The energy [J] the capacitor-loop re-initialisation records at instants
+    ``a <= t < b`` split to device ``name`` by its own law
+    (``ReinitRecord.energies``; pwl: a series loop by resistance): the
+    conduction ``p(name)`` lacks on the stored rows. The record's cause takes
+    the rest of ``dW`` when it is listed, as ``device_loss_summary`` books it
+    (shortcut: a record without ``cause`` gives each listed device its own
+    entry, the rest unbooked; dsed's rest is round-off). A record without
+    ``energies`` adds nothing (its share is not derived)."""
+    e = 0.0
+    for r in getattr(res, "reinit_records", None) or ():
+        listed = dict(zip(getattr(r, "energy_devices", None) or (), getattr(r, "energies", None) or ()))
+        if name not in listed or not _in_window(float(r.t), a, b) or r.kind != "capacitor_loop":
+            continue
+        floor = 1e-6 * abs(float(r.dW))
+        if name == (getattr(r, "cause", "") or ""):
+            e += float(r.dW) - sum(float(v) for k, v in listed.items() if k != name and abs(v) > floor)
+        elif abs(listed[name]) > floor:
+            e += float(listed[name])
+    return e
+
+
 _CURRENT_PROBE = re.compile(r"^\s*i\(\s*([^()]+?)\s*\)\s*$")
+_POWER_PROBE = re.compile(r"^\s*p\(\s*([^(),]+?)\s*\)\s*$")
 _VOLTAGE_PROBE = re.compile(r"^\s*[vV]\(\s*([^(),]+?)\s*(?:,\s*([^(),]+?)\s*)?\)\s*$")
 
 
@@ -1657,8 +1680,11 @@ def _impulse_term(res, probe: str, a: float, b: float) -> float:
     for k, at in enumerate(atoms):
         m = _CURRENT_PROBE.match(at)
         mv = None if m else _VOLTAGE_PROBE.match(at)
+        mp = None if m or mv else _POWER_PROBE.match(at)
         if m:
             name, q = m.group(1), impulse_charge(res, m.group(1), a, b)
+        elif mp:   # a series loop closed inside a step: the device's share of dW
+            name, q = mp.group(1), impulse_energy(res, mp.group(1), a, b)
         elif mv:   # an inductor cut's spike: the node's (or the pair's) volt-seconds
             name = mv.group(1) if mv.group(2) is None else f"{mv.group(1)}, {mv.group(2)}"
             q = impulse_area(res, mv.group(1), a, b) - (
@@ -1695,6 +1721,13 @@ def _impulse_term(res, probe: str, a: float, b: float) -> float:
         tol = 1e-9 * max(1.0, float(np.max(np.abs(e))))
         if not (np.all(np.isfinite(e)) and np.all(np.abs(d1 - c) <= tol)
                 and np.all(np.abs(d2 - 2.0 * c) <= 2.0 * tol)):
+            if _POWER_PROBE.match(atoms[k]):
+                raise unsupported(
+                    "result-measure", "expression-impulse",
+                    f"result measure of {probe!r}: the probe is not linear in p({name}), "
+                    f"to which re-initialisation records book {q:.6g} J in the window "
+                    f"(ReinitRecord.energies); an energy impulse has no value inside a "
+                    f"nonlinear expression. Measure p({name}) on its own", device=name)
             if not _CURRENT_PROBE.match(atoms[k]):
                 # shortcut: a voltage spike inside a nonlinear probe (v(sw)*i(L): the
                 # current jumps at the same instant) keeps the regular part, as before

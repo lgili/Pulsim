@@ -100,8 +100,12 @@ def _ledger(ideal):
     b, r = _run(ideal)
     (rec,) = r.reinit_records
     W = r.recorded["r"].windows
-    e_imp = {e["name"]: e for e in device_loss_summary(b, r)}["S"]["E_impulse_total"]
+    # with R_on the loop's one dissipator is S: the record splits dW to it (energies), booked
+    # as its conduction (E_total); the ideal element has no resistance: dW stays impulsive
+    imp = p.losses.impulse_losses(b, r)["S"]
+    e_imp = imp["E_impulse_total"] + imp.get("E_cond_share", 0.0)
     assert e_imp == pytest.approx(rec.dW, rel=1e-15)
+    assert ("E_cond_share" in imp) == (not ideal)
     v_m = _v_left(r, T_C)
     J = _jump(ideal, v_m)
     # the record's dW is the jump's own loss, (1/2) C J^2 (whole jump); with
