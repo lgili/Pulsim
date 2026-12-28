@@ -356,7 +356,10 @@ how far off that inference can be. ρ is therefore taken, in order, from:
 - `suggest_nominals`: a "network" is the nodes joined by branches other than through
   ground; the node rule takes the largest voltage-like source level (thermal and mechanical
   sources in their own unit) or a larger capacitor IC; the branch rule takes that level over
-  the smallest resistance of the network, or the largest current source. No device rating
+  the summed resistance of the network (N4: the smallest one put ESR-limited currents
+  185x-4000x high), or the largest current source; none in a network where a diode or
+  switch charges a capacitor (no static estimate: a rectifier read 0.12 A for a 4.8 kA
+  peak); a node with no across source takes I x the summed resistance. No device rating
   is read (no kind carries one), so the thermal "ambient plus rating" rule reduces to the
   ambient source. Keys are spelled `v()` / `i()`, so applying them is never ambiguous.
 - Battery (§4) as built: halfwave, bridge 1e4 Ω, a buck with a level-1 MOSFET, a thermal
