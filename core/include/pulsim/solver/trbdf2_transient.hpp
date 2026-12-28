@@ -461,8 +461,9 @@ using events::held_tolerance;
 
 // A TR-BDF2 step stores its quadrature mean (result.interval_mean_*) when an ON diode's
 // current misses the chord of the step's two rows by more than this share of its larger end:
-// a miss under 1e-3 of the current changes that step's charge by under 0.1 %, the reading
-// target, so storing it cannot improve a reading by more. Measured margins (c_line_design.md
+// a miss under 1e-3 of the current is under 1e-3 of h·max|i|, i.e. under 0.1 % of a step's
+// charge where the current holds and under 0.2 % of a turn-on step's (chord h·I/2), at the
+// 0.1 % reading target, so storing it cannot improve a reading by more. Measured margins (c_line_design.md
 // sec. 3): ordinary converters miss by at most 2e-4 (full_bridge_dc; 8.9e-5 the rest), the
 // light-load recharge steps that carry the charge by 1e-2 .. 3.2.
 inline constexpr Real kMeanMissRel = 1e-3;
@@ -7159,6 +7160,9 @@ inline SimulationResult run_transient_trbdf2(
                     // dt = 1 us, 1 mF / 1e6: D1 +0.21 mV at its own crossing (sum -1.37 mV), the
                     // sum's crossing 5 us later with D1 at +1.44 mV, D4 at -1.58 mV throughout;
                     // neither was taken and the pair stayed OFF 5.6 mV forward: 0 of 8 recharges.
+                    // (Where d's end is past its bound the old paths re-decided at t on d's own
+                    // reading; pair_late lands on the sum there too: 1e5 at dt 10 us, turn-on
+                    // 14.957099 -> 14.957090 ms, dsed 14.955354; review 2026-12-28.)
                     const bool pair_late = !diodes.entries()[d].is_on && !(s0 < Real{0})
                         && s1 > tol_d && island_pair_forward(d, true) && s0 <= noise_at(d);
                     const bool pair_cross = pair_late || (!diodes.entries()[d].is_on

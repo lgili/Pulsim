@@ -199,7 +199,8 @@ def test_trbdf2_step_cap_keeps_bridge_recharges(R, dt):
     Rs 1 mOhm, recharges of dsed's 8 in 0.02 .. 0.1 s): dt 1 us 4 / 1 / 0 at R 1e4 / 1e5 / 1e6
     (ripple 196 / 68.9 / 7.9 mV against 97.1 / 9.81 / 0.985), dt 10 us 8 / 8 / 4. At dt 0.3 us
     (R 1e5) a step ended with the sum +7.2e-7 V forward, inside its round-off band (2.0e-6 V), and
-    the next step started forward: the sum's exit from that band is the crossing (4 of 8 before).
+    the next step started forward: the sum's exit from that band is the crossing (the first fix
+    alone took 4 of 8 on the design note's bridge; the release 1 of 10 here).
     Bands: count exact, ripple within 2 % of dsed (a missed recharge doubles it)."""
     def run(**kw):
         with warnings.catch_warnings():
