@@ -139,7 +139,11 @@ def test_tables_empty_undeclared_and_the_rho_rule():
     assert rho[col["Is(V)"]] == 1.0
 
 
-def test_device_nominals_follow_the_name_through_winding_and_core():
+def test_device_nominals_follow_the_name_through_coupling_winding_and_core():
+    """Declarations are kept by name and lowered at build(), so the state
+    layout the coupled pair and the saturable core end up with decides the
+    column. A magnetic winding carries no state of its own (its current
+    follows from the magnetic network): refused by name, its nodes take one."""
     b = p.CircuitBuilder()
     b.add_sine_voltage_source("Vs", "e", "gnd", 0.0, 10.0, 1e3)
     b.add_resistor("Rs", "e", "p", 1.0)
@@ -147,13 +151,20 @@ def test_device_nominals_follow_the_name_through_winding_and_core():
     b.add_permeance("Pc", "m1", "gnd", 2.6e-6)
     b.add_saturable_inductor("Ls", "e", "q", 1e-3, 2.0)
     b.add_resistor("Rq", "q", "gnd", 1.0)
-    b.set_nominal("W", 3.0)
-    b.set_nominal("Ls", 5.0)
+    b.set_nominal("Ls", 5.0)        # declared before the coupled pair exists
+    b.add_inductor("La", "e", "r", 1e-3)
+    b.add_inductor("Lb", "s", "gnd", 1e-3)
+    b.add_resistor("Rr", "r", "gnd", 1.0)
+    b.add_resistor("Rs2", "s", "gnd", 1.0)
+    b.add_inductor_coupling("La", "Lb", 0.9)
+    b.set_nominal("Lb", 7.0)
     b.set_nominal("m1", 60.0)
+    with pytest.raises(p.NetlistError, match='"W" has no state'):
+        b.set_nominal("W", 3.0)
     names = b.state_var_names()
     nu, _ = b.build().nominal_tables()
     got = {n: v for n, v in zip(names, nu) if v != 1.0}
-    assert got == {"I(W)": 3.0, "I(Ls)": 5.0, "V(m1)": 60.0}, got
+    assert got == {"I(Ls)": 5.0, "I(Lb)": 7.0, "V(m1)": 60.0}, (got, names)
 
 
 def test_suggest_nominals_proposes_and_applies_nothing():
