@@ -6,6 +6,28 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed (wave 66, exact engine: rings after a diode turn-off)
+
+- `engine="dsed"` without `dt` lost a diode turn-on one ring period after a turn-off
+  when the step was long (silent wrong event count). After a turn-off the turn-on test
+  starts inside its rounding band, and the scan searched only intervals whose two ends
+  were clear of that band; on a long step the first interval (7.3 ns on a 7.5 us step)
+  holds a whole 6.28 ns ring. Such a start is now decided the way a start at exactly
+  zero is. DCM flyback, coupling 0.9999, 190 us: 2590 events (1276 turn-ons) -> 2760
+  (1361), the `dt=1e-9` and `dt=5e-10` count; `rms i(D2)` 11.86434065 -> 11.86434035
+  (the `dt` value). Same wall time; the 99 ps ring cases of the previous wave read the
+  same 2057 predicate values.
+- `engine="dsed"`: a diode that really conducts once per ring period is no longer
+  refused as chattering. The guard counted 32 fires inside 100 ns; it now counts only
+  re-fires with no time advance the event locator can resolve (2 of its time
+  resolutions), 33 in a row. The DCM boosts at 4 and 20 times their length (5 nH /
+  50 pF ring, 3.14 ns), refused at 55.6 us, now run with the `dt=1e-9` run's event
+  count (6991 / 39561; snubbed 6325 / 33239) and readings within 1.4e-10 (averages,
+  RMS, diode loss). The step-cap and no-progress refusals name the ringing diode,
+  its period and the event count. The 500 MHz rectifier that the chatter tests used
+  (it commutes twice per 2 ns) now reaches the end-of-run diode-law check, which
+  refuses it typed (its turn-off is degenerate; also with `dt=1e-11`).
+
 ### Changed (wave 65, exact engine readings on many rows)
 
 - `engine="dsed"`: `res.avg` / `res.rms` / `res.integral` on a result with many rows keep

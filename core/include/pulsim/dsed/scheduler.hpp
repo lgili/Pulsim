@@ -728,7 +728,7 @@ public:
         while (t < t_end) {
             if (result.n_accept + result.n_reject > max_steps_) {
                 throw ConvergenceFailure(ConvergenceKind::MaxSteps, t, "",
-                    "PEDSimulator: exceeded max-step cap");
+                    "PEDSimulator: exceeded max-step cap" + ring_note_(t, result.n_events));
             }
 
             // 0. A control tick not taken at a landing (a run that sits
@@ -1104,7 +1104,7 @@ public:
                         + " s (t = " + std::to_string(t)
                         + "). The integrator is grinding on a "
                         "time constant far below dt_max and will "
-                        "not recover." + hint);
+                        "not recover." + ring_note_(t, result.n_events) + hint);
                 }
                 progress_t_mark_ = t;
                 progress_next_check_ =
@@ -1265,6 +1265,8 @@ public:
         has_diodes_ = !diodes_.empty();
         diode_burst_count_.assign(diodes_.size(), Size{0});
         diode_burst_t0_.assign(diodes_.size(), Real{0});
+        diode_ring_.assign(diodes_.size(), {std::numeric_limits<Real>::quiet_NaN(),
+                                            std::numeric_limits<Real>::quiet_NaN()});
     }
 
     /// add-complementarity-mode-selection D12 stage 1: after every
@@ -1349,6 +1351,9 @@ public:
     // (default 64). A small cap reaches the give-up deterministically on
     // any build and any rounding; production code leaves the defaults.
     void set_max_steps(std::size_t n) noexcept { max_steps_ = n; }
+    /// Test hook: the advance at or below which a diode's re-fire counts as no advance (the
+    /// chatter guard); negative (default) is two locator resolutions, 2·t_tol.
+    void set_chatter_advance_floor(Real a) noexcept { chatter_floor_ = a; }
     /// add-exact-propagator-strategy 10 (D8): the fixed-step form of the
     /// exact engine. Exact steps go from grid point to grid point (k·dt_max);
     /// a full cell is x <- Phi x + Gamma from the adapter's (mask, dt_max)
@@ -4000,9 +4005,12 @@ private:
         return gate_mask;
     }
 
-    /// Chatter detection — see the member comment. A burst is fires
-    /// of one diode inside a window of dt_max_/100; 32 of them means
-    /// the configuration is oscillating, not commutating.
+    /// Chatter detection — see the member comment. Chattering is a mode loop: the diode
+    /// re-fires with no time advance the locator can resolve, Δt ≤ 2·t_tol (two of its
+    /// resolutions; t_tol ≥ 4 ulp of t), 33 times in a row. A ring is not that, however many
+    /// events it takes: each fire advances t by part of its period (a 5 nH / 50 pF ring's
+    /// 3.14 ns, 2 fires per period, was refused as 32 fires in 100 ns); a ring too long to
+    /// run is the step cap's (ring_note_ names its period there).
     void note_diode_fire_(int aux_index, Real t) {
         Size di = Size{0};
         for (Size i = 0; i < diodes_.size(); ++i) {
@@ -4012,21 +4020,43 @@ private:
                 break;
             }
         }
-        const Real window = dt_max_ / Real{100};
-        if (t - diode_burst_t0_[di] > window) {
-            diode_burst_t0_[di] = t;
+        if (diode_bit_(aux_index)) {   // a turn-on: on-to-on spacing
+            auto& [t_on, period] = diode_ring_[di];
+            period = t - t_on;
+            t_on = t;
+        }
+        const Real adv = t - diode_burst_t0_[di];   // since this diode's previous fire
+        diode_burst_t0_[di] = t;
+        const Real adv_floor = chatter_floor_ >= Real{0} ? chatter_floor_ : Real{2} * loc_t_tol_;
+        if (!(adv <= adv_floor)) {
             diode_burst_count_[di] = Size{0};
+            return;
         }
         if (++diode_burst_count_[di] > Size{32}) {
             throw ConvergenceFailure(ConvergenceKind::Chatter, t, diodes_[di].label,
                 "PEDSimulator: " + diodes_[di].label
                 + " is chattering at t = " + sci_(t)
-                + " s — it commutated 32 times inside "
-                + sci_(window) + " s, which is an oscillation at a "
+                + " s — it commutated 32 times in a row with no time advance (each within "
+                + sci_(adv_floor) + " s), which is a mode loop at a "
                 "zero crossing, not switching. Use engine='pwl' or "
                 "engine='trbdf2' for this circuit, or give the diode "
                 "a hysteresis band (V_th = V_f + 1e-3).");
         }
+    }
+
+    /// For the step-cap / no-progress messages: the diode turning on most often (shortest
+    /// on-to-on spacing still recurring at t) — a ring the engine follows event by event.
+    [[nodiscard]] std::string ring_note_(Real t, std::size_t n_events) const {
+        Size best = diodes_.size();
+        for (Size i = 0; i < diode_ring_.size(); ++i) {
+            const auto [t_on, period] = diode_ring_[i];
+            if (period > Real{0} && t - t_on <= Real{2} * period
+                && (best == diodes_.size() || period < diode_ring_[best].second)) best = i;
+        }
+        if (best == diodes_.size()) return {};
+        return " " + diodes_[best].label + " turns on once per " + sci_(diode_ring_[best].second)
+            + " s (a ring the exact engine follows event by event; " + std::to_string(n_events)
+            + " events so far): give the run a dt, or use engine='pwl' or engine='trbdf2'.";
     }
 
     [[nodiscard]] bool diode_bit_(int switch_idx) const {
@@ -4895,7 +4925,9 @@ private:
     // of v_D and re-arms the diode instantly. Detect and NAME it
     // rather than burn the 10M-step cap in silence.
     std::vector<Size> diode_burst_count_;
-    std::vector<Real> diode_burst_t0_;
+    std::vector<Real> diode_burst_t0_;   // the diode's last fire (the chatter guard's advance)
+    std::vector<std::pair<Real, Real>> diode_ring_;   // (last turn-on, on-to-on spacing)
+    Real chatter_floor_ = Real{-1};
     Real progress_t_mark_ = Real{0};
     Size progress_next_check_ = Size{100000};
     // v2.0 Phase 3 item 2 — consistent reinitialization. When on,

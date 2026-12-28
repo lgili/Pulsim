@@ -1422,15 +1422,15 @@ finds the turn-ons of a `dt=1e-9` run, also when each part value is changed by o
   summary takes its own pass (8 s). The memory in use peaks at 705 MB while reading (757 MB
   before) for 197 MB after the run (malloc heap); the exact products kept for the readings
   hold 129 MB. Pass `dt_out`, or a larger `output_rtol`, when the rings do not matter.
-- Of 23 circuits run at 1, 4 and 20 times their length, 5 runs still differ from the
-  `dt=1e-9` run, as before: two DCM boosts at 4 and 20 times are refused ("D is
-  chattering" at 55.6 us; they run with `dt=1e-9`), and a DCM flyback with coupling 0.9999
-  differs from 190 us on. The boosts' diode really conducts once per period of a 5 nH /
-  50 pF ring (3.14 ns): the `dt=1e-9` run takes 1416 such turn-ons between 50 and 60 us,
-  and the run without `dt` refuses after 32 commutations in 100 ns. The flyback's run
-  without `dt` (190 us) finds 2590 events where `dt=1e-9` finds 2760: around 182.5 us it
-  finds the rectifier's 24 ps turn-ons 12.57 ns apart where they come every 6.28 ns (it
-  misses every other one).
+- Of 23 circuits run at 1, 4 and 20 times their length, the two DCM boosts refused as
+  "chattering" at 4 and 20 times and the DCM flyback with coupling 0.9999 that missed every
+  other 24 ps rectifier turn-on from 182.5 us on now match the `dt=1e-9` run's event count
+  (wave 66). A diode that conducts on every period of a fast ring costs one event per
+  blip: the boosts take 39,561 events and 2.1 million rows at 20 times (7.9 s, against
+  1.1 s and 435,000 rows with `dt=1e-9`). A 500 MHz half-wave rectifier with a 1 ps
+  output time constant is refused by the end-of-run diode-law check (its turn-off is
+  degenerate: the capacitor current cancels the diode's while the source still reads
+  31 mV), also with `dt=1e-11`; use `engine='pwl'` or `'trbdf2'`.
 
 - A break that only grazes its threshold (an overshoot of 5.7e-12 V on a ramp under a
   fast ring) is found 2.0 to 3.6 ns late at 3 of 17 run lengths; it changes no state.
