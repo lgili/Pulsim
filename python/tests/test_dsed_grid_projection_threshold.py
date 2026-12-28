@@ -184,6 +184,27 @@ def test_offset_diode_rms_on_a_grid_takes_the_exact_square(dt_out):
         assert got[k] == pytest.approx(v, rel=1e-3), k
 
 
+@pytest.mark.parametrize("dt_out", [1e-7, 1e-6])
+def test_offset_diode_loss_summary_on_a_grid_books_the_collapse_to_its_switch(dt_out):
+    """V_f = 0.7 V diodes on a dt_out run: the collapse record's cause was read between
+    rows k - 1 and k, up to dt_out apart, so the dead-time diode turn-on in that span was
+    taken as the cause and the rest of dW (negative) was booked to it: DL -0.00104 W
+    (dt_out 1e-7), DH -0.00597 W and SL 0.04725 W (1e-6) for 0.03419 / 0.03351 / 0.00776 W.
+    The cause is now read across the event (row k to its right limit). Oracles: the run
+    without a grid and dt = 1e-9 (same values to 5 digits), res.avg("p(DL)") 0.03419 W."""
+    def loss(**k):
+        b, fn = _sync_buck(V_f=0.7)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            r = p.simulate(b, 2e-4, engine="dsed", switch_fn=fn, **k)
+            return {e["name"]: e["P_avg"] + (e.get("P_impulse_avg") or 0.0)
+                    for e in p.device_loss_summary(b, r, switch_fn=fn, t_from=1e-4, t_to=2e-4)
+                    if e["name"] in ("DH", "DL", "SH", "SL")}
+    ref, got = loss(), loss(dt_out=dt_out)
+    for k, v in ref.items():
+        assert got[k] == pytest.approx(v, rel=1e-3), k
+
+
 def _fwd_aux(t_s, episode=None, eps=0.0):
     """The forward reference plus an auxiliary RLC that S2 makes critically damped
     (a defective mode) from t_s on, or only during [t_s, t_s + episode)."""

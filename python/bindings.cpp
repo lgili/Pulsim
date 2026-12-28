@@ -4268,11 +4268,16 @@ void init_module(py::module_& m) {
                 if (r.interval_mean_t1.size() != r.interval_mean_t0.size() ||
                     r.interval_mean_states.size() != static_cast<std::size_t>(m * w))
                     throw std::logic_error("SimulationResult.interval_means: row size");
-                py::array_t<double> t0(m), t1(m);
-                py::array_t<double> st(std::vector<py::ssize_t>{m, w});
-                std::copy_n(r.interval_mean_t0.data(), m, t0.mutable_data());
-                std::copy_n(r.interval_mean_t1.data(), m, t1.mutable_data());
-                std::copy_n(r.interval_mean_states.data(), m * w, st.mutable_data());
+                // wave 65: read-only zero-copy views like `states` (a copy per read was
+                // 65 MB at 599k rows, read twice per res.avg)
+                py::array_t<double> t0(m, r.interval_mean_t0.data(), self);
+                py::array_t<double> t1(m, r.interval_mean_t1.data(), self);
+                py::array_t<double> st(std::vector<py::ssize_t>{m, w},
+                                       std::vector<py::ssize_t>{
+                                           static_cast<py::ssize_t>(sizeof(double)) * w,
+                                           static_cast<py::ssize_t>(sizeof(double))},
+                                       r.interval_mean_states.data(), self);
+                for (auto* a : {&t0, &t1, &st}) a->attr("setflags")(py::arg("write") = false);
                 py::dict d;
                 d["t0"] = t0;
                 d["t1"] = t1;

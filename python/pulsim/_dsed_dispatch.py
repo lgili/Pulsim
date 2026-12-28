@@ -655,11 +655,16 @@ def _quad_cache(res, t, prods):
     if cache is None:
         cache = {}
     todo = [pq for pq in dict.fromkeys(prods) if pq not in cache]
+    keep = cache.get("\0keep", frozenset())
     if todo and "\0std" not in cache:
         cache["\0std"] = None   # once per result
-        room = _QUAD_CACHE_BYTES // (8 * max(int(t.size), 1)) - len(todo)
-        todo += [pq for pq in dict.fromkeys(_standard_products(res))
-                 if pq not in cache and pq not in todo][:max(room, 0)]
+        # wave 65: the standard products are kept (never evicted) up to 8x the cache's
+        # bound: at 599k rows the 32 MiB bound held 7 of llc's 27, and 7 of 12 probes
+        # paid a full native pass each (~6 s; 49 s for 12 probes)
+        room = 8 * _QUAD_CACHE_BYTES // (8 * max(int(t.size), 1)) - len(todo)
+        keep = frozenset([pq for pq in dict.fromkeys(_standard_products(res))
+                          if pq not in cache and pq not in todo][:max(room, 0)])
+        todo += [pq for pq in dict.fromkeys(_standard_products(res)) if pq in keep]
     if todo and "\0stdsq" not in cache and any(len(pq) > 2 for pq in todo):
         # wave 61b: the first rms of a p() takes every device's p() squares in the same
         # pass (one pass per rms p() was 14 passes on llc)
@@ -678,11 +683,15 @@ def _quad_cache(res, t, prods):
             t0, t1 = _np.array(got[0], dtype=float), _np.array(got[1], dtype=float)
             # another interval set: the old answers go (the markers of this pass stay)
             cache = {k: None for k in ("\0std", "\0stdsq") if k in cache} | {"\0t": (t0, t1)}
+            keep = keep & frozenset(todo)
+        if keep:
+            cache["\0keep"] = keep
         vals = _np.asarray(got[2], dtype=float)
-        for j, pq in enumerate(todo):
-            cache[pq] = vals[:, j].copy()
+        for j, pq in enumerate(todo):   # kept ones: views of one block (no second copy)
+            cache[pq] = vals[:, j] if pq in keep else vals[:, j].copy()
         del vals, got
-        keys = [k for k in cache if k not in ("\0t", "\0std", "\0stdsq", "\0map")]
+        keys = [k for k in cache if k not in ("\0t", "\0std", "\0stdsq", "\0map", "\0keep")
+                and k not in keep]
         size = sum(cache[k].nbytes for k in keys)
         for k in keys[:-4]:
             if size <= _QUAD_CACHE_BYTES:
@@ -948,7 +957,8 @@ def exact_pieces(ex, q, line, affine, y0, y1):
     return out, line, affine | has
 
 
-def _result_from_native(native_res, t_start: float, grid_rows: bool = False):
+def _result_from_native(native_res, t_start: float, grid_rows: bool = False,
+                        called_as: str = "simulate(engine='exact', output_rtol=...)"):
     """The result of a Bridge.11 run (``run_*_native_builder``). ``t_start``:
     the engine ran on its own clock from 0; every time it reports is
     relabelled here (the loss events in the binding, ``t_offset``)."""
@@ -1034,7 +1044,7 @@ def _result_from_native(native_res, t_start: float, grid_rows: bool = False):
                 RuntimeWarning, stacklevel=4)
         if og["n_output_inconsistent"]:
             _emit("output_inconsistent",
-                f"simulate(engine='exact', output_rtol=...): {og['n_output_inconsistent']} output "
+                f"{called_as}: {og['n_output_inconsistent']} output "
                 "rule call(s) met a fast mode whose content did not decay as its own closed form "
                 "says (the eigenbasis's or the propagator's error, not a transient); the step was "
                 "bounded without that part, and the bound with it is those rows' floor there "
@@ -1043,7 +1053,7 @@ def _result_from_native(native_res, t_start: float, grid_rows: bool = False):
                 RuntimeWarning, stacklevel=4)
         if og["n_output_capped"] or og["n_output_unbounded"]:
             _emit("output_cap",
-                f"simulate(engine='exact', output_rtol=...): the output grid's sample cap "
+                f"{called_as}: the output grid's sample cap "
                 f"bit in {og['n_output_capped']} interval(s) and {og['n_output_unbounded']} "
                 "step(s) had no diagonalising basis to bound: linear interpolation between "
                 "those samples is NOT within output_rtol (diagnostics['output_grid']), and "
@@ -1937,7 +1947,10 @@ def run_dsed_from_builder(
             _rec.exact_closed_form(native_res["recorder_closed_form"])
     res = _result_from_native(
         native_res, 0.0 if resume_from is not None else opts.t_start,
-        grid_rows=opts.integrator != "bdf2")
+        grid_rows=opts.integrator != "bdf2",
+        # name what the user passed: the default rule runs without either option
+        called_as=("simulate(engine='dsed', output_rtol=...)" if output_rtol_explicit
+                   else "simulate(engine='dsed' without dt / dt_out)"))
     if output_rtol and getattr(res, "_interval_sq_fn", None) is not None:
         res._sq_nogrid = True   # wave 60: averages of i() / v() keep their pass (record_result)
     if "final_snapshot" in native_res and (

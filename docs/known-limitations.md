@@ -1389,24 +1389,31 @@ finds the turn-ons of a `dt=1e-9` run, also when each part value is changed by o
 - Rows, memory and reading time. Such a run stores a row for every clamp ring, about 1e10
   rows per simulated second, and reaches the 2-million-row budget (at 165 us of the 200 us
   run). Readings after that point are right (clamp-diode loss over the last 30 us
-  1.0387e-3 W, as `dt=1e-9`), but reading that result takes more than 2.5 GB of memory and
-  about three times as long as before (27 s for 8.8 s, nine readings and a loss summary).
+  1.0387e-3 W, as `dt=1e-9`), but reading that result peaks at 2.4 GB (process size;
+  1.9 GB for five readings, 0.98 GB after the run; 2.7 GB for the readings before wave 65)
+  and takes 30 s for five readings (42 s before) plus 13 s for a loss summary.
   `dt_out=1e-9` gives the same trajectory in 201,000 rows.
 - A half-bridge LLC with two fast modes (the standing battery's, 0.5 ms) stores 599,000
   rows where it stored 77,000: the old rows missed real rings (the line between them read
   a 400 V node 24.6 V off), so the rows are the price of a stored waveform within
-  `output_rtol`. The run takes 12.5 s for 3.1 s, reading 12 probes 51 s for 0.33 s, and
-  the peak memory is 1438 MB for 189 MB. Pass `dt_out`, or a larger `output_rtol`, when
-  the rings do not matter.
-- A step that is long against the fastest ring can still find a diode turn-on one ring
-  period late: the same flyback with a 1 mH magnetizing inductance finds a clamp turn-on
-  8.9 ns late at 72.006 us (cure measured, not landed yet: its search cost up to 8.5 times
-  the run time on a ring that stays just under a diode's threshold).
-- The run's length can change the trajectory before `t_end`: on an LC-clamped switch node
-  a diode turn-off moved 1.4 ns between a 50 us and a 100 us run, and with a 100 pF
-  parasitic the 100 us run is refused ("the event settle chose a wrong mode").
-- The sample-cap warning of such a run still names `engine='exact', output_rtol=...` when
-  the user passed neither.
+  `output_rtol`. The run takes 9–12 s for 3.1 s; reading 12 probes takes 15 s (48 s before
+  wave 65, 0.33 s at 77,000 rows): one exact pass over every row (about 6 s) and the
+  interval means (about 4 s) on the first reading, 0.3 s for each later one. A loss
+  summary takes its own pass (8 s). The memory in use peaks at 705 MB while reading (757 MB
+  before) for 197 MB after the run (malloc heap); the exact products kept for the readings
+  hold 129 MB. Pass `dt_out`, or a larger `output_rtol`, when the rings do not matter.
+- Of 23 circuits run at 1, 4 and 20 times their length, 5 runs still differ from the
+  `dt=1e-9` run, as before: two DCM boosts at 4 and 20 times are refused ("D is
+  chattering" at 55.6 us; they run with `dt=1e-9`), and a DCM flyback with coupling 0.9999
+  differs from 190 us on. The boosts' diode really conducts once per period of a 5 nH /
+  50 pF ring (3.14 ns): the `dt=1e-9` run takes 1416 such turn-ons between 50 and 60 us,
+  and the run without `dt` refuses after 32 commutations in 100 ns. The flyback's run
+  without `dt` (190 us) finds 2590 events where `dt=1e-9` finds 2760: around 182.5 us it
+  finds the rectifier's 24 ps turn-ons 12.57 ns apart where they come every 6.28 ns (it
+  misses every other one).
+
+- A break that only grazes its threshold (an overshoot of 5.7e-12 V on a ramp under a
+  fast ring) is found 2.0 to 3.6 ns late at 3 of 17 run lengths; it changes no state.
 
 Compare the event count of a long `dsed` run with a `dt` run when a diode conducts in
 short blips on a fast ring. Measured 2026-12-27.
@@ -1418,14 +1425,14 @@ grid and reads losses, averages and RMS values from the exact flow between rows 
 flyback, buck, synchronous buck and three-phase inverter references: device losses within
 7e-4 with `dt`, 6.6e-7 with `dt_out`). What is still off:
 
-- Diodes with a forward drop on a `dt_out` grid: `device_loss_summary` reads `P_avg`
-  wrong for the devices that share a collapsed transient, even negative (a synchronous
-  buck at `dt_out=1e-6`: low-side diode -0.0010 W for 0.0342 W, high-side diode
-  -0.0060 W, low-side switch 0.0472 W for 0.0078 W). `res.avg("p(D)")` reads it right
-  (0.03419 W). `i_rms` is within 2e-4. (Measured 2026-12-21; a second synchronous buck and
-  a diode bridge read exact on 2026-12-27, this circuit was not re-run.)
 - A probe that is an expression of several readings (`"v(a)*i(b)"`) keeps the row
   reading (1.9e-4 off on a ring).
+- `device_loss_summary` splits a collapsed transient by its own rule, so a switch's
+  `P_avg` can differ from `res.avg("p(S)")` while the entries still add up to the source
+  energy (synchronous buck, high-side switch: 2.86e-3 W in the summary, 4.31e-3 W from
+  `res.avg`); when two switches of a full bridge turn on at the same instant the whole
+  collapse energy is booked to one of them (3.37e-3 W and 1.27e-3 W for two equal
+  switches). With or without a grid.
 - Branch-form circuits (`form: branch`) keep the old collapse with `dt` /
   `output_rtol=0` (a branch-form voltage doubler is 1.5e-6 V off the exact state after
   events).

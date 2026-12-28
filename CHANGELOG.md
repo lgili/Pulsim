@@ -32,6 +32,23 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   charge (within 0.1 % of it). Ordinary converters store such a mean on a few steps around
   their commutations (buck 18 of 1219 rows, PFC 1664 of 51794).
 
+### Changed (wave 65, exact engine readings on many rows)
+
+- `engine="dsed"`: `res.avg` / `res.rms` / `res.integral` on a result with many rows keep
+  the exact products of every standard reading from the first reading's pass (up to
+  256 MiB; the 32 MiB bound held 7 of 27 at 599,000 rows, so 7 of 12 probes paid a full
+  pass of ~6 s each), read only the row intervals their window overlaps, and copy less.
+  Half-bridge LLC battery case (598,689 rows): 12 probes 48 s -> 15 s, memory in use
+  while reading 757 -> 705 MB (197 MB after the run). RCD flyback at the 2,000,000-row
+  budget: five readings 42 s -> 30 s, process peak 2.7 -> 1.9 GB. Values unchanged:
+  12 + 1841 readings on 7 circuits within 3.6e-16; of 6964 edge-case windows and
+  recorders, two near-zero window means (2.6e-9 A of a +-0.25 A current) move 1.7e-11.
+- `SimulationResult.interval_means` returns read-only views over the result, like
+  `states` and `times` (each read copied every mean row: 65 MB at 599,000 rows). Call
+  `.copy()` on an array to modify it.
+
+### Fixed (waves 46 to 52, exact engine)
+
 - `engine="dsed"` splits the energy of a collapsed current cut (an inductor current forced
   into the off conductances of the devices that carry it) between those devices, instead of
   booking it whole to the switch that cut it. Where diodes open inside the collapse, `dsed`
@@ -159,6 +176,30 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   of a third of its length, and took the rounding of the shorter exponential (1.1e-10) for
   the step's own error (2.4e-12 against a 60-digit exponential). Near the limit the check
   takes the smallest of three independent splits (h/3, h/5, h/7).
+- `engine="dsed"` without `dt` could find a diode turn-on one fast-ring period late, or
+  lose it, when a step was long against the fastest ring: one interval of the event scan
+  then holds several ring periods, and the first crossing was not the one returned. Such
+  an interval is now halved, earliest half first, until one crossing is left. RCD flyback
+  (coupling 0.9999, 1 mH): a clamp turn-on 8.9 ns late at 72.006 us -> exact; a flyback
+  with a 9 ns ring at 20 times its length: 2.8 ns late -> exact. The run's length no
+  longer changes the trajectory before `t_end`: on an LC-clamped switch node a diode
+  turn-off moved 1.386 ns between `t_end` = 50 us and 100 us (now 3e-18 s), and with a
+  100 pF parasitic the 100 us run was refused ("the event settle chose a wrong mode") and
+  now runs with the events of the `dt=1e-9` run. The 104 runnable benchmark references
+  are unchanged in states and events. A ring that only approaches a threshold costs no
+  extra search: the scan bounds the ring by its own amplitude once its share is taken out
+  of the interval's ends (an undamped 63 ps ring 1 uV or 10 mV under a clamp, 200 us:
+  0.04 s, no event; 3.6 s / 4.7 s before this fix, 31 s / 27 s with its first draft).
+- `device_loss_summary` (`dsed`, `dt_out`): a collapse record's cause was read between the
+  record's row and the row before it, up to `dt_out` back, so a diode that turned on in that
+  span (a dead-time turn-on) took the cause and the negative rest of the record's energy.
+  It is now read across the event (the row and its right limit). Synchronous buck, diodes
+  with `V_f` = 0.7 V, 100-200 us: low-side diode -0.00104 W (`dt_out=1e-7`), high-side
+  diode -0.00597 W and low-side switch 0.04725 W (`dt_out=1e-6`) -> 0.03419 / 0.03351 /
+  0.00776 W, as the run without a grid and `dt=1e-9`.
+- `engine="dsed"`: the output rule's sample-cap and inconsistent-mode warnings name what
+  the user passed (`engine='dsed'` without `dt` / `dt_out`, or `output_rtol=...`), as the
+  row-budget warning does; they named `engine='exact', output_rtol=...` on every run.
 
 ### Fixed (wave 45, variable step)
 
