@@ -29,12 +29,12 @@ class _Gate:
             k += 1
 
 
-def _boost(Lpar, snub):
+def _boost(Lpar, snub, Coss=20e-12):
     b = p.CircuitBuilder()
     b.add_voltage_source("Vin", "vin", "gnd", 12.0)
     b.add_inductor("L", "vin", "sw", 5e-6)
     b.add_switch("Q", "sw", "gnd", 1e2, 1e-9)
-    b.add_capacitor("Coss", "sw", "gnd", 20e-12)
+    b.add_capacitor("Coss", "sw", "gnd", Coss)
     b.add_inductor("Lp", "sw", "sa", Lpar)
     b.add_diode("D", "sa", "vo", 1e3, 1e-9, V_th=0.5)
     if snub:
@@ -90,3 +90,20 @@ def test_a_run_storing_millions_of_ring_rows_stops_typed_and_names_the_ring():
         assert "1500000 rows" in str(e) and "D (branch" in str(e) and "turns on once per" in str(e)
     else:
         raise AssertionError("ran on past 1.5 M rows")
+
+
+def test_a_ring_the_old_chatter_test_never_flagged_runs_past_the_row_guard():
+    # 20 nH / 50 pF snubbed, 130 us: a 6.3 ns ring (33 fires span ~101 ns, just outside the
+    # pre-845298e63 chatter window of dt_max/100 = 100 ns), so that build completed it: 9021
+    # events = dt=1e-9, 1.60 M rows. 168ffb85b stopped it at 113 us by the 1.5 M-row guard;
+    # the guard now waits for the old many-fires test. ~650 MB peak, ~5 s.
+    b = _boost(20e-9, True, Coss=50e-12)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(b, t_end=1.3e-4, engine="dsed", switch_fn=_Gate(b, 1e-5, 0.3))
+    n_rows = len(r.times)
+    n_ev = len(list(r.event_times))
+    del r
+    assert n_rows > 1_500_000, n_rows   # the run crossed the guard's row count
+    # the dt=1e-9 oracle takes 9021 (review 2026-12-28b2); a few of slack for round-off
+    assert abs(n_ev - 9021) <= 2, n_ev

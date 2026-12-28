@@ -579,6 +579,7 @@ public:
         if constexpr (requires { system_.begin_run(); }) system_.begin_run();
         probe_t_end_ = t_end;
         last_time_event_t_ = Real{0};   // the start samples the gates like a landed edge
+        many_fires_ = false;
         using clock = std::chrono::high_resolution_clock;
         const auto t0_wall = clock::now();
 
@@ -730,7 +731,8 @@ public:
                 throw ConvergenceFailure(ConvergenceKind::MaxSteps, t, "",
                     "PEDSimulator: exceeded max-step cap" + ring_note_(t, result.n_events));
             }
-            if (result.times.size() > kRingRows_) [[unlikely]] ring_rows_check_(t, result.n_events);
+            if (result.times.size() > kRingRows_ && many_fires_) [[unlikely]]
+                ring_rows_check_(t, result.n_events);
 
             // 0. A control tick not taken at a landing (a run that sits
             // on its instant): run it and sample the gate again.
@@ -1268,6 +1270,8 @@ public:
         diode_burst_t0_.assign(diodes_.size(), Real{0});
         diode_ring_.assign(diodes_.size(), {std::numeric_limits<Real>::quiet_NaN(),
                                             std::numeric_limits<Real>::quiet_NaN()});
+        fires_win_n_.assign(diodes_.size(), Size{0});
+        fires_win_t0_.assign(diodes_.size(), Real{0});
     }
 
     /// add-complementarity-mode-selection D12 stage 1: after every
@@ -4059,6 +4063,13 @@ private:
                 break;
             }
         }
+        // The chatter test before 845298e63 (33 fires of one diode inside dt_max/100): a run that
+        // never meets it was completed by that build, so the ring row guard may not stop it.
+        if (t - fires_win_t0_[di] > dt_max_ / Real{100}) {
+            fires_win_t0_[di] = t;
+            fires_win_n_[di] = Size{0};
+        }
+        if (++fires_win_n_[di] > Size{32}) many_fires_ = true;
         if (diode_bit_(aux_index)) {   // a turn-on: on-to-on spacing
             auto& [t_on, period] = diode_ring_[di];
             period = t - t_on;
@@ -4088,7 +4099,9 @@ private:
     /// stores millions of rows (boost, 20 nH / 20 pF snubbed, 65 us: 1.86 M rows, 735 MB in
     /// simulate and 2.4 GB in one res.avg; dt=1e-9: 66 k). Past kRingRows_ rows with a diode
     /// ringing at a period <= 1e-3 dt_max (10 ns by default; a converter's diode turns on once
-    /// per switching period, far slower) the run stops, typed, naming the ring.
+    /// per switching period, far slower) the run stops, typed, naming the ring, but only once
+    /// the run has met the pre-845298e63 chatter test (many_fires_): what that build completed
+    /// still completes, however many rows it stores (boost 20 nH / 50 pF, 130 us: 1.60 M rows).
     static constexpr std::size_t kRingRows_ = 1500000;
     PULSIM_HOOKS_NOINLINE void ring_rows_check_(Real t, std::size_t n_events) const {
         for (Size i = 0; i < diode_ring_.size(); ++i) {
@@ -4113,7 +4126,8 @@ private:
         if (best == diodes_.size()) return {};
         return " " + diodes_[best].label + " turns on once per " + sci_(diode_ring_[best].second)
             + " s (a ring the exact engine follows event by event; " + std::to_string(n_events)
-            + " events so far): give the run a dt, or use engine='pwl' or engine='trbdf2'.";
+            + " events so far): give the run a dt (or a dt_out, which keeps the events and"
+            " thins the rows), or use engine='pwl' or engine='trbdf2'.";
     }
 
     [[nodiscard]] bool diode_bit_(int switch_idx) const {
@@ -4984,6 +4998,9 @@ private:
     std::vector<Size> diode_burst_count_;
     std::vector<Real> diode_burst_t0_;   // the diode's last fire (the chatter guard's advance)
     std::vector<std::pair<Real, Real>> diode_ring_;   // (last turn-on, on-to-on spacing)
+    std::vector<Size> fires_win_n_;    // the pre-845298e63 chatter window: fires in it,
+    std::vector<Real> fires_win_t0_;   // and its start
+    bool many_fires_ = false;          // that test was met in this run (the row guard's precondition)
     Real chatter_floor_ = Real{-1};
     Real progress_t_mark_ = Real{0};
     Size progress_next_check_ = Size{100000};

@@ -1430,12 +1430,15 @@ finds the turn-ons of a `dt=1e-9` run, also when each part value is changed by o
   blip, and the output rule samples the ring about 440 times per period (its
   `output_rtol` promise): a run without `dt` that follows a ring of period at most
   1e-3 of `dt_max` (10 ns by default) stops with `ConvergenceError` (`kind="max_steps"`,
-  naming the diode and its period) once it has stored 1.5 million rows (about 650 MB).
-  Of the review's 102 circuit runs (2026-12-28) 8 stop there, all refused as
+  naming the diode and its period) once it has stored 1.5 million rows (about 650 MB),
+  but only if one diode has fired 33 times inside `dt_max`/100 in that run (the test
+  earlier releases refused as "chattering"); the row count stops no other run, however many
+  rows it stores (snubbed boost 20 nH / 50 pF, a 6.3 ns ring, 130 us: 9021 events as
+  `dt=1e-9`, 1.60 million rows, 670 MB). Of the review's 102 circuit runs (2026-12-28) 8 stop there, all refused as
   "chattering" before wave 66, 4 of them with readings that matched `dt=1e-9` on the
   way (flyback, coupling 0.999999; DCM boost with a 300 MHz ring); the DCM boost at 20
   times its length (2.1 million rows) stops there too. Pass `dt` (the `dt=1e-9` runs
-  store 50,000-110,000 rows) or `dt_out`. Reading a result of 1.5 million rows still
+  store 50,000-110,000 rows) or `dt_out` (same events, fewer rows). Reading a result of 1.5 million rows still
   takes about 1.2 KB per row for one `res.avg` (2.4 GB at 1.86 million). A 500 MHz half-wave rectifier with a 1 ps
   output time constant is refused by the end-of-run diode-law check (its turn-off is
   degenerate: the capacitor current cancels the diode's while the source still reads

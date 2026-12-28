@@ -19,10 +19,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `engine="dsed"` without `dt`: a run that follows a ring of period at most 1e-3 of
   `dt_max` (10 ns by default) event by event stops with `ConvergenceError`
   (`kind="max_steps"`, naming the diode, its period and the event count) once it has
-  stored 1.5 million rows, instead of running on into gigabytes. The output rule samples
+  stored 1.5 million rows, instead of running on into gigabytes; only a run in which one
+  diode fired 33 times inside `dt_max`/100 (what earlier releases refused as
+  chattering) stops there; the row count stops no other run (snubbed boost
+  20 nH / 50 pF, 130 us: 9021 events as `dt=1e-9`, 1.60 million rows). The output rule samples
   such a ring about 440 times per period (its `output_rtol` promise): the snubbed boost
   20 nH / 20 pF stored 1.86 million rows in 65 us (735 MB; one `res.avg` then took
-  2.4 GB) where `dt=1e-9` stores 66 thousand. Pass `dt`, or `dt_out`.
+  2.4 GB) where `dt=1e-9` stores 66 thousand. Pass `dt`, or `dt_out` (same events,
+  fewer rows); the message names both.
 - The chattering guard's "no time advance" floor on the numerical (non-exact) step path
   is two of that locator's time resolutions (1e-10 s); it was the exact path's last value,
   or 0.
