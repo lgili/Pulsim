@@ -198,7 +198,7 @@ def result_record_units(self, rec) -> "dict[str, str]":
     for name in rec.devices:
         try:
             pairs.append(bu[builder.branch_id_of(name)])
-        except Exception:   # a name the circuit does not hold: no unit
+        except (LookupError, ValueError):   # a name the circuit does not hold: no unit
             pairs.append((UNKNOWN, UNKNOWN))
     if pairs:
         power = _one(_power_unit(a, t) for a, t in pairs)
