@@ -186,3 +186,110 @@ def test_trbdf2_jumped_forward_window_is_retaken(R, C):
     assert on_ref == 10
     assert on == on_ref
     assert abs(ripple(res) - ripple(ref)) <= 1e-2 * ripple(ref)
+
+
+@pytest.mark.parametrize("R,dt", [(1e4, 1e-5), (1e5, 1e-5), (1e6, 1e-5), (1e4, 1e-6), (1e5, 1e-6),
+                                  (1e6, 1e-6), (1e5, 3e-7)])
+def test_trbdf2_step_cap_keeps_bridge_recharges(R, dt):
+    """A step cap (dt) made the bridge miss recharges: the island's common mode does not move
+    while the step's noise bound grows as h shrinks (2C/h), so at small steps one diode of the
+    pair crossed alone with the pair's sum still reverse (D1 +0.21 mV, sum -1.37 mV at dt 1 us,
+    R 1e6) and the sum crossed steps later with that diode already forward, under its bound:
+    neither path took it and the pair stayed OFF 5.6 mV forward. Measured before the fix (1 mF,
+    Rs 1 mOhm, recharges of dsed's 8 in 0.02 .. 0.1 s): dt 1 us 4 / 1 / 0 at R 1e4 / 1e5 / 1e6
+    (ripple 196 / 68.9 / 7.9 mV against 97.1 / 9.81 / 0.985), dt 10 us 8 / 8 / 4. At dt 0.3 us
+    (R 1e5) a step ended with the sum +7.2e-7 V forward, inside its round-off band (2.0e-6 V), and
+    the next step started forward: the sum's exit from that band is the crossing (4 of 8 before).
+    Bands: count exact, ripple within 2 % of dsed (a missed recharge doubles it)."""
+    def run(**kw):
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            r = p.simulate(_bridge(R), t_end=0.1, **kw)
+        t = np.asarray(r.times)
+        vc = (np.asarray(r.v("p")) - np.asarray(r.v("n")))[t >= 0.02]
+        return float(vc.max() - vc.min())
+    on_ref, _ = _run(R, engine="dsed")
+    on, _ = _run(R, engine="trbdf2", dt=dt)
+    assert on_ref == 10
+    assert on == on_ref
+    rip_ref, rip = run(engine="dsed"), run(engine="trbdf2", dt=dt)
+    assert abs(rip - rip_ref) <= 2e-2 * rip_ref
+
+
+def _bridge_rs(R, C, half=False):
+    """The design note's probe circuits: Rs = 1 mOhm source resistance (the pair's loop
+    R ~ 3 mOhm), a bridge or (half=True) a half-wave rectifier onto C || R."""
+    b = p.CircuitBuilder()
+    b.add_sine_voltage_source("Vs", "s", "gnd", 0.0, 100.0, 50.0, 0.0)
+    b.add_resistor("Rs", "s", "a", 1e-3)
+    ds = (("D1", "a", "p"),) if half else (
+        ("D1", "a", "p"), ("D3", "gnd", "p"), ("D2", "n", "a"), ("D4", "n", "gnd"))
+    for n, a, c in ds:
+        b.add_diode(n, a, c, 1e3, 1e-9, 0.0, 0.7, form="conductance")
+    lo = "gnd" if half else "n"
+    b.add_capacitor("C", "p", lo, C)
+    b.add_resistor("R", "p", lo, R)
+    return b, [d[0] for d in ds], lo
+
+
+_HW_LANDED = pytest.mark.xfail(strict=False, reason="docs/known-limitations.md: the half-wave's "
+                               "recharge at 85 ms is taken inside an interpolated turn-off landing "
+                               "(rows ~0 A at both ends, no step mean): -8.6 % against its own balance")
+
+
+@pytest.mark.parametrize("R,C,half", [(1e6, 1e-3, False), (1e6, 3e-3, False),
+                                      (1e4, 1e-2, False), pytest.param(1e6, 1e-2, True, marks=_HW_LANDED)])
+def test_trbdf2_diode_charge_matches_the_capacitor(R, C, half):
+    """A recharge taken in one to three TR-BDF2 steps longer than the pair's RC: the rows read
+    ~0 and 0.055 A where the step carried 0.12 A at its stage, so the diode charge read from the
+    rows missed the charge the capacitor received (C dv + int v / R, the solve's own balance) by
+    -6.3 / -48 / -3.8 / -36 % on these four cases. The step's quadrature mean is now stored
+    where an ON diode's current misses the chord by more than 1e-3 of it; the readers take it.
+    Property, not a value: the diodes' charge equals the capacitor's within 2e-3 (measured
+    +0.002 / +0.025 / +0.001 %). (The remaining gap to dsed is v_C trajectory error inside rtol.)"""
+    b, ds, lo = _bridge_rs(R, C, half)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(b, t_end=0.1, engine="trbdf2")
+    k = 1.0 if half else 0.5   # a bridge: both diodes of a pair carry the charge
+    q_d = k * sum(r.integral(f"i({d})", 0.02, 0.1) for d in ds)
+    t = np.asarray(r.times)
+    vc = np.asarray(r.v("p")) - (0 * t if half else np.asarray(r.v(lo)))
+    v0, v1 = np.interp([0.02, 0.1], t, vc)
+    q_load = (r.integral("v(p)", 0.02, 0.1) - (0.0 if half else r.integral(f"v({lo})", 0.02, 0.1))) / R
+    q_c = C * (v1 - v0) + q_load
+    assert abs(q_d - q_c) <= 2e-3 * q_c
+
+
+@pytest.mark.parametrize("rel,diode", [("switching/boost/boost_classic.yaml", "Drect"),
+                                       ("closed_loop/cl_buck_pi.yaml", "Dfw")])
+def test_trbdf2_ordinary_converters_keep_their_row_charge(rel, diode):
+    """Negative control: a diode carrying an inductor's current is smooth at the step's scale
+    (its quadrature misses the chord by <= 8.9e-5 of its current on these references, 11x under
+    the 1e-3 threshold), so the diode's charge read by res.integral stays the trapezoid of its
+    rows. Measured: cl_buck_pi stores no step mean; boost_classic two, its first two start-up
+    steps (10 .. 82 ns, the current rising from 1.3 mA, miss 2.5e-3 of it), which move the
+    charge by 3.6e-10. Round 3's predicate stored 75 / 500 and moved readings by up to 4.5e-5:
+    band 1e-6."""
+    import sys
+    from pathlib import Path
+    pytest.importorskip("yaml")
+    bench = Path(__file__).resolve().parents[2] / "benchmarks"
+    sys.path[:0] = [str(bench), str(bench / "tools")]
+    import v1_reader
+    case = v1_reader.load(bench / "circuits" / rel)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        b, sfn, obs = case.build()
+        kw = dict(engine="trbdf2", t_start=case.t_start)
+        if sfn is not None:
+            kw["switch_fn"] = sfn
+        if obs is not None:
+            kw["step_observer"] = obs
+        x0 = None if case.uic else case._dc_start(b, sfn)
+        if x0 is not None:
+            kw["initial_state"] = x0
+        r = p.simulate(b, case.t_end, **kw)
+        q = r.integral(f"i({diode})")
+        q_rows = np.trapezoid(np.asarray(r.i(diode)), np.asarray(r.times))
+    assert abs(q - q_rows) <= 1e-6 * abs(q_rows)

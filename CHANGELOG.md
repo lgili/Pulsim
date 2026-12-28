@@ -16,6 +16,24 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   at 1e5 / 100 uF took 0 of 128 and now takes 128. A step that jumps a diode's forward
   window is retaken to end inside it (`res._trbdf2_stats['n_hidden_windows']` counts
   them); such runs take 3 to 55 % more steps.
+- `trbdf2`: a step cap `dt` no longer makes a diode bridge miss its recharges. The step's
+  round-off bound on each diode grows as the step shrinks (75 mV at `dt` = 1 us onto 1 mF)
+  while the floating island's common mode does not move, so one diode of the pair read forward
+  alone first and the pair's sum crossed later, under that bound: neither was taken. A
+  V_f = 0.7 V bridge onto 1 mF took 4 / 1 / 0 of 8 recharges at R = 1e4 / 1e5 / 1e6 with
+  `dt` = 1 us (ripple 196 / 68.9 / 7.9 mV against 97.1 / 9.81 / 0.985 mV on `dsed`) and 4 of 8
+  at 1e6 with `dt` = 10 us; the pair's sum is now the crossing whatever its diodes read
+  alone, and every `dt` from 100 us to 0.1 us takes 8 of 8 with the ripple within 0.01 % of
+  `dsed`.
+- `trbdf2` (default integrator): the diode charge and loss of a light-load rectifier read by
+  `res.integral`, `device_loss_summary` and the in-loop `Recorder`. A recharge taken in one
+  to three steps longer than the pair's R·C read 0 and 0.055 A at the rows where the step
+  carried 0.12 A at its stage; such a step now stores its quadrature mean
+  (`res.interval_means`) when an ON diode's current misses the chord of its rows by more
+  than 1e-3 of it. Diode charge against `dsed`, bridge onto 1 mF at R = 1e5 / 3e5 / 1e6:
+  -0.59 / -1.76 / -6.3 % -> -0.020 / -0.058 / +0.002 %; 10 mF at 1e4 -3.8 -> -0.005 %;
+  3 mF at 1e6 -48.9 -> -1.06 % (the rest is v_C inside rtol). Ordinary converters keep
+  their readings (an inductor's current misses its chord by at most 2e-4).
 
 ### Changed (wave 65, exact engine readings on many rows)
 

@@ -649,18 +649,15 @@ the step with `dt`. `update-3.0-follow-ups` 13.20.
 Cured in [Unreleased] down to about 1 mV of droop. A V_f = 0.7 V bridge onto C at light
 load turns on for a short window at each source peak, its overdrive the capacitor's droop
 per half-cycle (about 1/(R·C) V at 100 V, 50 Hz). At 1 mF / R 3e5 and 1e6 and at 10 mF /
-R 5e3 and 1e4 both integrators take every recharge (61 round-off draws). Open on the
-default integrator: the diode charge and loss read by `res.integral`, `device_loss_summary`
-and the in-loop `Recorder` (window 20..100 ms) miss the charge the capacitor received,
-because a recharge spans a few TR-BDF2 steps longer than the pair's R·C and the stored
-rows are not the current the step integrated (rows 0 and 0.055 A where the stage carried
-0.11 A): charge against `dsed` -0.59 / -1.76 / -6.3 % at 1 mF, R 1e5 / 3e5 / 1e6, -3.8 %
-at 10 mF / 1e4, loss within 0.6 % of the charge's error. esdirk43 stores its stage
-quadrature and reads them within 2e-4. (Storing TR-BDF2's quadrature mean on such steps
-cured this to -0.25 / -0.40 / -0.50 % and -0.005 %, but no predicate tried kept ordinary
-converters' readings in place: a capacitor-and-source loop test missed rectifiers with a
-source resistance, and joining resistors admitted loops through 10 kOhm paths and moved
-`three_phase_diode_rectifier` readings away from `dsed`; reverted, 2026-12-28.)
+R 5e3 and 1e4 both integrators take every recharge (61 round-off draws), and on the
+default integrator with any step cap `dt` from 100 us to 0.1 us (1 mF, R 1e4 / 1e5 / 1e6).
+The diode charge and loss read by `res.integral`, `device_loss_summary` and the in-loop
+`Recorder` on the default integrator take the step's quadrature mean where a recharge spans
+a few steps longer than the pair's R·C (cured in [Unreleased]): charge against `dsed`
+-0.020 / -0.058 / +0.002 % at 1 mF, R 1e5 / 3e5 / 1e6, -0.005 % at 10 mF / 1e4, -1.06 % at
+3 mF / 1e6 (v_C error inside rtol). Still open: a recharge taken inside an interpolated
+turn-off landing keeps rows of ~0 A and no mean (half-wave 10 mF / 1e6: -18 % against `dsed`,
+-8.6 % against the run's own capacitor balance; 3 mF / 3e6 / 60 Hz: -80 %).
 v_C between recharges against `dsed` (default integrator / esdirk43): 1 mF at 3e5
 0.4 / 14 uV, at 1e6 2.1 / 11 uV; 10 mF at 1e4 115 / 23 uV, at 5e3 101 / 20 uV (at most
 1.2 % of a droop). Remaining, measured 2026-12-27 (100 V, 50 Hz unless marked, against
@@ -669,9 +666,9 @@ v_C between recharges against `dsed` (default integrator / esdirk43): 1 mF at 3e
 | case | default integrator | esdirk43 |
 |---|---|---|
 | 1 mF, R 1e7 (0.1 mV droop) | every third recharge missed, v_C up to 108 uV (one droop) low | 1 recharge of 9 taken, v_C up to 0.62 mV low |
-| 3 mF, R 1e6 | charge -48.9 %, loss -44 % (rows; v_C 87 uV low in the first 40 ms) | alternate recharges missed: ripple +93 %, charge -1.8 % |
-| 3 mF, R 3e6, 60 Hz | charge -95 %, loss -75 % (rows) | recharges missed: ripple +132 %, charge -35 %, loss -27 % |
-| half-wave, 10 mF, R 1e6 | charge -43 %, loss -40 %, ripple -13 % | charge -0.3 % |
+| 3 mF, R 1e6 | charge -1.06 % (v_C 87 uV low in the first 40 ms) | alternate recharges missed: ripple +93 %, charge -1.8 % |
+| 3 mF, R 3e6, 60 Hz | charge -80 % (a recharge inside an interpolated landing) | recharges missed: ripple +132 %, charge -35 %, loss -27 % |
+| half-wave, 10 mF, R 1e6 | charge -18 %, ripple -13 % | charge -0.3 % |
 | bridge 20 kHz, 100 uF, R 1e5 | charge -99.9 %, ripple +126 % | charge +0.8 %, ripple +190 % |
 
 On esdirk43 the charge read from the run closes the capacitor's balance in every row:
