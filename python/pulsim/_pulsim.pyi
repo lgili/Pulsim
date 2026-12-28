@@ -977,8 +977,9 @@ class SimulationResult:
         ``charges`` / ``lambda_`` are its devices' through unit times s (C;
         N·m·s on a machine shaft), a cut set's ``lambda_`` and ``areas`` the
         across unit times s (V*s; rad on a speed node); ``dW`` / ``energies``
-        are J. ``"?"`` where the circuit does not establish one unit (devices
-        of two domains, a clutch whose far side reads electrical).
+        are J (``degC*J`` in a thermal network, whose "power" is degC*W).
+        ``"?"`` where the circuit does not establish one unit (devices of two
+        domains, a clutch whose far side reads electrical).
         :class:`NetlistError` for a record whose devices or nodes this run's
         circuit does not hold (another run's record).
         """
@@ -3051,10 +3052,12 @@ class ReinitRecord:
     def units(self) -> dict[str, str]:
         """
         Units of the members that hold a physical value: ``t`` s, ``dW`` and
-        ``energies`` J (an energy in every domain). The record does not see its
-        circuit, so ``charges``, ``areas`` and ``lambda_`` (a flux on a cut set,
-        a charge on a capacitor loop) read ``"?"`` here: their unit is their
-        devices' domain (C / V*s electrical, N·m·s / rad on a machine shaft);
+        ``energies`` J (electrical, magnetic and mechanical impulses; in a
+        thermal network the product reads degC*J, which
+        ``res.record_units(rec)`` names). The record does not see its circuit,
+        so ``charges``, ``areas`` and ``lambda_`` (a flux on a cut set, a charge
+        on a capacitor loop) read ``"?"`` here: their unit is their devices'
+        domain (C / V*s electrical, N·m·s / rad on a machine shaft);
         ``res.record_units(rec)`` names them from the circuit's domains
         (``projection_gap`` mixes constraint rows: no one unit).
         """

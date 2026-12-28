@@ -289,8 +289,8 @@ def test_scale_invariance_cell(circuit, engine, kz, kv):
 @pytest.mark.parametrize("circuit,engine", [(c, e) for c in CIRCUITS for e in _engines(c)])
 def test_declared_nominals_change_no_number(circuit, engine):
     """The undeclared-path control: declaring nominals stores them only, so
-    every time, state and loss of a run is bit-identical to the same run
-    without them (at the battery's extreme level and at the base)."""
+    every time and state of a run is bit-identical to the same run without
+    them (at the battery's extreme level and at the base)."""
     for kz, kv in ((1.0, 1.0), (1e6, 1e-6)):
         try:
             *_, a = run_cell(circuit, engine, kz, kv, nominals=False)

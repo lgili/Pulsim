@@ -44,6 +44,11 @@ def test_refusals_name_what_is_wrong():
         b.set_nominal("v(L1)", 1.0)   # v() names a node
     with pytest.raises(ValueError, match="ground is the reference"):
         b.set_nominal("gnd", 1.0)
+    b.set_alias("REF", node="gnd", branch=None)   # an alias of ground is ground
+    with pytest.raises(ValueError, match="ground is the reference"):
+        b.set_nominal("REF", 1.0)
+    with pytest.raises(ValueError, match="ground is the reference"):
+        b.nominal_of("REF")
     with pytest.raises(ValueError, match="through= is a node's residual scale"):
         b.set_nominal("L1", 1.0, through=2.0)
     b.add_resistor("out2", "out", "gnd", 1.0)
@@ -167,3 +172,24 @@ def test_suggest_nominals_proposes_and_applies_nothing():
     b2.add_resistor("R", "c", "gnd", 1.0)
     assert p.suggest_nominals(b2) == {"v(c)": (50.0, "initial condition 50 V on a capacitor at c")}
     assert p.suggest_nominals(p.CircuitBuilder()) == {}
+
+
+def test_suggest_nominals_keeps_domains_and_reads_every_current_source():
+    """A VCCS's control pair does not join its output's network (a 400 V
+    node never suggests 400 degC), and a sine current source counts."""
+    b = p.CircuitBuilder()
+    b.add_voltage_source("V", "x", "gnd", 400.0)
+    b.add_resistor("Rx", "x", "gnd", 1.0)
+    b.add_vccs("P", "x", "gnd", "gnd", "tj", 0.01)
+    b.add_voltage_source("Ta", "ta", "gnd", 25.0)
+    b.add_resistor("Rth", "tj", "ta", 1.0)
+    b.add_capacitor("Cth", "tj", "ta", 1e-3)
+    for n in ("tj", "ta"):
+        b.node(n, "thermal")
+    s = p.suggest_nominals(b)
+    assert s["v(x)"][0] == 400.0 and s["v(tj)"] == (25.0, "largest source 25 degC in its network")
+    b2 = p.CircuitBuilder()
+    b2.add_sine_current_source("Is", "a", "gnd", 0.0, 3.0, 50.0, 0.0)
+    b2.add_resistor("R", "a", "b", 2.0)
+    b2.add_inductor("L", "b", "gnd", 1e-3)
+    assert p.suggest_nominals(b2) == {"i(L)": (3.0, "largest current source 3 in its network")}

@@ -546,3 +546,37 @@ def test_record_units_refuses_a_record_of_another_circuit():
                                              r"does not hold") as ei:
         other.record_units(rec)
     assert ei.value.device == "S"
+
+
+def test_record_units_reads_a_dsed_node_row_record_of_its_own_run():
+    """dsed names a constraint row "node b" (not a device): its own run's
+    record is never refused as another circuit's."""
+    b = p.CircuitBuilder()
+    b.add_resistor("R1", "a", "gnd", 1.0)
+    b.add_inductor("L1", "a", "b", 1e-3, 1.0)
+    b.add_inductor("L2", "b", "gnd", 1e-3, 0.0)
+    r = _run(b, 1e-4, "dsed")
+    (rec,) = r.reinit_records
+    assert rec.devices == ["node b"]
+    assert r.record_units(rec)["dW"] == "J"
+    other = _run(_thermal(), 1e-4, "pwl")
+    with pytest.raises(p.NetlistError, match=r"names \['b'\]"):
+        other.record_units(rec)
+
+
+def test_a_thermal_impulse_energy_reads_degc_joule():
+    """In a thermal network the record's dW is (1/2) C dT^2 in J/degC x degC^2:
+    record_units names it degC*J; the bare record says J (it cannot see the
+    domain) and its docs say so."""
+    b = p.CircuitBuilder()
+    b.node("t1", "thermal")
+    b.node("t2", "thermal")
+    b.add_resistor("Rth", "t1", "t2", 1.0)
+    b.add_capacitor("Cth", "t2", "gnd", 1.0, 0.0)
+    b.add_voltage_source("Tamb", "t2", "gnd", 25.0)
+    r = _run(b, 1e-3, "dsed")
+    (rec,) = r.reinit_records
+    assert rec.dW == pytest.approx(0.5 * 1.0 * 25.0**2, rel=1e-6)
+    u = r.record_units(rec)
+    assert u["dW"] == u["energies"] == "degC*J", u
+    assert "thermal" in type(rec).units.__doc__

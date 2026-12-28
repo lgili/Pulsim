@@ -161,10 +161,12 @@ def _commutation_units(self) -> "dict[str, str]":
 
 def _reinit_units(self) -> "dict[str, str]":
     """Units of the members that hold a physical value: ``t`` s, ``dW`` and
-    ``energies`` J (an energy in every domain). The record does not see its
-    circuit, so ``charges``, ``areas`` and ``lambda_`` (a flux on a cut set,
-    a charge on a capacitor loop) read ``"?"`` here: their unit is their
-    devices' domain (C / V*s electrical, N·m·s / rad on a machine shaft);
+    ``energies`` J (electrical, magnetic and mechanical impulses; in a
+    thermal network the product reads degC*J, which
+    ``res.record_units(rec)`` names). The record does not see its circuit,
+    so ``charges``, ``areas`` and ``lambda_`` (a flux on a cut set, a charge
+    on a capacitor loop) read ``"?"`` here: their unit is their devices'
+    domain (C / V*s electrical, N·m·s / rad on a machine shaft);
     ``res.record_units(rec)`` names them from the circuit's domains
     (``projection_gap`` mixes constraint rows: no one unit)."""
     out = {"t": "s", "dW": "J", "charges": UNKNOWN, "areas": UNKNOWN, "energies": "J"}
@@ -191,23 +193,30 @@ def result_record_units(self, rec) -> "dict[str, str]":
     ``charges`` / ``lambda_`` are its devices' through unit times s (C;
     N·m·s on a machine shaft), a cut set's ``lambda_`` and ``areas`` the
     across unit times s (V*s; rad on a speed node); ``dW`` / ``energies``
-    are J. ``"?"`` where the circuit does not establish one unit (devices
-    of two domains, a clutch whose far side reads electrical).
+    are J (``degC*J`` in a thermal network, whose "power" is degC*W).
+    ``"?"`` where the circuit does not establish one unit (devices of two
+    domains, a clutch whose far side reads electrical).
     :class:`NetlistError` for a record whose devices or nodes this run's
     circuit does not hold (another run's record)."""
     out = _reinit_units(rec)
     builder = _builder_of(self)
     bu = _pulsim.branch_units(builder)
-    pairs, foreign = [], []
-    for name in rec.devices:
-        if not name:   # an internal (unnamed) branch: no unit to name, nothing to check
+    pairs, foreign, nodes_named = [], [], list(rec.area_nodes)
+    for label in rec.devices:
+        # dsed names a constraint row "node b" (a node row) or "C1, C2" (its devices)
+        if label.startswith("node "):
+            nodes_named.append(label[5:])
             pairs.append(_NO_PAIR)
             continue
-        try:
-            pairs.append(bu[builder.branch_id_of(name)])
-        except (LookupError, ValueError):   # a name the circuit does not hold
-            foreign.append(name)
-    for n in rec.area_nodes:
+        for name in label.split(", "):
+            if not name:   # an internal (unnamed) branch: no unit to name, nothing to check
+                pairs.append(_NO_PAIR)
+                continue
+            try:
+                pairs.append(bu[builder.branch_id_of(name)])
+            except (LookupError, ValueError):   # a name the circuit does not hold
+                foreign.append(name)
+    for n in nodes_named:
         try:
             builder.node_id_of(n)
         except (LookupError, ValueError):
@@ -218,6 +227,12 @@ def result_record_units(self, rec) -> "dict[str, str]":
             f"res.record_units(rec): the record names {foreign}, which this result's "
             "circuit does not hold; pass a record of this run (res.reinit_records)",
             device=foreign[0])
+    # dW / energies: J where every known device power is W; a thermal
+    # network's "energy" is degC*J (its power is degC*W); two kinds: "?"
+    energies = {f"{a}*J" if t == "W" else f"{a}*{t}*s" for a, t in pairs
+                if UNKNOWN not in (a, t) and (a, t) not in _POWER}
+    if energies:
+        out["dW"] = out["energies"] = _one(energies)
     if pairs:
         through = _one(t for _, t in pairs)
         across = _one(a for a, _ in pairs)

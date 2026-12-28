@@ -3572,6 +3572,10 @@ private:
         if (want != 'v') {
             try { b = branch_id_of(key); } catch (const std::out_of_range&) {}
         }
+        if (n && *n == topology::Graph::ground()) {   // an alias of ground
+            throw std::invalid_argument(std::format(
+                "set_nominal(\"{}\"): ground is the reference and takes no nominal", name));
+        }
         if (n && b) {
             throw std::invalid_argument(std::format(
                 "set_nominal(\"{0}\"): \"{0}\" is both a node and a device; spell "

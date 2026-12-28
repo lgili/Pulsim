@@ -31,6 +31,12 @@ def _across_magnitude(dev: dict) -> float:
     return max(vals, default=0.0)
 
 
+def _through_magnitude(dev: dict) -> float:
+    """The largest |value| among a current source's level fields."""
+    return max((abs(v) for k, v in dev["fields"].items()
+                if k.lower().startswith("i") or k in ("amplitude", "offset")), default=0.0)
+
+
 def suggest_nominals(builder) -> "dict[str, tuple[float, str]]":
     """``{"v(node)" | "i(device)": (value, reason)}`` for ``builder``'s
     nodes and state branches (see the module docs); applies nothing."""
@@ -46,20 +52,24 @@ def suggest_nominals(builder) -> "dict[str, tuple[float, str]]":
 
     devs = c.devices()
     for d in devs:
-        pins = [q for q in d["pins"] if q >= 0]
-        for q in pins[1:]:
-            parent[find(q)] = find(pins[0])
+        # a four-pin kind (controlled source, coupling) joins (from, to) and
+        # its control pair separately: each pair may be its own domain
+        groups = [d["pins"][:2], d["pins"][2:]] if len(d["pins"]) == 4 else [d["pins"]]
+        for g in groups:
+            pins = [q for q in g if q >= 0]
+            for q in pins[1:]:
+                parent[find(q)] = find(pins[0])
     v_max, r_min, i_max = {}, {}, {}
     for d in devs:
-        pins = [q for q in d["pins"] if q >= 0]
+        pins = [q for q in d["pins"][:2] if q >= 0]
         if not pins:
             continue
         g = find(pins[0])
         v_max[g] = max(v_max.get(g, 0.0), _across_magnitude(d))
         if d["kind"] == "Resistor" and d["fields"].get("R", 0.0) > 0:
             r_min[g] = min(r_min.get(g, float("inf")), d["fields"]["R"])
-        if d["kind"] == "CurrentSource":
-            i_max[g] = max(i_max.get(g, 0.0), abs(d["fields"].get("I", 0.0)))
+        if "CurrentSource" in d["kind"]:
+            i_max[g] = max(i_max.get(g, 0.0), _through_magnitude(d))
     ics = c.initial_conditions()
     ic_at = {}
     for d in devs:
@@ -81,7 +91,7 @@ def suggest_nominals(builder) -> "dict[str, tuple[float, str]]":
         name = d["name"]
         if not name or not ({f"I({name})", f"Is({name})"} & states):
             continue
-        pins = [q for q in d["pins"] if q >= 0]
+        pins = [q for q in d["pins"][:2] if q >= 0]
         if not pins:
             continue
         g = find(pins[0])
