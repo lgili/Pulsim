@@ -112,9 +112,10 @@ def buck_l1(kz, kv):
 
 
 def thermal_rc(kz, kv):
-    """A 10 W heat flow (half-wave pulsed) into a two-stage thermal RC (degC
-    nodes) at 25 degC ambient: kv is the temperature level, kz the thermal
-    resistance level."""
+    """A 10 W heat flow (half-wave pulsed: 5 W average) drawn OUT of tj (the
+    VCCS's output runs gnd -> tj: tj averages about 20 degC) through a
+    two-stage thermal RC (degC nodes) at 25 degC ambient: kv is the
+    temperature level, kz the thermal resistance level."""
     b = p.CircuitBuilder()
     b.add_voltage_source("Ta", "ta", "gnd", 25.0 * kv)
     b.add_pwm_voltage_source("Vp", "x", "gnd", 10.0 * kv, 0.0, 1e3, 0.5)

@@ -13,7 +13,7 @@ The heuristic is deliberately plain, offline and visible:
   initial condition on it;
 - a node no across source reaches takes the largest current source of its
   network times the network's summed resistance;
-- a state branch (an inductor / winding / source current) takes that
+- a state branch (an inductor or source current) takes that
   magnitude over the SUMMED resistance of its network (a series bound: the
   smallest one, an ESR or a source resistance, overstated currents 185x to
   4000x), or the largest current source there, whichever is larger.

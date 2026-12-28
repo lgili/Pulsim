@@ -2265,7 +2265,7 @@ class CircuitBuilder:
         """
     def set_nominal(self, name: str, value: float, *, through: float | None = None) -> None:
         """
-        Declare the magnitude of one unknown: a node's across value ("out" or "v(out)": V, degC, rad/s, A on a magnetic node) or a device's state ("L1" or "i(L1)": an inductor / winding / source current). through= sets a node's KCL-row scale (default: the largest declared current nominal incident on it, else value x 1 S). Stored only in this release: no number changes. ValueError for a value that is not finite and > 0, ground, or a name that is both a node and a device; NetlistError for an unknown name or a device without a state (set it on its nodes). A second call on the same name replaces the first. pulsim.suggest_nominals(builder) proposes values.
+        Declare the magnitude of one unknown: a node's across value ("out" or "v(out)": V, degC, rad/s, A on a magnetic node) or a device's state ("L1" or "i(L1)": an inductor or source current; a winding carries no state: set its nodes). through= sets a node's KCL-row scale (default: the largest declared current nominal incident on it, else value x 1 S). Stored only in this release: no number changes. ValueError for a value that is not finite and > 0, ground, or a name that is both a node and a device; NetlistError for an unknown name or a device without a state (set it on its nodes). A second call on the same name replaces the first. pulsim.suggest_nominals(builder) proposes values.
         """
     def set_param(self, name: str, value: float) -> None:
         """

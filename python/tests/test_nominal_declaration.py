@@ -233,3 +233,13 @@ def test_suggest_nominals_gives_no_current_where_no_static_estimate_exists():
     e.add_capacitor("C", "m", "gnd", 1e-4)
     e.add_resistor("R", "o", "gnd", 5.0)
     assert p.suggest_nominals(e)["i(L)"][0] == pytest.approx(35.0 / 5.02)
+
+
+def test_nominal_of_names_itself_in_its_refusal():
+    """Review of 6844e6f66: nominal_of("zz") raised naming set_nominal."""
+    b = _rl()
+    for f in (b.nominal_of, b.build().nominal_of):
+        with pytest.raises(p.NetlistError, match=r'nominal_of\("zz"\): no node or device'):
+            f("zz")
+    with pytest.raises(p.NetlistError, match=r'set_nominal\("zz"\)'):
+        b.set_nominal("zz", 1.0)

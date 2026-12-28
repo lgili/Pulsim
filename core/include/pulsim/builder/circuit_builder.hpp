@@ -3485,7 +3485,7 @@ public:
     }
     /// The declared nominal of `name` (same spellings as set_nominal), or none.
     [[nodiscard]] std::optional<Real> nominal_of(std::string_view name) const {
-        const auto d = nominal_target_(name);
+        const auto d = nominal_target_(name, "nominal_of");
         for (const auto& x : nominals_) {
             if (x.name == d.name && x.node == d.node) return x.value;
         }
@@ -3554,7 +3554,8 @@ private:
     }
     /// The canonical target of a nominal spelling: `"out"`, `"L1"`,
     /// `"v(out)"`, `"i(L1)"`.
-    [[nodiscard]] Nominal nominal_target_(std::string_view name) const {
+    [[nodiscard]] Nominal nominal_target_(std::string_view name,
+                                           std::string_view who = "set_nominal") const {
         std::string_view key = name;
         char want = 0;
         if (name.size() > 3 && name.back() == ')' && (name.starts_with("v(") || name.starts_with("i("))) {
@@ -3565,7 +3566,7 @@ private:
         if (want != 'i') {
             if (is_ground_alias_(key)) {
                 throw std::invalid_argument(std::format(
-                    "set_nominal(\"{}\"): ground is the reference and takes no nominal", name));
+                    "{}(\"{}\"): ground is the reference and takes no nominal", who, name));
             }
             try { n = node_id_of(key); } catch (const std::out_of_range&) {}
         }
@@ -3574,18 +3575,18 @@ private:
         }
         if (n && *n == topology::Graph::ground()) {   // an alias of ground
             throw std::invalid_argument(std::format(
-                "set_nominal(\"{}\"): ground is the reference and takes no nominal", name));
+                "{}(\"{}\"): ground is the reference and takes no nominal", who, name));
         }
         if (n && b) {
             throw std::invalid_argument(std::format(
-                "set_nominal(\"{0}\"): \"{0}\" is both a node and a device; spell "
-                "\"v({0})\" or \"i({0})\"", key));
+                "{1}(\"{0}\"): \"{0}\" is both a node and a device; spell "
+                "\"v({0})\" or \"i({0})\"", key, who));
         }
         if (n) return Nominal{graph_.node(*n).name, true};
         if (b) return Nominal{std::string{name_of(*b)}, false};
         throw NetlistError(want == 'v' ? "" : std::string{key}, want == 'v' ? std::string{key} : "",
-                           std::format("set_nominal(\"{}\"): no node or device of this circuit "
-                                       "is named \"{}\"", name, key));
+                           std::format("{}(\"{}\"): no node or device of this circuit "
+                                       "is named \"{}\"", who, name, key));
     }
 
     /// The composite builders' body / freewheeling-diode drop.
