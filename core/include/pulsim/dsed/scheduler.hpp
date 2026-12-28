@@ -730,6 +730,7 @@ public:
                 throw ConvergenceFailure(ConvergenceKind::MaxSteps, t, "",
                     "PEDSimulator: exceeded max-step cap" + ring_note_(t, result.n_events));
             }
+            if (result.times.size() > kRingRows_) [[unlikely]] ring_rows_check_(t, result.n_events);
 
             // 0. A control tick not taken at a landing (a run that sits
             // on its instant): run it and sample the gate again.
@@ -1777,6 +1778,7 @@ private:
             Real{4} * std::numeric_limits<Real>::epsilon() * std::abs(t1),
             Real{1e-12} * h);
         loc_t_tol_ = t_tol;
+        chat_t_tol_ = t_tol;
 
         const auto& preds = predictor_.predicates();
         // F-X-5: a no-crossing certificate per scan interval. Between events a
@@ -1960,6 +1962,13 @@ private:
             // no crossing is skipped). On the event side, or undecided, as before.
             const bool band_start = dio && ga != Real{0} && !just_fired
                 && std::abs(ga) <= bound_at(t0, x0);
+            // the scan starts at a rung the ladder read significant to ITS bound (over the
+            // decision cap); the step's bound_at (over [t0, t1]) can read it as insignificant
+            // by a hair (4.969e-12 vs 4.973e-12), and the dip search below needs a significant
+            // start: in a capped step the first interval (4.1 ns, a 4 ns ring) held a whole
+            // 10 ps conduction that was lost, and every one after it until the next gate edge
+            // (flyback Lp = 200 uH, k = 0.99999: 6982 turn-ons where dt=1e-9 takes 9437)
+            bool rung_start = false;
             if (dio && (ga == Real{0} || jf_band || band_start)) {
                 Real dj = Real{0};
                 const int sg = ga == Real{0} && just_fired
@@ -1983,12 +1992,36 @@ private:
                         ga = p.value(tstart, x_tmp_);
                         ta0 = tstart;
                         scan_from = k0;
+                        rung_start = sg == s && halve_budget != 256 && !std::getenv("PULSIM_NOFIXA");
                     } else if (ga == Real{0}) {
                         continue;
                     }
                     // (a just-fired value inside B whose rung lies past the step: the step
                     // runs as before; the ladder's scale is over the decision cap, not the
                     // step, so a crossing inside the step may still be significant to it)
+                }
+            } else if (dio && just_fired && halve_budget != 256
+                       && static_cast<Real>(s) * ga < Real{0} && !std::getenv("PULSIM_NOFIXB")) {
+                // A re-start past the threshold where this predicate just fired and the decision
+                // kept the mode (a graze: g dips ~1e-8 V under it for ~0.5 ps; the root is the
+                // dip's entry, g = -9.9e-13 here): g comes back to the admissible side within the
+                // dip, and a crossing out again inside the same capped interval is a new event.
+                // Both ends read past the threshold, so no branch below searched it (boost, 5 nH
+                // / 20 pF snubbed: 351 turn-ons of a 2 ns ring lost after one graze). Read the
+                // dip's exit on rungs L*2^-j (L: the first interval) and scan from there; an
+                // uncapped interval spans an eighth of the fastest period and cannot hold both.
+                const Real L = t_at(1) - t0;
+                for (int j = 48; j >= 1; --j) {
+                    const Real tj = t0 + std::ldexp(L, -j);
+                    if (!(tj > t0)) continue;
+                    advance_(t0, x0, tj - t0, x_tmp_);
+                    ++result.n_predicate_evals;
+                    const Real gj = p.value(tj, x_tmp_);
+                    if (static_cast<Real>(s) * gj > bound_at(tj, x_tmp_)) {
+                        ga = gj;
+                        ta0 = tj;
+                        break;
+                    }
                 }
             } else if (ga == Real{0}) {
                 const Real d = std::min(zero_probe_dt_(h),
@@ -2141,7 +2174,7 @@ private:
                            && (Gauge ? !clear(ta, ga, tb, gb) && (gside >= 0 || affine())
                                           : !certified(ta, ga, tb, gb) && affine()
                                              && !ring_clear(ta, ga, tb, gb))
-                           && std::abs(ga) > bound_at(ta, xa())
+                           && ((rung_start && k == scan_from) || std::abs(ga) > bound_at(ta, xa()))
                            && std::abs(gb) > bound_at(tb, x_at(k + 1))) {
                     // F-X-5: halve until each piece is certified or holds a significant
                     // sign change (the first in time); a piece at the depth cap or
@@ -3660,6 +3693,9 @@ private:
         Real t1, const Vector& x1,
         const Vector& k1, const Vector& k7,
         Real h) {
+        // the chatter guard's no-advance floor is two root resolutions: here illinois /
+        // bisect_fallback's absolute time tolerance (it was the exact path's last value, or 0)
+        chat_t_tol_ = Real{1e-10};
 
         std::optional<PredicateEvent> best;
         int best_priority = std::numeric_limits<int>::max();
@@ -4027,7 +4063,7 @@ private:
         }
         const Real adv = t - diode_burst_t0_[di];   // since this diode's previous fire
         diode_burst_t0_[di] = t;
-        const Real adv_floor = chatter_floor_ >= Real{0} ? chatter_floor_ : Real{2} * loc_t_tol_;
+        const Real adv_floor = chatter_floor_ >= Real{0} ? chatter_floor_ : Real{2} * chat_t_tol_;
         if (!(adv <= adv_floor)) {
             diode_burst_count_[di] = Size{0};
             return;
@@ -4041,6 +4077,24 @@ private:
                 "zero crossing, not switching. Use engine='pwl' or "
                 "engine='trbdf2' for this circuit, or give the diode "
                 "a hysteresis band (V_th = V_f + 1e-3).");
+        }
+    }
+
+    /// The output rule samples a ring every period (~440 rows per period at output_rtol 1e-5:
+    /// its promise), so a run that follows a fast diode ring event by event for microseconds
+    /// stores millions of rows (boost, 20 nH / 20 pF snubbed, 65 us: 1.86 M rows, 735 MB in
+    /// simulate and 2.4 GB in one res.avg; dt=1e-9: 66 k). Past kRingRows_ rows with a diode
+    /// ringing at a period <= 1e-3 dt_max (10 ns by default; a converter's diode turns on once
+    /// per switching period, far slower) the run stops, typed, naming the ring.
+    static constexpr std::size_t kRingRows_ = 1500000;
+    PULSIM_HOOKS_NOINLINE void ring_rows_check_(Real t, std::size_t n_events) const {
+        for (Size i = 0; i < diode_ring_.size(); ++i) {
+            const auto [t_on, period] = diode_ring_[i];
+            if (period > Real{0} && period <= Real{1e-3} * dt_max_ && t - t_on <= Real{2} * period)
+                throw ConvergenceFailure(ConvergenceKind::MaxSteps, t, diodes_[i].label,
+                    "PEDSimulator: the run stored " + std::to_string(kRingRows_)
+                    + " rows by t = " + sci_(t) + " s, sampling a ring at the output rule's"
+                    " tolerance;" + ring_note_(t, n_events));
         }
     }
 
@@ -5360,6 +5414,7 @@ private:
     // The located root's time tolerance (locator) and the state error it
     // carries, x(t + t_tol) − x(t) in the pre-event mode (fire_event_).
     Real loc_t_tol_ = Real{0};
+    Real chat_t_tol_ = Real{0};   // the last locator's time resolution, either path (chatter guard)
     Real loc_dt_ = std::numeric_limits<Real>::quiet_NaN();   // root_time_error_, NaN until read
     int loc_fired_ = -1;          // the located event's diode (switch index), -1 outside one
     MaskT loc_root_mask_{};       // its pre-event mask

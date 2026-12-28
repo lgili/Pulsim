@@ -1426,8 +1426,16 @@ finds the turn-ons of a `dt=1e-9` run, also when each part value is changed by o
   "chattering" at 4 and 20 times and the DCM flyback with coupling 0.9999 that missed every
   other 24 ps rectifier turn-on from 182.5 us on now match the `dt=1e-9` run's event count
   (wave 66). A diode that conducts on every period of a fast ring costs one event per
-  blip: the boosts take 39,561 events and 2.1 million rows at 20 times (7.9 s, against
-  1.1 s and 435,000 rows with `dt=1e-9`). A 500 MHz half-wave rectifier with a 1 ps
+  blip, and the output rule samples the ring about 440 times per period (its
+  `output_rtol` promise): a run without `dt` that follows a ring of period at most
+  1e-3 of `dt_max` (10 ns by default) stops with `ConvergenceError` (`kind="max_steps"`,
+  naming the diode and its period) once it has stored 1.5 million rows (about 650 MB).
+  Of the review's 102 circuit runs (2026-12-28) 8 stop there, all refused as
+  "chattering" before wave 66, 4 of them with readings that matched `dt=1e-9` on the
+  way (flyback, coupling 0.999999; DCM boost with a 300 MHz ring); the DCM boost at 20
+  times its length (2.1 million rows) stops there too. Pass `dt` (the `dt=1e-9` runs
+  store 50,000-110,000 rows) or `dt_out`. Reading a result of 1.5 million rows still
+  takes about 1.2 KB per row for one `res.avg` (2.4 GB at 1.86 million). A 500 MHz half-wave rectifier with a 1 ps
   output time constant is refused by the end-of-run diode-law check (its turn-off is
   degenerate: the capacitor current cancels the diode's while the source still reads
   31 mV), also with `dt=1e-11`; use `engine='pwl'` or `'trbdf2'`.
@@ -1436,7 +1444,12 @@ finds the turn-ons of a `dt=1e-9` run, also when each part value is changed by o
   fast ring) is found 2.0 to 3.6 ns late at 3 of 17 run lengths; it changes no state.
 
 Compare the event count of a long `dsed` run with a `dt` run when a diode conducts in
-short blips on a fast ring. Measured 2026-12-27.
+short blips on a fast ring. Measured 2026-12-27. Wave 67 (2026-12-28): two scan starts
+that lost such blips on long steps are fixed (the review's four lossy runs now take the
+`dt=1e-9` count); a forward converter with coupling 0.99999 and a snubber is still
+refused by the end-of-run diode-law check without `dt` (D1 ON under -22 mA at 1.3 ns,
+14 ps after its first turn-on, with the same two first events as the `dt=1e-9` run,
+which passes; not diagnosed further).
 
 ## `dsed` losses on an output grid
 

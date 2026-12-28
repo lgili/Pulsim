@@ -6,6 +6,27 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed (wave 67, exact engine: fast rings without `dt`)
+
+- `engine="dsed"` without `dt` still lost turn-ons of a diode that conducts on every
+  period of a fast ring, silently, on long steps. Two scan starts skipped the first scan
+  interval: a start the rounding-band test read as decided while the step's own band read
+  it as not yet significant (by 4.969e-12 against 4.973e-12 V), and a re-start just past
+  the threshold after a graze that the mode decision kept off (the next turn-on 2 ns
+  later sat in the same interval). Event counts now equal the `dt=1e-9` run's: snubbed
+  boost 5 nH / 20 pF 5212 -> 5914, flyback 200 uH / k = 0.99999 13984 -> 18894, boost
+  20 nH / 20 pF 8296 -> 8338, flyback k = 0.99999 7562 -> 7564.
+- `engine="dsed"` without `dt`: a run that follows a ring of period at most 1e-3 of
+  `dt_max` (10 ns by default) event by event stops with `ConvergenceError`
+  (`kind="max_steps"`, naming the diode, its period and the event count) once it has
+  stored 1.5 million rows, instead of running on into gigabytes. The output rule samples
+  such a ring about 440 times per period (its `output_rtol` promise): the snubbed boost
+  20 nH / 20 pF stored 1.86 million rows in 65 us (735 MB; one `res.avg` then took
+  2.4 GB) where `dt=1e-9` stores 66 thousand. Pass `dt`, or `dt_out`.
+- The chattering guard's "no time advance" floor on the numerical (non-exact) step path
+  is two of that locator's time resolutions (1e-10 s); it was the exact path's last value,
+  or 0.
+
 ### Fixed (wave 66, exact engine: rings after a diode turn-off)
 
 - `engine="dsed"` without `dt` lost a diode turn-on one ring period after a turn-off
