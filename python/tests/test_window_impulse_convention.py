@@ -22,7 +22,6 @@ import numpy as np
 import pytest
 
 import pulsim as p
-from pulsim.losses import device_loss_summary
 
 V, C, R, R_ON, T_C, DT = 10.0, 1e-6, 10.0, 1e-3, 3e-6, 1e-6
 WINS = [(1e-6, 2e-6), (2e-6, 3e-6), (3e-6, 4e-6), (2e-6, 4e-6), (2e-6, 6e-6)]
