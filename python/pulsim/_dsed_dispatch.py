@@ -1310,6 +1310,8 @@ SETTLE_ROUND_CAP = 64
 # Relative threshold of the kernel's diode-law check (0 turns it off: tests that
 # isolate another refusal).
 DIODE_LAW_REL = 1e-3
+# The chatter guard's no-advance floor in seconds (< 0: two locator resolutions): a test knob.
+CHATTER_FLOOR = -1.0
 # The output rule's sample budget per run (cut steps; output_rtol): past it the rule stops
 # cutting, with diagnostics['output_grid']['output_budget_t'] and one RuntimeWarning.
 OUTPUT_BUDGET = 2_000_000
@@ -1907,6 +1909,7 @@ def run_dsed_from_builder(
             store_every=opts.store_every, event_log=False,
             trust_no_edge=_trust_no_edge(dt, _rec, feed_slot, _n_diodes),
             settle_round_cap=SETTLE_ROUND_CAP, diode_law_rel=DIODE_LAW_REL,
+            chatter_floor=CHATTER_FLOOR,
             loop_feed=feed_slot.feed,
             t_offset=float(opts.t_start or 0.0) if resume_from is None else 0.0,
             **({"fixed_step": True} if fixed_step else {}),

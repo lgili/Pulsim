@@ -31,6 +31,19 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the step's quadrature mean was tried and not landed: it broke the charge balance between
   series diodes and made the readers disagree (`docs/known-limitations.md`).
 
+### Fixed (wave 68, exact engine)
+
+- `engine="dsed"` without `dt` lost a diode's crossing when the predicate started
+  significantly past its threshold without having fired there (a mode decided by
+  look-ahead, as at the run's start) and the crossing sat in the same long scan interval.
+  A forward converter with coupling 0.99999 and a snubbed rectifier was refused by the
+  end-of-run diode-law check ("D1 ... is ON while carrying -2.23e-02 A at t = 1.297e-09 s"):
+  D1's first 1.28 ns half-wave lay inside the first 3.9 ns interval. It now runs with the
+  `dt=1e-9` run's events (12150) and readings (average output within 3e-12).
+- A Python test now reaches the C++ chatter give-up (`ConvergenceError`, `kind="chatter"`)
+  through `pulsim._dsed_dispatch.CHATTER_FLOOR`, a test knob for the guard's no-advance
+  floor (default: two locator resolutions, unchanged); a resumed run keeps its burst count.
+
 ### Fixed (wave 67, exact engine: fast rings without `dt`)
 
 - `engine="dsed"` without `dt` still lost turn-ons of a diode that conducts on every

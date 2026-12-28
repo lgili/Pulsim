@@ -2391,7 +2391,7 @@ void init_module(py::module_& m) {
            bool mode_lcp_gauge_settle,
            Real mode_guard_h_e,
            bool mode_guard_refuse,
-           int settle_round_cap, Real diode_law_rel,
+           int settle_round_cap, Real diode_law_rel, Real chatter_floor,
            std::vector<Real> tick_periods,
            std::vector<Real> tick_offsets,
            std::vector<py::object> tick_fns,
@@ -2567,6 +2567,7 @@ void init_module(py::module_& m) {
             sim.set_event_projection(enable_event_projection);
             sim.set_settle_round_cap(settle_round_cap);
             sim.set_diode_law_check(diode_law_rel);
+            sim.set_chatter_advance_floor(chatter_floor);   // < 0: two locator resolutions
             if (output_rtol > Real{0}) sim.set_output_rule(output_rtol, atol, output_cap, output_budget);
             sim.set_fixed_step(fixed_step);
             sim.set_output_grid(dt_out);   // 17.1: 0 = off
@@ -2858,6 +2859,7 @@ void init_module(py::module_& m) {
         py::arg("mode_guard_refuse") = false,
         py::arg("settle_round_cap") = 64,
         py::arg("diode_law_rel") = Real{1e-3},
+        py::arg("chatter_floor") = Real{-1},
         py::arg("tick_periods") = std::vector<Real>{},
         py::arg("tick_offsets") = std::vector<Real>{},
         py::arg("tick_fns") = std::vector<py::object>{},

@@ -1444,10 +1444,19 @@ finds the turn-ons of a `dt=1e-9` run, also when each part value is changed by o
 Compare the event count of a long `dsed` run with a `dt` run when a diode conducts in
 short blips on a fast ring. Measured 2026-12-27. Wave 67 (2026-12-28): two scan starts
 that lost such blips on long steps are fixed (the review's four lossy runs now take the
-`dt=1e-9` count); a forward converter with coupling 0.99999 and a snubber is still
-refused by the end-of-run diode-law check without `dt` (D1 ON under -22 mA at 1.3 ns,
-14 ps after its first turn-on, with the same two first events as the `dt=1e-9` run,
-which passes; not diagnosed further).
+`dt=1e-9` count). Wave 68 (2026-12-28): the forward converter with coupling 0.99999 and a
+snubber, refused by the end-of-run diode-law check without `dt` (its first 1.28 ns
+rectifier half-wave sat inside the first 3.9 ns scan interval after a start just past the
+threshold), now runs with the `dt=1e-9` run's 12150 events.
+
+A half-bridge LLC with body diodes and 1 nF snubbers across the rectifier diodes (the
+standing battery's `llc`, 0.5 ms) is still refused on `dsed` by the end-of-run diode-law
+check, with or without `dt` ("D3 ... is ON while carrying -2.68e-01 A at t = 1.458e-04 s").
+At that event D2 reaches V_f and the decision turns D3 on with it while D3's voltage, held
+by its snubber, is still 0.27 mV short of V_f; about 1 ps later D3 carries +0.18 A. The
+trajectory is right (with the check off: average output 31.78344 V over 120-147 us,
+`pwl` at dt = 1.25e-10: 31.78372 V); the check reads that one event sample. Use
+`engine='pwl'` or `'trbdf2'`, or give the rectifier diodes a small threshold band.
 
 ## `dsed` losses on an output grid
 
