@@ -1945,7 +1945,17 @@ private:
             // or undecided, the step runs as before.
             const bool jf_band = dio && ga != Real{0} && just_fired
                 && std::abs(ga) <= bound_at(t0, x0);
-            if (dio && (ga == Real{0} || jf_band)) {
+            // Any other start inside B (a turn-off leaves the turn-on predicate at v_D - V_th
+            // ~ 7e-13 V, B ~ 1.3e-11 V): the dip search below reads only intervals whose ends
+            // are both significant, so a capped first interval (7.3 ns on a 7.5 us step) was
+            // never searched and a turn-on one 6.28 ns ring period later, inside it, was lost
+            // (DCM flyback, k = 0.9999: every other 24 ps conduction, 1276 turn-ons where
+            // dt=1e-9 takes 1361). The ladder reads where g leaves B; on the admissible side
+            // the scan starts at that rung, as a zero start does (g is inside B before it, so
+            // no crossing is skipped). On the event side, or undecided, as before.
+            const bool band_start = dio && ga != Real{0} && !just_fired
+                && std::abs(ga) <= bound_at(t0, x0);
+            if (dio && (ga == Real{0} || jf_band || band_start)) {
                 Real dj = Real{0};
                 const int sg = ga == Real{0} && just_fired
                     ? -s
