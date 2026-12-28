@@ -2135,15 +2135,9 @@ def impulse_losses(builder, result, *, t_from: Optional[float] = None,
     of the switching events). Engines without records give ``{}``. The exact
     engine's ``start_projection`` record (a given initial state the start mode
     cannot keep) is caused by no device and is not booked here. A record
-    that carries per-device shares (``rec.energies``; ``engine='dsed'``: a
-    projected collapse split by each switch / diode's law; ``pwl``: a
-    capacitor loop closed inside one step through one series path, split by
-    the devices' on-resistances) books each share to its device and the rest
-    of ``dW`` to the cause; a capacitor loop's share listed in ``energies`` is
-    that device's conduction (``"E_cond_share"``, which ``device_loss_summary`` adds to
-    ``E_total`` / ``P_avg``: the stored rows lack it), not an impulse. ``energy_devices`` without
-    ``energies`` names devices whose share is not derived (parallel paths, no
-    resistance in the loop): ``dW`` stays the cause's. A share at or below
+    that carries per-device shares (``rec.energies``, ``engine='dsed'``: a
+    projected collapse split by each switch / diode's law) books each share
+    to its device and the rest of ``dW`` to the cause. A share at or below
     ``1e-6·|dW|`` in size is left to the cause. A negative share (the
     cause's rest included) is not an impulse: the device dissipated less during the collapse than its
     collapsed (sampled) state does, so it corrects that device's sampled
@@ -2156,23 +2150,17 @@ def impulse_losses(builder, result, *, t_from: Optional[float] = None,
     for rec in getattr(result, "reinit_records", None) or []:
         if not (lo <= float(rec.t) < hi) or getattr(rec, "kind", "") == "start_projection":
             continue
-        # the per-device split by each device's law (dsed: a projected collapse; pwl: a
-        # series capacitor loop by resistance); the rest of dW is the cause's
-        listed = dict(zip(getattr(rec, "energy_devices", None) or (),
+        # dsed's per-device split of a projected collapse; the rest of dW is the cause's
+        shares = dict(zip(getattr(rec, "energy_devices", None) or (),
                           getattr(rec, "energies", None) or ()))
         cause = _impulse_cause(builder, result, rec)
         floor = 1e-6 * abs(float(rec.dW))
-        shares = {k: float(v) for k, v in listed.items() if k != cause and abs(v) > floor}
+        shares = {k: float(v) for k, v in shares.items() if k != cause and abs(v) > floor}
         shares[cause] = float(rec.dW) - sum(shares.values())
         for name, E in shares.items():
             e = out.setdefault(name, {"E_impulse_total": 0.0, "n_impulses": 0, "records": []})
             if E < 0:
                 e["E_cond_correction"] = e.get("E_cond_correction", 0.0) + E
-                continue
-            # a capacitor loop's split share was dissipated by the device's law inside the
-            # step: conduction the rows lack, not an impulse (a cut's collapse stays impulsive)
-            if name in listed and rec.kind == "capacitor_loop":
-                e["E_cond_share"] = e.get("E_cond_share", 0.0) + E
                 continue
             e["E_impulse_total"] += E
             e["n_impulses"] += 1
@@ -3317,9 +3305,8 @@ def device_loss_summary(
                     entry["i_avg"] = float(entry["i_avg"]) + q / T
 
     # Impulsive re-initialisation energy (task 6.4): its own category,
-    # booked to the switch that entered the dependent mode. Part of E_total
-    # only where the record splits dW by device law (ReinitRecord.energies):
-    # an undivided dW (an ideal element's v·i is 0 on both sides) is not.
+    # booked to the switch that entered the dependent mode. Not part of
+    # E_total (the ideal element's v·i is 0 on both sides of the pulse).
     impulses = impulse_losses(builder, result, t_from=t_from, t_to=t_to)
     # A branch-form element always carries the category (0 J when nothing
     # was booked to it): its conduction is ~0 by construction, so leaving
@@ -3335,10 +3322,8 @@ def device_loss_summary(
                 entry["E_impulse_total"] = E_imp
                 entry["n_impulses"] = int(imp.get("n_impulses", 0))
                 entry["P_impulse_avg"] = E_imp / T if T > 0 else 0.0
-                # a split share is conduction the stored rows lack (a closure inside one
-                # step); a negative one is the collapse below the sampled state (dsed)
-                corr = float(imp.get("E_cond_correction", 0.0)) + float(imp.get("E_cond_share", 0.0))
-                if corr and "E_total" in entry:
+                corr = float(imp.get("E_cond_correction", 0.0))
+                if corr and "E_total" in entry:   # dsed: the collapse below the sampled state
                     entry["E_total"] = float(entry["E_total"]) + corr
                     entry["P_avg"] = float(entry["E_total"]) / T if T > 0 else 0.0
         # A loss port (set_device_losses) books the impulsive energy of the
@@ -3354,11 +3339,10 @@ def device_loss_summary(
         sources = {c.get("name") for c in builder.components()
                    if str(c.get("kind", "")).endswith("voltage_source")}
         for name, imp in impulses.items():
-            E_left = imp["E_impulse_total"] + imp.get("E_cond_share", 0.0)
-            if name in sources or not E_left:
+            if name in sources:
                 continue
             warnings.warn(
-                f"device_loss_summary: {E_left:.6g} J of impulsive "
+                f"device_loss_summary: {imp['E_impulse_total']:.6g} J of impulsive "
                 f"re-initialisation booked to {name!r}, which has no entry here.",
                 RuntimeWarning, stacklevel=2)
 

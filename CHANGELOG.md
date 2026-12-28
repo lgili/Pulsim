@@ -6,25 +6,6 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-### Fixed (wave 64a-4, fixed step)
-- `engine='pwl'`: a capacitor loop closed inside one step (a 100 µF bank switched onto an
-  uncharged one through S, 10 mΩ, and D, 1 mΩ, at dt 10 µs: tau 0.55 µs) now books its energy
-  to every device of the loop. Its `capacitor_loop` record names every switch / diode that
-  carries the loop's charge (`devices` / `charges`) and, where the loop is one series path with
-  constant resistances, splits `dW` by resistance (`energy_devices` / `energies`); the loss
-  summary adds a split share to `E_total` / `P_avg` (as it already did with a negative `dsed`
-  share) and `res.avg` / `res.integral` of `p(X)` add it too. Bank at 10 µs: S `E_total`
-  7.66e-4 → 0.22676 J, D 7.66e-5 → 0.022676 J (`dsed` 0.22866 / 0.022866 J), `res.integral("i(D)")`
-  0.006548 → 0.011522 C (0.011521). Parallel paths, a Newton device, a diode with a forward
-  drop or a loop without resistance get names without shares (`energies` empty): `dW` stays the
-  cause's impulsive category, outside `E_total`, as before. The in-loop `Recorder` keeps the
-  regular part (its documented convention). Any engine's split share of a `capacitor_loop`
-  record counts this way; a cut's split collapse (`dsed`) stays in `E_impulse_total`.
-- `engine='pwl'`: a run whose `t_end` is off the `dt` grid ends with one short step at `t_end`
-  (store_every 1); it stopped at the last grid point ≤ t_end, so a window to `t_end` read
-  −1.5 … −3.2 % (RC 1 kΩ / 1 nF at dt 0.1 µs to 1.05 µs: the charge −2.8 % → +4e-4, the
-  method's error). `result.times` gets that one row; a decimated run is unchanged.
-
 ### Added (wave 64a-4)
 - `pulsim.with_event_limits(result, collapse=True)`: at each re-initialisation record (an
   inductor current cut, a capacitor loop) one more row one ulp after the right limit holds the

@@ -165,56 +165,6 @@ void list_source_charges(It first, It last, const topology::Graph& graph, const 
     }
 }
 
-/// A capacitor loop's dissipation split (pwl): every switch / diode carrying a charge in
-/// `q` (loop_charges) is named on `rec` (devices / charges where missing) and in
-/// `energy_devices`. When they all carry the same charge (one series path: one current
-/// through all, so E_k = R_k·∫i²) and each has a constant resistance, `energies` holds
-/// dW·R_k / ΣR (capacitor bank 10 µs, S 10 mΩ + D 1 mΩ: dsed 0.22866 / 0.022866 J).
-/// Otherwise (parallel paths, an undecided NaN charge, a Newton device, no resistance
-/// in the loop, a diode with a forward drop V_f) `energies` stays empty: the share is
-/// not derived and dW stays with the cause (dsed's inexact-split convention).
-inline void list_loop_shares(solver::ReinitRecord& rec, const topology::Graph& graph,
-                             const DevicePool& pool, const std::vector<Real>& q) {
-    if (rec.kind != "capacitor_loop" || rec.charges.size() != rec.devices.size()) return;
-    rec.energy_devices.clear();
-    rec.energies.clear();
-    std::vector<Index> bs;
-    std::vector<Real> rs;
-    bool ok = true;
-    Real q0 = 0, rsum = 0;
-    for (Index b = 0; b < graph.num_branches(); ++b) {
-        const Real c = q[static_cast<Size>(b)];
-        if (c == Real{0} || pool.is_voltage_source(b)) continue;   // NaN: listed, undecided
-        Real r = std::numeric_limits<Real>::quiet_NaN();
-        if (std::isfinite(c) && pool.is_registered(b)) {
-            const auto kd = pool.kind_of(b);
-            const bool diode = kd == DevicePool::StoredKind::Diode;
-            const bool drop = diode && pool.diode_params(b).V_f != Real{0};
-            if (pool.is_branch_form(b) && !drop) r = pool.branch_R_on(b);
-            else if (kd == DevicePool::StoredKind::Switch) r = Real{1} / pool.switch_g_on(b);
-            else if (diode && !drop) r = Real{1} / pool.diode_params(b).g_on;
-        }
-        if (q0 == Real{0}) q0 = std::abs(c);
-        // parallel paths are a cycle (NaN); a branch point splits the charge. shortcut: 5 %
-        // admits the step's slow motion at the two ends (0.5 % on the bank at dt 10 µs: Rc
-        // charges C1, R2 drains C2), and a branch under 5 % is shared as series
-        ok = ok && r >= Real{0} && std::abs(std::abs(c) - q0) <= Real{0.05} * q0;
-        bs.push_back(b);
-        rs.push_back(r);
-        rsum += r;
-    }
-    ok = ok && rsum > Real{0} && std::isfinite(rsum);
-    for (Size k = 0; k < bs.size(); ++k) {
-        const std::string nm(graph.branch_name(bs[k]));
-        if (std::find(rec.devices.begin(), rec.devices.end(), nm) == rec.devices.end()) {
-            rec.devices.push_back(nm);
-            rec.charges.push_back(q[static_cast<Size>(bs[k])]);
-        }
-        rec.energy_devices.push_back(nm);
-        if (ok) rec.energies.push_back(rec.dW * rs[k] / rsum);
-    }
-}
-
 /// An inductor cut's impulse volt-seconds at every node, into `rec.area_nodes` /
 /// `rec.areas` (nodes holding none are left out; NaN: not decided). Over the instant
 /// every branch with a finite current holds no area -- a resistor, a capacitor, an
@@ -435,7 +385,7 @@ public:
                 std::vector<Real> dq;   // C·Δv of each state: -sign·λ
                 for (Size j = 0; j < d.states.size(); ++j)
                     dq.push_back(-static_cast<Real>(d.signs[j]) * rec.lambda);
-                charges_(rec, d.elements, d.states, dq, stamped, std::string_view{engine} == "pwl");
+                charges_(rec, d.elements, d.states, dq, stamped);
             }
             if (on_impulse_error) {
                 std::string sts;
@@ -577,7 +527,7 @@ private:
             const Vector ktl = k.transpose() * lam;   // C·Δv of each state: -(Kᵀλ)
             std::vector<Real> dq;
             for (Index j = 0; j < nu; ++j) dq.push_back(-ktl[j]);
-            charges_(rec, els, st, dq, stamped, std::string_view{engine} == "pwl");
+            charges_(rec, els, st, dq, stamped);
         }
         if (on_impulse_error) {
             std::string sts;
@@ -598,7 +548,7 @@ private:
     /// rec.charges: loop_charges through `els` from the states' jumps `dq` (C·Δv).
     void charges_(solver::ReinitRecord& rec, const std::vector<Index>& els,
                   const std::vector<Index>& st, const std::vector<Real>& dq,
-                  const topology::SwitchStateMask& m, bool shares) const {
+                  const topology::SwitchStateMask& m) const {
         const auto q = loop_charges(graph_, pool_, m, [&](Index n) {
             Real s = 0;
             for (Size j = 0; j < st.size(); ++j) {
@@ -610,7 +560,6 @@ private:
         });
         for (const Index el : els) rec.charges.push_back(q[static_cast<Size>(el)]);
         list_source_charges(&rec, &rec + 1, graph_, pool_, q);
-        if (shares) list_loop_shares(rec, graph_, pool_, q);
     }
 
     /// The element of `d` whose bit changed since the last committed mode,
