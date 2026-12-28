@@ -223,3 +223,32 @@ def test_ring_just_under_a_threshold_costs_no_extra_search():
         r = _run(_touch(eps), 2e-5)
         assert len(r.event_times) == 0
         assert r.exact["n_predicate_evals"] < 50_000, (eps, r.exact["n_predicate_evals"])
+
+
+def _flyback():
+    """DCM flyback, coupling 0.9999: after each rectifier turn-off its voltage rings (6.28 ns)
+    and grazes the threshold again for ~24 ps once per period, late in the run."""
+    b = p.CircuitBuilder()
+    b.add_voltage_source("Vin", "vin", "gnd", 48.0)
+    b.add_transformer("T", "vin", "sw", "sg", "sp", L_p=50e-6, L_s=50e-6, k=0.9999)
+    b.add_switch("Q", "sw", "gnd", 1e2, 1e-9)
+    b.add_capacitor("Coss", "sw", "gnd", 100e-12)
+    b.add_resistor("Rd", "sw", "gnd", 1e5)
+    b.add_diode("D2", "sp", "vo", 1e3, 1e-9, V_th=0.7)
+    b.add_capacitor("Co", "vo", "sg", 47e-6)
+    b.add_resistor("RL", "vo", "sg", 50.0)
+    b.add_resistor("Rt", "sg", "gnd", 1e6)
+    return b, 1e-5, 0.25
+
+
+def test_a_turn_on_one_ring_period_after_a_turn_off_is_found():
+    # After a turn-off the turn-on predicate starts inside its significance band (7e-13 V,
+    # band 1.3e-11 V); the dip search needs a significant start, so a capped first scan
+    # interval (7.3 ns on the 7.5 us step to the next gate edge) was never searched and the
+    # turn-on 6.26 ns later, inside it, was lost: 1276 turn-ons where dt=1e-9 (and 5e-10)
+    # takes 1361 over 190 us, every other one missed around 182.5 us. Bound 2: a grazing
+    # blip decided at round-off; the defect missed 85.
+    coarse = _run(_flyback, 1.9e-4)
+    fine = _run(_flyback, 1.9e-4, dt=1e-9)
+    n_c, n_f = ((np.asarray(list(r.event_types)).astype(int) == 2).sum() for r in (coarse, fine))
+    assert n_f > 1300 and abs(int(n_c) - int(n_f)) <= 2, (n_c, n_f)
