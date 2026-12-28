@@ -6,6 +6,25 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed (wave 65, exact engine readings on many rows)
+
+- `engine="dsed"`: `res.avg` / `res.rms` / `res.integral` on a result with many rows keep
+  the exact products of every standard reading from the first reading's pass (up to
+  256 MiB; the 32 MiB bound held 7 of 27 at 599,000 rows, so 7 of 12 probes paid a full
+  pass of ~6 s each), read only the row intervals their window overlaps, and copy less.
+  Half-bridge LLC battery case (598,689 rows): 12 probes 48 s -> 15 s, memory in use
+  while reading 757 -> 705 MB (197 MB after the run). RCD flyback at the 2,000,000-row
+  budget: five readings 42 s -> 30 s, process peak 2.7 -> 1.9 GB. Values unchanged:
+  12 + 1841 readings on 7 circuits within 3.6e-16; of 6964 edge-case windows and
+  recorders, two near-zero window means (2.6e-9 A of a +-0.25 A current) move 1.7e-11.
+- `SimulationResult.interval_means` returns read-only views over the result, like
+  `states` and `times` (each read copied every mean row: 65 MB at 599,000 rows). Call
+  `.copy()` on an array to modify it.
+  A held view keeps the whole result alive (a copy did not): drop the view, or copy it,
+  to let a large result be freed. Small results: a repeated full-run reading is about
+  1.2 times slower than before (half-wave rectifier 27.0 -> 32.5 ms, flyback 79 -> 97 ms);
+  a windowed reading is faster (0.7 times).
+
 ### Fixed (waves 64 and 65, fixed step)
 - `engine='pwl'`: a step the restart rule sub-steps (a diode closing onto an uncharged capacitor: a rectifier's inrush, a snubber dump) is read after the run on its pieces, not on one line over the step. `res.avg`, `res.rms`, `res.integral`, `res.avg("p(D)")` and `device_loss_summary` now equal the in-loop recorder there; with a Newton device law they read the pieces' solved states. The stored rows (`res.times`, the columns, the in-loop `Recorder`) are unchanged, bit for bit. Against `engine='dsed'`: reference `three_phase_diode_rectifier`, Dbh P_avg 11.33 → 2.694 W (2.6915), i_rms 47.60 → 23.209 A (23.198), i_avg 0.857 → 0.29654 A (0.29653); a half-wave rectifier into 1 mF at 0 V, diode i_rms +158 % → +0.047 %, P_avg +565 % → +0.094 %; a 50 kHz boost with 100 nF across D1, charge through D1 at T/3200 +2.52e-4 → −4.0e-7 and D1 conduction loss +0.73 % → +0.089 %; a level-1 MOSFET buck, inductor `avg p(L)` −0.249 → 0.0563 W (`trbdf2` at rtol 1e-8: 0.0559) and energy-balance residual −3.9e-3 → −5e-7. A circuit with no sub-stepped step reads bit-identically (15 of 19 measured).
   - **Visible change:** `pulsim.with_event_limits` shows the pieces as rows (half-wave +126 rows, boost with 1 nF +1512, the MOSFET buck 4154 → 9446), so `res.at`, `steady_state_stats` min / max and a plot read the solved pieces: `res.at("i(D)", 10 µs)` on the half-wave rectifier 3232.9 → 553.75 A (`trbdf2` 553.748).

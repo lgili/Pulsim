@@ -1410,19 +1410,28 @@ finds the turn-ons of a `dt=1e-9` run, also when each part value is changed by o
 - Rows, memory and reading time. Such a run stores a row for every clamp ring, about 1e10
   rows per simulated second, and reaches the 2-million-row budget (at 165 us of the 200 us
   run). Readings after that point are right (clamp-diode loss over the last 30 us
-  1.0387e-3 W, as `dt=1e-9`), but reading that result takes more than 2.5 GB of memory and
-  about three times as long as before (27 s for 8.8 s, nine readings and a loss summary).
+  1.0387e-3 W, as `dt=1e-9`), but reading that result peaks at 2.4 GB (process size;
+  1.9 GB for five readings, 0.98 GB after the run; 2.7 GB for the readings before wave 65)
+  and takes 30 s for five readings (42 s before) plus 13 s for a loss summary.
   `dt_out=1e-9` gives the same trajectory in 201,000 rows.
 - A half-bridge LLC with two fast modes (the standing battery's, 0.5 ms) stores 599,000
   rows where it stored 77,000: the old rows missed real rings (the line between them read
   a 400 V node 24.6 V off), so the rows are the price of a stored waveform within
-  `output_rtol`. The run takes 12.5 s for 3.1 s, reading 12 probes 51 s for 0.33 s, and
-  the peak memory is 1438 MB for 189 MB. Pass `dt_out`, or a larger `output_rtol`, when
-  the rings do not matter.
+  `output_rtol`. The run takes 9–12 s for 3.1 s; reading 12 probes takes 15 s (48 s before
+  wave 65, 0.33 s at 77,000 rows): one exact pass over every row (about 6 s) and the
+  interval means (about 4 s) on the first reading, 0.3 s for each later one. A loss
+  summary takes its own pass (8 s). The memory in use peaks at 705 MB while reading (757 MB
+  before) for 197 MB after the run (malloc heap); the exact products kept for the readings
+  hold 129 MB. Pass `dt_out`, or a larger `output_rtol`, when the rings do not matter.
 - Of 23 circuits run at 1, 4 and 20 times their length, 5 runs still differ from the
   `dt=1e-9` run, as before: two DCM boosts at 4 and 20 times are refused ("D is
-  chattering"; they run with `dt=1e-9`), and a DCM flyback with coupling 0.9999 at 20
-  times finds a turn-on 6.3 ns late at 182.5 us.
+  chattering" at 55.6 us; they run with `dt=1e-9`), and a DCM flyback with coupling 0.9999
+  differs from 190 us on. The boosts' diode really conducts once per period of a 5 nH /
+  50 pF ring (3.14 ns): the `dt=1e-9` run takes 1416 such turn-ons between 50 and 60 us,
+  and the run without `dt` refuses after 32 commutations in 100 ns. The flyback's run
+  without `dt` (190 us) finds 2590 events where `dt=1e-9` finds 2760: around 182.5 us it
+  finds the rectifier's 24 ps turn-ons 12.57 ns apart where they come every 6.28 ns (it
+  misses every other one).
 
 - A break that only grazes its threshold (an overshoot of 5.7e-12 V on a ramp under a
   fast ring) is found 2.0 to 3.6 ns late at 3 of 17 run lengths; it changes no state.
