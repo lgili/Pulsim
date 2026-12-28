@@ -215,8 +215,11 @@ def test_event_records_name_their_units():
               on_impulse="record", discontinuity_restart=True)
     (rec,) = rr.reinit_records
     assert rec.kind == "capacitor_loop"
-    assert rec.units == {"t": "s", "dW": "J", "charges": "C", "areas": "V*s",
-                         "energies": "J", "lambda_": "C"}
+    # the record alone does not see its circuit: domain-bound members "?"
+    assert rec.units == {"t": "s", "dW": "?", "charges": "?", "areas": "?",
+                         "energies": "?", "lambda_": "?"}
+    assert rr.record_units(rec) == {"t": "s", "dW": "J", "charges": "C", "areas": "?",
+                                    "energies": "J", "lambda_": "C"}
 
 
 def test_scope_labels_axes_with_units():
@@ -436,6 +439,7 @@ def test_machine_phase_channels_have_units_as_res_reads_them(machine):
     with pytest.raises(ValueError, match="no power channel"):
         r.unit("Bload.power")   # res[...] refuses this one
 
+
 def test_unit_answers_are_cached_with_the_run_and_free_it():
     import gc
     import weakref
@@ -452,3 +456,35 @@ def test_unit_answers_are_cached_with_the_run_and_free_it():
     gc.collect()
     assert w() is None
 
+
+def _clutch():
+    """A DC machine's shaft coupled to a second inertia by an ideal switch
+    (a clutch): closing it joins two capacitors with different speeds."""
+    b = _dcm()
+    b.add_ideal_switch("S", "w", "w2")
+    b.add_capacitor("J2", "w2", "gnd", 1e-4, 0.0)
+    b.add_resistor("B2", "w2", "gnd", 1e3)
+    k = b.switch_index_of("S")
+
+    def gate(t):
+        m = p.SwitchStateMask(1)
+        m.set(k, t > 2e-4)
+        return m
+    return b, gate
+
+
+def test_a_clutch_record_never_reads_coulomb():
+    b, gate = _clutch()
+    r = _run(b, 4e-4, "pwl", dt=1e-6, switch_fn=gate, auto_regularize=False,
+             on_impulse="record", discontinuity_restart=True)
+    recs = [x for x in r.reinit_records if x.kind == "capacitor_loop"]
+    assert recs, [x.kind for x in r.reinit_records]
+    for rec in recs:
+        u = r.record_units(rec)
+        assert rec.devices == ["S"], rec.devices
+        # S joins w (rad/s) to w2 (behind the switch: V): no one unit, never C
+        assert u["charges"] == u["lambda_"] == u["dW"] == "?", u
+        assert "C" not in rec.units.values()
+    with pytest.raises(p.NetlistError, match='"S": pin to'):   # the far side cannot be declared
+        b.node("w2", "mechanical")
+        _run(b, 1e-5, "trbdf2", switch_fn=gate)

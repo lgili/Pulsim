@@ -970,6 +970,18 @@ class SimulationResult:
         name. An integral's unit is this unit times ``s``.
         """
         ...
+    def record_units(self, rec: ReinitRecord) -> dict[str, str]:
+        """
+        Units of a re-initialisation record of this run (``res.reinit_records``),
+        from the domains of its devices and nodes: a capacitor loop's
+        ``charges`` / ``lambda_`` are its devices' through unit times s (C;
+        N·m·s on a machine shaft), a cut set's ``lambda_`` and ``areas`` the
+        across unit times s (V*s; rad on a speed node), ``dW`` / ``energies``
+        J where the devices' power is W. ``"?"`` where the circuit does not
+        establish one unit (devices of two domains, a clutch whose far side
+        reads electrical).
+        """
+        ...
     @property
     def state_units(self) -> list[str]:
         """
@@ -3029,9 +3041,12 @@ class ReinitRecord:
     @property
     def units(self) -> dict[str, str]:
         """
-        Units of the members that hold a physical value (``projection_gap``
-        is the largest residual of mixed constraint rows: no one unit;
-        ``lambda_`` is a flux on a cut set, a charge on a capacitor loop).
+        Units of the members that hold a physical value. The record does not
+        see its circuit: ``charges``, ``areas``, ``dW``, ``energies`` and
+        ``lambda_`` (a flux on a cut set, a charge on a capacitor loop) read
+        ``"?"`` here, since on a machine shaft they are N·m·s, rad, ...;
+        ``res.record_units(rec)`` names them from the circuit's domains
+        (``projection_gap`` mixes constraint rows: no one unit).
         """
         ...
 class CommutationEvent:
