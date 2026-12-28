@@ -16,21 +16,6 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   at 1e5 / 100 uF took 0 of 128 and now takes 128. A step that jumps a diode's forward
   window is retaken to end inside it (`res._trbdf2_stats['n_hidden_windows']` counts
   them); such runs take 3 to 55 % more steps.
-- `trbdf2` (default integrator): the diode charge and loss read from a run
-  (`res.integral`, `device_loss_summary`, the in-loop `Recorder`) close the capacitor's
-  charge balance again where a diode's current changes faster than the step (a recharge
-  through the pair's 3 mOhm into a large C): a step where an ON diode's current misses the
-  line between its two stored rows by more than 1 % stores its own quadrature mean, as
-  esdirk43 does; at a turn-off the localisation retakes such a step instead of interpolating
-  between a trapezoidal trial and the step's own end. The
-  states were right; the stored rows were not the current the capacitor integrated.
-  Bridge, 100 V, 0.7 V, window 20..100 ms, charge against `dsed`, before -> now: 1 mF at
-  R 1e5 / 3e5 / 1e6 -0.59 / -1.76 / -6.3 % -> -0.25 / -0.40 / -0.50 %; 10 mF at 1e4
-  +10.6 % (a missed recharge) -> -0.005 %; 3 mF at 1e6 +3.2 % -> -1.06 % (the rows had
-  carried 52 % of the capacitor's charge once every recharge was taken; the -1.06 % is
-  v_C settling 87 uV below `dsed`'s, see `docs/known-limitations.md`). Loss moves with the
-  charge (within 0.1 % of it). Ordinary converters store such a mean on a few steps around
-  their commutations (buck 18 of 1219 rows, PFC 1664 of 51794).
 
 ### Changed (wave 65, exact engine readings on many rows)
 

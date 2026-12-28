@@ -4835,28 +4835,25 @@ inline SimulationResult run_transient_trbdf2(
         SwitchStateMask mode_start;
         SwitchStateMask mask_step;
         // Per mode: cl_on[d] = ON diode d closes a loop of capacitors, voltage sources and the
-        // mode's other ON switches (no inductor, no resistor): its current is a capacitor's
-        // charge or dump from the source, with the diode's own R as the loop's only damping.
-        // Recomputed only when the mode changes (cl_mask); cl_any: some diode does.
+        // mode's other ON switches (a dump: dump_holds). Recomputed only when the mode changes.
         SwitchStateMask cl_mask;
-        bool cl_valid = false, cl_any = false;
+        bool cl_valid = false;
         std::vector<char> cl_on;
-        auto cap_loop = [&](const SwitchStateMask& m) PULSIM_STEP_DRIVER -> bool {
-            if (cl_valid && cl_mask == m) return cl_any;
+        auto cap_loop = [&](const SwitchStateMask& m) PULSIM_STEP_DRIVER {
+            if (cl_valid && cl_mask == m) return;
             using SK = pwl::DevicePool::StoredKind;
             const Index gnd = graph.num_nodes();
             const auto& ents = diodes.entries();
             cl_on.assign(ents.size(), 0);
-            cl_any = false;
             std::vector<Index> uf(static_cast<Size>(gnd) + 1);
+            auto root = [&](Index a) {
+                a = a < 0 ? gnd : a;
+                while (uf[static_cast<Size>(a)] != a) a = uf[static_cast<Size>(a)];
+                return a;
+            };
             for (Size d = 0; d < ents.size(); ++d) {
                 if (!m.get(ents[d].switch_idx)) continue;
                 std::iota(uf.begin(), uf.end(), Index{0});
-                auto root = [&](Index a) {
-                    a = a < 0 ? gnd : a;
-                    while (uf[static_cast<Size>(a)] != a) a = uf[static_cast<Size>(a)];
-                    return a;
-                };
                 Size si = 0;
                 for (Index b = 0; b < graph.num_branches(); ++b) {
                     const auto& br = graph.branch(b);
@@ -4872,11 +4869,9 @@ inline SimulationResult run_transient_trbdf2(
                     if (join) uf[static_cast<Size>(root(br.from))] = root(br.to);
                 }
                 cl_on[d] = root(ents[d].from) == root(ents[d].to);
-                cl_any = cl_any || cl_on[d];
             }
             cl_mask = m;
             cl_valid = true;
-            return cl_any;
         };
         std::vector<const pwl::DependentStructure*> reinit_new;
         Real h_lo = Real{0};
@@ -5125,66 +5120,6 @@ inline SimulationResult run_transient_trbdf2(
             const Index w = ed_mean.size();
             ed_mean = (h * ed_mean - s * Eigen::Map<const Vector>(
                 result.states.data() + (nr - 1) * static_cast<Size>(w), w)) / (h - s);
-        };
-        // TR-BDF2: a step's mean on its own quadrature (TR-BDF2 b = (w, w, 1 - 2w) at (0, γh, h);
-        // a restart step SDIRK(2,2)'s (1 - gs, gs) at (gs h, h)), stored where an ON diode's
-        // current misses the chord of the step's two rows by more than 1 % of its largest
-        // reading: a light-load bridge's recharge (the pair's RC 9 us, steps of 15 us) read
-        // 0 and 0.055 A at the rows where the step carried 0.11 A at its stage, and the diode
-        // charge from the rows was 8.17e-6 C where the capacitor received 1.58e-5 C (dsed
-        // 1.60e-5 C). The quadrature is what the capacitors integrated (C dv = mean i_C h).
-        // Predicate: only a diode whose conduction closes a capacitor / source loop (cap_loop:
-        // a rectifier charging C with no inductor in the loop, its pulse as short as the
-        // diode's R times C), and there only where its current misses the chord by > 1 %.
-        // In a buck, boost, flyback or LLC the diode carries an inductor's current, smooth at
-        // the step's scale: storing means there moved 152 reference readings by ~1e-5, 51 of
-        // them away from dsed. Ordinary modes fail cap_loop's cached per-mode answer first.
-        auto tr_curved = [&](const Vector& x0, const Vector& xg,
-                             const Vector& x1) PULSIM_STEP_DRIVER -> bool {
-            if (!cap_loop(mask_step)) return false;
-            const Real wq = sdirk ? Real{0} : Real{0.5} / (Real{2} - gamma);
-            const Real wg = sdirk ? Real{1} - gs : wq;
-            const Real w1 = sdirk ? gs : Real{1} - Real{2} * wq;
-            for (Size d = 0; d < diodes.entries().size(); ++d) {
-                const auto& e = diodes.entries()[d];
-                if (!e.is_on || !cl_on[d]) continue;
-                const Real k = e.var >= 0 ? Real{1} : e.g_on;   // signal -> current
-                const Real s0 = e.law_voltage(x0, true) - e.V_f;
-                const Real sg = e.law_voltage(xg, true) - e.V_f;
-                const Real s1 = e.law_voltage(x1, true) - e.V_f;
-                // 1 % of the step's largest reading: at atol + rtol |i| the flyback, forward,
-                // boost and PFC references stored means on 5 .. 15000 steps and readings moved
-                // by up to 2.5e-4 (review); the bridge's misses are 5 .. 50 % of its current.
-                if (k * std::abs(wq * s0 + wg * sg + w1 * s1 - Real{0.5} * (s0 + s1))
-                    > opts.atol + Real{1e-2} * k * std::max({std::abs(s0), std::abs(sg),
-                                                             std::abs(s1)})) {
-                    return true;
-                }
-            }
-            return false;
-        };
-        auto tr_mean = [&](Real t0, Real h, const Vector& xg, const Vector& x1,
-                           Real& t_row) PULSIM_STEP_DRIVER -> bool {
-            const Real s_row = ed_row_sliver(t0, h, static_cast<Size>(x1.size()));
-            if (s_row < Real{0}) return false;
-            const Size nr = result.times.size();
-            const Size w = static_cast<Size>(x1.size());
-            if (sdirk) {
-                ed_mean = (Real{1} - gs) * xg + gs * x1;
-            } else {
-                const bool rl = !result.right_limit_index.empty()
-                    && result.right_limit_index.back() == nr - 1
-                    && result.right_limit_states.size() >= w;
-                const Real* x0 = rl ? result.right_limit_states.data()
-                                          + result.right_limit_states.size() - w
-                                    : result.states.data() + (nr - 1) * w;
-                const Real wq = Real{0.5} / (Real{2} - gamma);
-                ed_mean = wq * (Eigen::Map<const Vector>(x0, static_cast<Index>(w)) + xg)
-                          + (Real{1} - Real{2} * wq) * x1;
-            }
-            ed_mean_cut(s_row, h);
-            t_row = result.times[nr - 1];
-            return true;
         };
         std::vector<pwl::HistoryEntry> ed_hist;
         bool ed_land = false;   // the pending landing was an ESDIRK step
@@ -7057,7 +6992,8 @@ inline SimulationResult run_transient_trbdf2(
                     // switching elements (a dump): a full-bridge LLC's rectifier diode turns on
                     // in series with a winding (no dump), and holding it moved that run's output
                     // 102.360 -> 102.314 V, away from rtol 1e-6's 102.357 V.
-                    if (!cap_loop(mask_step) || !cl_on[d]) return false;
+                    cap_loop(mask_step);
+                    if (!cl_on[d]) return false;
                     // A signal falling through the step about linearly (s0 > sg > s1, at most half
                     // way from the chord to a drop completed by the stage) is the current's own
                     // zero: a light-load bridge pair's recharge ending at the source peak was held
@@ -7884,15 +7820,7 @@ inline SimulationResult run_transient_trbdf2(
                     // the diode charge lost; landed on the trapezoid, v_C 0.6 mV low).
                     // Retake shorter, where the two agree; at the floor, land on the
                     // trapezoidal end with a solve.
-                    // TR-BDF2 (any step: its B end is the step's own, the trials trapezoidal):
-                    // the same landing at a recharge's turn-off (1e6 / 3 mF / 60 Hz) put
-                    // 0.083 mV on v_C with both rows at ~0 A, the diode charge read from the
-                    // rows 94 % below the capacitor's. (Its step's quadrature as the landing's
-                    // mean read +43 %: the landing's state is mostly the trapezoidal trial's.)
-                    // Only a diode closing a capacitor / source loop there (cap_loop): on
-                    // every TR-BDF2 turn-off it cut llc_fb's steps 259021 -> 11858.
-                    const bool methods_gap = !b_moved && interp_floor
-                        && (kE ? sdirk : cap_loop(mask_step) && cl_on[cross_idx]);
+                    const bool methods_gap = kE && sdirk && !b_moved && interp_floor;
                     if (methods_gap && h > Real{64} * h_min) {
                         ++st.n_reject;
                         h = std::max(Real{0.5} * h, h_min);
@@ -8415,8 +8343,6 @@ inline SimulationResult run_transient_trbdf2(
                         ed_mean_cut(s_row, h);
                         ed_mean_t0 = result.times[nr - 1];
                     }
-                } else if (tr_curved(x, x_g, x_1)) [[unlikely]] {
-                    ed_mean_ok = tr_mean(t, h, x_g, x_1, ed_mean_t0);
                 }
                 x = x_1;
                 if (cm_on && !cm_u) [[unlikely]] island_cm(x, mask_step, hg);   // cm_u: at its solve
