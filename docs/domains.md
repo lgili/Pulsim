@@ -119,7 +119,10 @@ its unit: a node (`"out"` or `"v(out)"`: V, degC, rad/s, A on a magnetic
 node) or a device's state current (`"L1"` or `"i(L1)"`; a device without a
 state, such as a resistor, is refused: set its nodes). `through=` sets a
 node's current scale. `pulsim.suggest_nominals(builder)` proposes values
-with their reasons and applies nothing:
+with their reasons and applies nothing. They are static starting points:
+check each against the peak of a run before declaring it. A current that
+no static estimate bounds (a capacitor charged through a diode or switch)
+gets no suggestion:
 
 ```python
 for name, (value, _reason) in pulsim.suggest_nominals(b).items():

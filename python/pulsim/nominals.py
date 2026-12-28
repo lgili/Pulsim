@@ -11,15 +11,27 @@ The heuristic is deliberately plain, offline and visible:
   thermal / mechanical source in its own unit) in its network (the nodes
   joined by branches other than through ground), or a larger capacitor
   initial condition on it;
+- a node no across source reaches takes the largest current source of its
+  network times the network's summed resistance;
 - a state branch (an inductor / winding / source current) takes that
-  magnitude over the smallest resistance of its network, or the largest
-  current source there, whichever is larger.
+  magnitude over the SUMMED resistance of its network (a series bound: the
+  smallest one, an ESR or a source resistance, overstated currents 185x to
+  4000x), or the largest current source there, whichever is larger.
 
-A node or branch no source reaches gets no suggestion.
+A network with a diode or switch beside a capacitor gets no current
+suggestion: its peak is the charging current through the switched path,
+which no static estimate gives (a three-phase rectifier read 0.12 A for a
+4.8 kA peak). A node or branch no source reaches gets no suggestion.
+
+Suggestions are starting points: check them against a run (the peak of
+each trace) before declaring them.
 """
 from __future__ import annotations
 
 __all__ = ["suggest_nominals"]
+
+# device kinds whose conduction switches (a charging path no static estimate bounds)
+_SWITCHED = ("diode", "switch", "mosfet", "igbt", "thyristor", "triac", "bjt")
 
 
 def _across_magnitude(dev: dict) -> float:
@@ -59,7 +71,7 @@ def suggest_nominals(builder) -> "dict[str, tuple[float, str]]":
             pins = [q for q in g if q >= 0]
             for q in pins[1:]:
                 parent[find(q)] = find(pins[0])
-    v_max, r_min, i_max = {}, {}, {}
+    v_max, r_sum, i_max, switched, has_c = {}, {}, {}, set(), set()
     for d in devs:
         pins = [q for q in d["pins"][:2] if q >= 0]
         if not pins:
@@ -67,7 +79,11 @@ def suggest_nominals(builder) -> "dict[str, tuple[float, str]]":
         g = find(pins[0])
         v_max[g] = max(v_max.get(g, 0.0), _across_magnitude(d))
         if d["kind"] == "Resistor" and d["fields"].get("R", 0.0) > 0:
-            r_min[g] = min(r_min.get(g, float("inf")), d["fields"]["R"])
+            r_sum[g] = r_sum.get(g, 0.0) + d["fields"]["R"]
+        if any(w in d["kind"].lower() for w in _SWITCHED):
+            switched.add(g)
+        if d["kind"] == "Capacitor":
+            has_c.add(g)
         if "CurrentSource" in d["kind"]:
             i_max[g] = max(i_max.get(g, 0.0), _through_magnitude(d))
     ics = c.initial_conditions()
@@ -86,6 +102,9 @@ def suggest_nominals(builder) -> "dict[str, tuple[float, str]]":
             out[f"v({n})"] = (ic, f"initial condition {ic:g} {unit} on a capacitor at {n}")
         elif v > 0:
             out[f"v({n})"] = (v, f"largest source {v:g} {unit} in its network")
+        elif i_max.get(g, 0.0) > 0 and g in r_sum:
+            out[f"v({n})"] = (i_max[g] * r_sum[g], f"current source {i_max[g]:g} times the "
+                                                   f"summed resistance {r_sum[g]:g} of its network")
     states = set(builder.state_var_names())
     for d in devs:
         name = d["name"]
@@ -95,11 +114,13 @@ def suggest_nominals(builder) -> "dict[str, tuple[float, str]]":
         if not pins:
             continue
         g = find(pins[0])
-        by_r = v_max.get(g, 0.0) / r_min[g] if g in r_min else 0.0
+        if g in switched and g in has_c:
+            continue   # a capacitor charged through a switched path: no static estimate
+        by_r = v_max.get(g, 0.0) / r_sum[g] if g in r_sum else 0.0
         by_i = i_max.get(g, 0.0)
         if by_r >= by_i and by_r > 0:
-            out[f"i({name})"] = (by_r, f"source {v_max[g]:g} over the smallest resistance "
-                                       f"{r_min[g]:g} Ohm in its network")
+            out[f"i({name})"] = (by_r, f"source {v_max[g]:g} over the summed resistance "
+                                       f"{r_sum[g]:g} Ohm of its network")
         elif by_i > 0:
             out[f"i({name})"] = (by_i, f"largest current source {by_i:g} in its network")
     return out

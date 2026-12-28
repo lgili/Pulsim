@@ -171,12 +171,13 @@ def test_suggest_nominals_proposes_and_applies_nothing():
     b = _rl()
     s = p.suggest_nominals(b)
     assert s["v(out)"][0] == s["v(in)"][0] == 400.0
-    assert s["i(L1)"][0] == pytest.approx(400.0 / 2.0) and "2 Ohm" in s["i(L1)"][1]
-    assert s["i(V)"][0] == pytest.approx(200.0)
+    # summed resistance (the series bound): 400 / (2 + 10), the steady current
+    assert s["i(L1)"][0] == pytest.approx(400.0 / 12.0) and "12 Ohm" in s["i(L1)"][1]
+    assert s["i(V)"][0] == pytest.approx(400.0 / 12.0)
     assert b.nominal_of("out") is None   # nothing applied
     for k, (v, _) in s.items():
         b.set_nominal(k, v)
-    assert b.nominal_of("L1") == pytest.approx(200.0)
+    assert b.nominal_of("L1") == pytest.approx(400.0 / 12.0)
     # an initial condition above every source wins; a node no source reaches has none
     b2 = p.CircuitBuilder()
     b2.add_capacitor("C", "c", "gnd", 1e-6, 50.0)
@@ -203,4 +204,32 @@ def test_suggest_nominals_keeps_domains_and_reads_every_current_source():
     b2.add_sine_current_source("Is", "a", "gnd", 0.0, 3.0, 50.0, 0.0)
     b2.add_resistor("R", "a", "b", 2.0)
     b2.add_inductor("L", "b", "gnd", 1e-3)
-    assert p.suggest_nominals(b2) == {"i(L)": (3.0, "largest current source 3 in its network")}
+    assert p.suggest_nominals(b2) == {
+        "i(L)": (3.0, "largest current source 3 in its network"),
+        # a node fed only by a current source: I x the summed resistance
+        **{f"v({n})": (6.0, "current source 3 times the summed resistance 2 of its network")
+           for n in ("a", "b")}}
+
+
+def test_suggest_nominals_gives_no_current_where_no_static_estimate_exists():
+    """Review of 6844e6f66: a rectifier's source currents were suggested at
+    V / R_load (0.12 A against a 4.8 kA charging peak) and an ESR-limited
+    one at V / ESR (185x to 4000x high). A capacitor charged through a
+    diode has no static estimate: no suggestion; an ESR is summed with the
+    load, not taken alone."""
+    b = p.CircuitBuilder()
+    b.add_sine_voltage_source("Va", "a", "gnd", 0.0, 24.0, 50.0, 0.0)
+    b.add_inductor("La", "a", "x", 1e-5)
+    b.add_diode("D", "x", "dc", 1e3, 1e-9, form="conductance")
+    b.add_capacitor("C", "dc", "gnd", 1e-3)
+    b.add_resistor("Rl", "dc", "gnd", 200.0)
+    s = p.suggest_nominals(b)
+    assert "i(La)" not in s and "i(Va)" not in s, s
+    assert s["v(dc)"][0] == 24.0   # voltages still suggested
+    e = p.CircuitBuilder()
+    e.add_voltage_source("V", "in", "gnd", 35.0)
+    e.add_inductor("L", "in", "o", 1e-4)
+    e.add_resistor("Resr", "o", "m", 0.02)
+    e.add_capacitor("C", "m", "gnd", 1e-4)
+    e.add_resistor("R", "o", "gnd", 5.0)
+    assert p.suggest_nominals(e)["i(L)"][0] == pytest.approx(35.0 / 5.02)
