@@ -4834,6 +4834,50 @@ inline SimulationResult run_transient_trbdf2(
         SwitchStateMask sw_now;
         SwitchStateMask mode_start;
         SwitchStateMask mask_step;
+        // Per mode: cl_on[d] = ON diode d closes a loop of capacitors, voltage sources and the
+        // mode's other ON switches (no inductor, no resistor): its current is a capacitor's
+        // charge or dump from the source, with the diode's own R as the loop's only damping.
+        // Recomputed only when the mode changes (cl_mask); cl_any: some diode does.
+        SwitchStateMask cl_mask;
+        bool cl_valid = false, cl_any = false;
+        std::vector<char> cl_on;
+        auto cap_loop = [&](const SwitchStateMask& m) PULSIM_STEP_DRIVER -> bool {
+            if (cl_valid && cl_mask == m) return cl_any;
+            using SK = pwl::DevicePool::StoredKind;
+            const Index gnd = graph.num_nodes();
+            const auto& ents = diodes.entries();
+            cl_on.assign(ents.size(), 0);
+            cl_any = false;
+            std::vector<Index> uf(static_cast<Size>(gnd) + 1);
+            for (Size d = 0; d < ents.size(); ++d) {
+                if (!m.get(ents[d].switch_idx)) continue;
+                std::iota(uf.begin(), uf.end(), Index{0});
+                auto root = [&](Index a) {
+                    a = a < 0 ? gnd : a;
+                    while (uf[static_cast<Size>(a)] != a) a = uf[static_cast<Size>(a)];
+                    return a;
+                };
+                Size si = 0;
+                for (Index b = 0; b < graph.num_branches(); ++b) {
+                    const auto& br = graph.branch(b);
+                    bool join = false;
+                    if (br.kind == topology::BranchKind::Switch) {
+                        join = m.get(si++) && b != ents[d].branch_id;
+                    } else if (pool.is_registered(b)) {
+                        const SK k = pool.kind_of(b);
+                        join = k == SK::Capacitor || k == SK::VoltageSource
+                            || k == SK::PWMVoltageSource || k == SK::SineVoltageSource
+                            || k == SK::PulseVoltageSource;
+                    }
+                    if (join) uf[static_cast<Size>(root(br.from))] = root(br.to);
+                }
+                cl_on[d] = root(ents[d].from) == root(ents[d].to);
+                cl_any = cl_any || cl_on[d];
+            }
+            cl_mask = m;
+            cl_valid = true;
+            return cl_any;
+        };
         std::vector<const pwl::DependentStructure*> reinit_new;
         Real h_lo = Real{0};
         // A Newton failure at h_lo retakes the step shorter: the floor holds
@@ -5089,13 +5133,21 @@ inline SimulationResult run_transient_trbdf2(
         // 0 and 0.055 A at the rows where the step carried 0.11 A at its stage, and the diode
         // charge from the rows was 8.17e-6 C where the capacitor received 1.58e-5 C (dsed
         // 1.60e-5 C). The quadrature is what the capacitors integrated (C dv = mean i_C h).
+        // Predicate: only a diode whose conduction closes a capacitor / source loop (cap_loop:
+        // a rectifier charging C with no inductor in the loop, its pulse as short as the
+        // diode's R times C), and there only where its current misses the chord by > 1 %.
+        // In a buck, boost, flyback or LLC the diode carries an inductor's current, smooth at
+        // the step's scale: storing means there moved 152 reference readings by ~1e-5, 51 of
+        // them away from dsed. Ordinary modes fail cap_loop's cached per-mode answer first.
         auto tr_curved = [&](const Vector& x0, const Vector& xg,
                              const Vector& x1) PULSIM_STEP_DRIVER -> bool {
+            if (!cap_loop(mask_step)) return false;
             const Real wq = sdirk ? Real{0} : Real{0.5} / (Real{2} - gamma);
             const Real wg = sdirk ? Real{1} - gs : wq;
             const Real w1 = sdirk ? gs : Real{1} - Real{2} * wq;
-            for (const auto& e : diodes.entries()) {
-                if (!e.is_on) continue;
+            for (Size d = 0; d < diodes.entries().size(); ++d) {
+                const auto& e = diodes.entries()[d];
+                if (!e.is_on || !cl_on[d]) continue;
                 const Real k = e.var >= 0 ? Real{1} : e.g_on;   // signal -> current
                 const Real s0 = e.law_voltage(x0, true) - e.V_f;
                 const Real sg = e.law_voltage(xg, true) - e.V_f;
@@ -7005,32 +7057,7 @@ inline SimulationResult run_transient_trbdf2(
                     // switching elements (a dump): a full-bridge LLC's rectifier diode turns on
                     // in series with a winding (no dump), and holding it moved that run's output
                     // 102.360 -> 102.314 V, away from rtol 1e-6's 102.357 V.
-                    {
-                        using SK = pwl::DevicePool::StoredKind;
-                        const Index gnd = graph.num_nodes();
-                        std::vector<Index> uf(static_cast<Size>(gnd) + 1);
-                        std::iota(uf.begin(), uf.end(), Index{0});
-                        auto root = [&](Index a) {
-                            a = a < 0 ? gnd : a;
-                            while (uf[static_cast<Size>(a)] != a) a = uf[static_cast<Size>(a)];
-                            return a;
-                        };
-                        Size si = 0;
-                        for (Index b = 0; b < graph.num_branches(); ++b) {
-                            const auto& br = graph.branch(b);
-                            bool join = false;
-                            if (br.kind == topology::BranchKind::Switch) {
-                                join = mask_step.get(si++) && b != e.branch_id;
-                            } else if (pool.is_registered(b)) {
-                                const SK k = pool.kind_of(b);
-                                join = k == SK::Capacitor || k == SK::VoltageSource
-                                    || k == SK::PWMVoltageSource || k == SK::SineVoltageSource
-                                    || k == SK::PulseVoltageSource;
-                            }
-                            if (join) uf[static_cast<Size>(root(br.from))] = root(br.to);
-                        }
-                        if (root(e.from) != root(e.to)) return false;
-                    }
+                    if (!cap_loop(mask_step) || !cl_on[d]) return false;
                     // A signal falling through the step about linearly (s0 > sg > s1, at most half
                     // way from the chord to a drop completed by the stage) is the current's own
                     // zero: a light-load bridge pair's recharge ending at the source peak was held
@@ -7193,7 +7220,12 @@ inline SimulationResult run_transient_trbdf2(
                     // retake there moved an active-clamp forward's D_fw duty away from dsed and broke
                     // the bridge's charge balance by 17 % on one ulp draw)
                     if (const Real g = h_pt / h; !(kE && crossed) && !diodes.entries()[d].is_on
-                        && s0 < Real{0} && s1 < Real{0} && g > Real{0} && g < Real{1}) {
+                        && s0 < Real{0} && s1 < Real{0} && g > Real{0} && g < Real{1}
+                        // necessary for a forward peak, no division: the parabola rises above
+                        // its chord by at most (sg's excess) / (4 g (1 - g)), and the chord stays
+                        // below max(s0, s1); ordinary OFF diodes fail it here
+                        && (sg - s0) - g * (s1 - s0)
+                               > Real{4} * g * (Real{1} - g) * std::min(-s0, -s1)) {
                         const Real qa = ((sg - s0) - g * (s1 - s0)) / (g * (g - Real{1}));
                         const Real qb = (s1 - s0) - qa;
                         const Real th = -qb / (Real{2} * qa);
@@ -7857,7 +7889,10 @@ inline SimulationResult run_transient_trbdf2(
                     // 0.083 mV on v_C with both rows at ~0 A, the diode charge read from the
                     // rows 94 % below the capacitor's. (Its step's quadrature as the landing's
                     // mean read +43 %: the landing's state is mostly the trapezoidal trial's.)
-                    const bool methods_gap = (sdirk || !kE) && !b_moved && interp_floor;
+                    // Only a diode closing a capacitor / source loop there (cap_loop): on
+                    // every TR-BDF2 turn-off it cut llc_fb's steps 259021 -> 11858.
+                    const bool methods_gap = !b_moved && interp_floor
+                        && (kE ? sdirk : cap_loop(mask_step) && cl_on[cross_idx]);
                     if (methods_gap && h > Real{64} * h_min) {
                         ++st.n_reject;
                         h = std::max(Real{0.5} * h, h_min);

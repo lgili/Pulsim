@@ -203,6 +203,32 @@ def test_trbdf2_light_load_diode_charge_is_the_capacitors(R, C):
         assert abs(P - P_ref) <= 1e-2 * P_ref
 
 
+def test_trbdf2_step_means_only_where_the_diode_closes_a_capacitor_loop():
+    """The step mean is stored only for an ON diode whose conduction closes a loop of
+    capacitors, sources and ON switches (no inductor): a buck's, boost's or LLC's diode
+    carries an inductor's current, and storing means there moved 152 reference readings by
+    ~1e-5 (51 away from dsed). The same bridge with 10 uH in its source line stores none;
+    without it the recharges store some (a real miss reads 0 here)."""
+    def means(L):
+        b = _bridge(1e6)
+        if L:
+            b = p.CircuitBuilder()
+            b.add_sine_voltage_source("Vs", "s", "gnd", 0.0, 100.0, 50.0, 0.0)
+            b.add_inductor("Ls", "s", "a", L)
+            b.add_resistor("Ra", "a", "gnd", 1e4)   # node a: no capacitance
+            for n, a, c in (("D1", "a", "p"), ("D3", "gnd", "p"), ("D2", "n", "a"),
+                            ("D4", "n", "gnd")):
+                b.add_diode(n, a, c, 1e3, 1e-9, 0.0, 0.7, form="conductance")
+            b.add_capacitor("C", "p", "n", 1e-3)
+            b.add_resistor("R", "p", "n", 1e6)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            r = p.simulate(b, t_end=0.1, engine="trbdf2")
+        return len(r.interval_means["t0"])
+    assert means(0.0) > 0
+    assert means(10e-6) == 0
+
+
 @pytest.mark.parametrize("R,C", [(1e5, 1e-3), (3e5, 1e-3), (1e6, 1e-3), (1e4, 1e-2)])
 def test_trbdf2_jumped_forward_window_is_retaken(R, C):
     """trbdf2 (default integrator) at light load: a 100 us step jumped the pair's forward
