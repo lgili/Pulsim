@@ -2023,8 +2023,14 @@ private:
             }
             // (also a start inside B that the ladder reads on the event side: under a few-ulp
             // change of the part values the graze's root lands there instead, 35 of 61 seeds)
-            if (dio && just_fired && halve_budget != 256 && ga != Real{0}
-                && static_cast<Real>(s) * ga < Real{0} && ta0 == t0) {
+            // (and a start significantly past the threshold that did not fire: a mode decided
+            // by look-ahead, as at the run's start. Forward converter, k = 0.99999, snubbed: D1
+            // starts ON at -2.1e-12 V (B = 1.1e-13 V, the OFF diodes' leakage) and conducts a
+            // 1.28 ns ring half-wave inside the first 3.9 ns interval; its turn-off was lost
+            // and D1 stayed ON at -0.10 A until the law check refused the run)
+            if (dio && halve_budget != 256 && ga != Real{0}
+                && static_cast<Real>(s) * ga < Real{0} && ta0 == t0
+                && (just_fired || std::abs(ga) > bound_at(t0, x0))) {
                 // A re-start past the threshold where this predicate just fired and the decision
                 // kept the mode (a graze: g dips ~1e-8 V under it for ~0.5 ps; the root is the
                 // dip's entry, g = -9.9e-13 here): g comes back to the admissible side within the
