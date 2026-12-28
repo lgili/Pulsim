@@ -366,7 +366,9 @@ how far off that inference can be. ρ is therefore taken, in order, from:
   is driven by a VCCS from a PWM source (a loss port's electrical side does not scale).
   pwl runs at dt 1e-6 / 1e-5 / 1e-7 (its invariance does not depend on dt). Counts pass
   within max(5 %, 2). A "forbids" warning at a level is a failure.
-- Measured on today's build (63 of 120 cells fail, pinned as `xfail(strict=False)`):
+- Measured on today's build (63 of 120 cells fail, pinned as `xfail(strict=False)`; a 64th,
+  thermal RC on trbdf2 at kz = 1e6 / kv = 1e4, takes 0 or 52 rejects by round-off on the fuzz
+  seeds and is pinned too):
   refusals at kz = 1e6 on the bridge, all four engines; trbdf2 halfwave 1081..2647 steps
   and 46..188 rejects (base 2045 / 112); esdirk43 20..140 rejects (base 62); dsed rows
   10 062..10 422 (halfwave), 3 900..9 898 (bridge), 441 vs 2 668 (thermal RC at

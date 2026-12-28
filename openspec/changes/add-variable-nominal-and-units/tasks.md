@@ -67,7 +67,7 @@ Tick a task only when its whole text holds with a test.
   failing cells enter as `xfail(strict=False)` with their measured values (the kz = 1e6 bridge
   refusals on three engines; the trbdf2 kv = 1e-6 loss +2.1e-3; the count spread; the pwl
   10 MV warning). Add the undeclared-path control.
-  As built (§5.1 "Phase 2 decisions"): 120 cells, 63 pinned; the bridge refuses on all four
+  As built (§5.1 "Phase 2 decisions"): 120 cells, 63 pinned (+1 round-off decided); the bridge refuses on all four
   engines; the µV loss shift is inside the §4 band (the cell fails on counts); the 10 MV
   warning does not appear at the battery's kv = 1e4; no nA flyback (phase 3's clamp test).
 - [ ] 2.5 Copy the battery's circuits into `pulsim_wt/tools/battery`.
