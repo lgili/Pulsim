@@ -192,16 +192,32 @@ def result_record_units(self, rec) -> "dict[str, str]":
     N·m·s on a machine shaft), a cut set's ``lambda_`` and ``areas`` the
     across unit times s (V*s; rad on a speed node); ``dW`` / ``energies``
     are J. ``"?"`` where the circuit does not establish one unit (devices
-    of two domains, a clutch whose far side reads electrical)."""
+    of two domains, a clutch whose far side reads electrical).
+    :class:`NetlistError` for a record whose devices or nodes this run's
+    circuit does not hold (another run's record)."""
     out = _reinit_units(rec)
     builder = _builder_of(self)
     bu = _pulsim.branch_units(builder)
-    pairs = []
+    pairs, foreign = [], []
     for name in rec.devices:
+        if not name:   # an internal (unnamed) branch: no unit to name, nothing to check
+            pairs.append(_NO_PAIR)
+            continue
         try:
             pairs.append(bu[builder.branch_id_of(name)])
-        except (LookupError, ValueError):   # a name the circuit does not hold: no unit
-            pairs.append((UNKNOWN, UNKNOWN))
+        except (LookupError, ValueError):   # a name the circuit does not hold
+            foreign.append(name)
+    for n in rec.area_nodes:
+        try:
+            builder.node_id_of(n)
+        except (LookupError, ValueError):
+            foreign.append(n)
+    if foreign:
+        from .errors import netlist_error
+        raise netlist_error(
+            f"res.record_units(rec): the record names {foreign}, which this result's "
+            "circuit does not hold; pass a record of this run (res.reinit_records)",
+            device=foreign[0])
     if pairs:
         through = _one(t for _, t in pairs)
         across = _one(a for a, _ in pairs)

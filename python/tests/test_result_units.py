@@ -392,6 +392,8 @@ def test_every_reference_loss_key_has_a_sound_unit(cfg):
         except Exception:   # a reference this engine refuses: nothing to read
             continue
         ran += 1
+        for rec in res.reinit_records:   # its own records are never refused as foreign
+            res.record_units(rec)
         for e in summary:
             kinds.add(e.get("kind"))
             num = {k for k, v in e.items() if isinstance(v, (int, float))
@@ -528,3 +530,19 @@ def test_loss_unit_cache_keys_on_which_values_are_numbers(order, monkeypatch):
         numeric = {k for k in ("P_avg", "E_total") if e[k] is not None}
         assert set(e["units"]) == numeric, e
         assert all(e["units"][k] == {"P_avg": "W", "E_total": "J"}[k] for k in numeric)
+
+
+def test_record_units_refuses_a_record_of_another_circuit():
+    """A record from another run's circuit was answered by device name only
+    (or raised an unknown-node NetlistError): it is refused, naming what
+    this circuit does not hold."""
+    b, gate = _clutch()
+    r = _run(b, 4e-4, "pwl", dt=1e-6, switch_fn=gate, auto_regularize=False,
+             on_impulse="record", discontinuity_restart=True)
+    (rec, *_) = [x for x in r.reinit_records if x.kind == "capacitor_loop"]
+    assert r.record_units(rec)["dW"] == "J"   # its own run reads it
+    other = _run(_thermal(), 1e-4, "pwl")
+    with pytest.raises(p.NetlistError, match=r"names \['S'\], which this result's circuit "
+                                             r"does not hold") as ei:
+        other.record_units(rec)
+    assert ei.value.device == "S"

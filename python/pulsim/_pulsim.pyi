@@ -979,6 +979,8 @@ class SimulationResult:
         across unit times s (V*s; rad on a speed node); ``dW`` / ``energies``
         are J. ``"?"`` where the circuit does not establish one unit (devices
         of two domains, a clutch whose far side reads electrical).
+        :class:`NetlistError` for a record whose devices or nodes this run's
+        circuit does not hold (another run's record).
         """
         ...
     @property
