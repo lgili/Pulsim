@@ -502,7 +502,9 @@ def test_a_clutch_record_never_reads_coulomb():
         assert rec.devices == ["S"], rec.devices
         # S joins w (rad/s) to w2 (behind the switch: V): no one unit, never C
         assert u["charges"] == u["lambda_"] == "?", u
-        assert u["dW"] == u["energies"] == rec.units["dW"] == "J", u   # energy: J anywhere
+        # S's own unit is "?": the circuit does not establish the energy's unit either
+        assert u["dW"] == u["energies"] == "?", u
+        assert rec.units["dW"] == "J"   # the bare record cannot see the domain
         assert "C" not in rec.units.values()
     with pytest.raises(p.NetlistError, match='"S": pin to'):   # the far side cannot be declared
         b.node("w2", "mechanical")
@@ -540,7 +542,7 @@ def test_record_units_refuses_a_record_of_another_circuit():
     r = _run(b, 4e-4, "pwl", dt=1e-6, switch_fn=gate, auto_regularize=False,
              on_impulse="record", discontinuity_restart=True)
     (rec, *_) = [x for x in r.reinit_records if x.kind == "capacitor_loop"]
-    assert r.record_units(rec)["dW"] == "J"   # its own run reads it
+    assert r.record_units(rec)["dW"] == "?"   # its own run reads it (S: no one unit)
     other = _run(_thermal(), 1e-4, "pwl")
     with pytest.raises(p.NetlistError, match=r"names \['S'\], which this result's circuit "
                                              r"does not hold") as ei:
@@ -580,3 +582,26 @@ def test_a_thermal_impulse_energy_reads_degc_joule():
     u = r.record_units(rec)
     assert u["dW"] == u["energies"] == "degC*J", u
     assert "thermal" in type(rec).units.__doc__
+
+
+@pytest.mark.parametrize("devices, unit", [
+    (["Cj"], "degC*J"), (["Cj", "Rjc"], "degC*J"), (["Vp"], "J"),
+    (["Cj", "Vp"], "?"),   # a thermal and an electrical device: no one unit (read degC*J)
+])
+def test_record_energy_unit_needs_one_domain(devices, unit):
+    """Review of 6844e6f66: dW / energies read J only when every device's
+    impulse energy is in joules, degC*J only when all are thermal; a mix of
+    domains (or a device of unknown unit, the clutch above) reads "?"."""
+    import types
+    b = p.CircuitBuilder()   # the battery's thermal RC: heat from Vp's VCCS into degC nodes
+    b.add_voltage_source("Ta", "ta", "gnd", 25.0)
+    b.add_pwm_voltage_source("Vp", "x", "gnd", 10.0, 0.0, 1e3, 0.5)
+    b.add_vccs("P", "x", "gnd", "gnd", "tj", 1.0)
+    b.add_resistor("Rjc", "tj", "ta", 0.5)
+    b.add_capacitor("Cj", "tj", "ta", 1e-3)
+    for n in ("tj", "ta"):
+        b.node(n, "thermal")
+    r = _run(b, 1e-4, "pwl", dt=1e-6)
+    rec = types.SimpleNamespace(kind="start_projection", devices=devices, area_nodes=[])
+    u = r.record_units(rec)
+    assert u["dW"] == u["energies"] == unit, u

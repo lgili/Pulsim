@@ -206,11 +206,11 @@ def result_record_units(self, rec) -> "dict[str, str]":
         # dsed names a constraint row "node b" (a node row) or "C1, C2" (its devices)
         if label.startswith("node "):
             nodes_named.append(label[5:])
-            pairs.append(_NO_PAIR)
+            pairs.append(None)
             continue
         for name in label.split(", "):
             if not name:   # an internal (unnamed) branch: no unit to name, nothing to check
-                pairs.append(_NO_PAIR)
+                pairs.append(None)
                 continue
             try:
                 pairs.append(bu[builder.branch_id_of(name)])
@@ -227,13 +227,16 @@ def result_record_units(self, rec) -> "dict[str, str]":
             f"res.record_units(rec): the record names {foreign}, which this result's "
             "circuit does not hold; pass a record of this run (res.reinit_records)",
             device=foreign[0])
-    # dW / energies: J where every known device power is W; a thermal
-    # network's "energy" is degC*J (its power is degC*W); two kinds: "?"
-    energies = {f"{a}*J" if t == "W" else f"{a}*{t}*s" for a, t in pairs
-                if UNKNOWN not in (a, t) and (a, t) not in _POWER}
+    # dW / energies: J only when every device's power is W (V*A, rad/s*N*m);
+    # a thermal network's "energy" is degC*J (its power is degC*W); a mix of
+    # domains or a device of unknown unit: "?"
+    energies = {UNKNOWN if UNKNOWN in (a, t) else "J" if (a, t) in _POWER
+                else f"{a}*J" if t == "W" else f"{a}*{t}*s"
+                for a, t in filter(None, pairs)}
     if energies:
         out["dW"] = out["energies"] = _one(energies)
     if pairs:
+        pairs = [pr or _NO_PAIR for pr in pairs]   # a row that is not a device: no one unit
         through = _one(t for _, t in pairs)
         across = _one(a for a, _ in pairs)
         out["charges"] = _times_s(through)
