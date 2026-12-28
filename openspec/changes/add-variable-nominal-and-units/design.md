@@ -373,11 +373,22 @@ how far off that inference can be. ρ is therefore taken, in order, from:
   and 46..188 rejects (base 2045 / 112); esdirk43 20..140 rejects (base 62); dsed rows
   10 062..10 422 (halfwave), 3 900..9 898 (bridge), 441 vs 2 668 (thermal RC at
   kv = 1e-6); per-unit value drift: pwl up to 5.6e-4, trbdf2 2.0e-5, esdirk43 1.1e-3, all
-  on the level-1 MOSFET buck (Newton tolerances, phase 5); trbdf2 / esdirk43 warn
+  on the level-1 MOSFET buck; trbdf2 / esdirk43 warn
   "held diode ... forbids" on the bridge at kz = 1e-3 and kv = 1e4. The halfwave µV loss
   shift (+1.4e-4 absolute on trbdf2) is inside the §4 band (2x its 1.0e-4 distance to dsed),
   so that cell fails on its counts only. The pwl 10 MV warning of §3.1 does not appear at
   the battery's kv = 1e4.
+- Correction (N4, review of 6844e6f66): the pwl buck drift is NOT Newton (with
+  `tol_newton_dx=1e-13` it grows, +3.4e-4 -> +6.0e-4). Measured at kz = 1, kv = 1 vs 1e4
+  (`.scratch/n4/buck4-6.py`): same time grid, same switch rows, every stored state and the
+  `p(D)` samples equal per unit to 1e-9, and the plain trapezoid of `p(D)` equal
+  (0.3034919485 both); the drift is in the reading. `res.avg` / the loss summary read the
+  stored right limits, and the run stores 100 of them at kv = 1 but 94 at kv = 1e4: the
+  gate-edge right limits at t = 160, 420, 620, 720, 940, 960 us (the MOSFET turn-on, V(sw)
+  -0.70 -> 7.87 V per unit) are not taken at kv = 1e4. Whether a right limit is taken is
+  decided by a band that does not scale with the voltage level, so the cell belongs to
+  phase 6.3 (restart floors R1-R7, right-limit tests E18-E22), not phase 5. The exact line
+  that decides it is not located yet (phase 6.3's first item).
 
 ### 5.2 Where the scale vector lives
 

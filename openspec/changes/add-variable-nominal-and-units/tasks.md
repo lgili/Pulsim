@@ -155,7 +155,8 @@ Tick a task only when its whole text holds with a test.
   band through g. Update all call sites (E17, E23).
 - [ ] 6.2 Per-port `CircuitScale` (E5–E8, E10–E16, E30–E35). The 1 V / 1e-12 A floors become
   ν_v / ν_i.
-- [ ] 6.3 pwl restart floors R1–R7 and right-limit tests E18–E22. Convert the trbdf2 bracket
+- [ ] 6.3 First locate the band that skips 6 of the battery buck's 100 gate-edge right limits at
+  kv = 1e4 (its pwl P_D +3.4e-4: design §5.1 "Correction (N4)"). pwl restart floors R1–R7 and right-limit tests E18–E22. Convert the trbdf2 bracket
   tolerances E24–E29 and the consistent restart N13–N17.
 - [ ] 6.4 dsed significance and law bands D4–D11, and the Illinois value stop E36.
 - [ ] 6.5 Trace the pwl 10 MV "held in a state its commutation rule forbids" warning to its
