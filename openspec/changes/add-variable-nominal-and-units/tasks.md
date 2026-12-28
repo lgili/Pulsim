@@ -18,7 +18,9 @@ Tick a task only when its whole text holds with a test.
 - [x] 1.2 Add a `"units"` map to `device_loss_summary` entries, through the new module
   `pulsim/_units.py`. Check the summary's bytecode against its ratchet, and wire through an
   existing helper if needed. No ratchet on the summary exists in the tests; measured on the
-  2-switch buck (trbdf2, 4 entries): 10 064 -> 11 571 opcodes per call (one call at the end);
+  2-switch buck (trbdf2, 4 entries): 10 064 -> 11 969 opcodes per call (one call at the end);
+  a device in a thermal / mechanical network takes that domain's units (a thermal resistor's
+  `i_rms` W, `P_avg` degC*W);
   `simulate()`'s ratchet is unchanged (the summary does not run in it).
 - [x] 1.3 Add a `unit` field to the members of `commutation_events` / `reinit_records`. Make
   the scope and the AI-guide line read `res.unit`, swapping a line in the guide so it stays

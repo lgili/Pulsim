@@ -50,7 +50,7 @@ from .loss_tables import (
     resolve_tj as _resolve_tj,
 )
 from . import _diode_state, _probes, _refusal
-from ._units import loss_units as _loss_units
+from ._units import add_loss_units as _add_loss_units
 from . import _result_views as _views
 from ._result_views import time_weighted_rms as _time_weighted_rms
 from . import magnetic as _magnetic
@@ -3358,6 +3358,5 @@ def device_loss_summary(
         for entry in summary:
             entry["t_window_start"] = float(win.a)
             entry["t_window_end"] = float(win.b)
-    for entry in summary:
-        entry["units"] = _loss_units(entry)
+    _add_loss_units(summary, builder)
     return summary

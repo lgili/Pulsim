@@ -104,6 +104,12 @@ def test_thermal_units_and_a_cross_domain_difference_refused():
             r.unit("v(tj,out)")
         su = r.state_units
         assert su[b.node_id_of("tj")] == "degC" and su[b.node_id_of("out")] == "V", cfg
+        assert (r.unit("V(tj)"), r.unit("V(out)"), r.unit("Is(Vx)"), r.unit("Is(Ta)")) == (
+            "degC", "V", "A", "W"), cfg
+        loss = {e["name"]: e["units"] for e in p.device_loss_summary(b, r)}
+        assert (loss["Rjc"]["i_rms"], loss["Rjc"]["P_avg"], loss["Rjc"]["R_ohms"]) == (
+            "W", "degC*W", "degC/W"), cfg
+        assert (loss["Rx"]["i_rms"], loss["Rx"]["P_avg"]) == ("A", "W"), cfg
 
 
 def test_pmsm_speed_angle_and_shaft_torque():

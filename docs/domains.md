@@ -72,7 +72,7 @@ floating thermal network (no path to ambient) reads
 
 | Probe | Unit |
 |---|---|
-| `v(node)`, `v(a,b)`, a bare node name | the node's across unit: `V`, `degC`, `rad/s`, `rad`, `A` (magnetic MMF) |
+| `v(node)`, `v(a,b)`, a bare node name, a state name (`"V(out)"`) | the node's across unit: `V`, `degC`, `rad/s`, `rad`, `A` (magnetic MMF) |
 | `i(dev)`, `i(dev.to)`, a bare device name | its domain's through unit: `A`, `W` (heat flow), `N·m`, `V` (magnetic flux rate) |
 | `p(dev)`, `dev.power` | `W` |
 | `sw.on` | `1` |
@@ -83,6 +83,7 @@ them: products of units are not computed. An integral's unit is the unit
 times `s`. `res.state_units` lists one unit per column of `res.states`;
 `pulsim.scope` labels its axes from it. `device_loss_summary` entries carry
 a `units` map (`W`, `J`, `A`, `C`, `V`, `s`, `Hz`, `T`, `Ohm`, `1` for counts
-and fractions), and `commutation_events` / `reinit_records` members a
+and fractions; a resistor in a thermal network reads `W` for its "current" and
+`degC*W` for its "power"), and `commutation_events` / `reinit_records` members a
 `units` map (a reinit record's `lambda_` is `V*s` on a cut set, `C` on a
 capacitor loop). Reading a unit changes no number.
