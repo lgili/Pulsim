@@ -505,3 +505,26 @@ def test_a_clutch_record_never_reads_coulomb():
     with pytest.raises(p.NetlistError, match='"S": pin to'):   # the far side cannot be declared
         b.node("w2", "mechanical")
         _run(b, 1e-5, "trbdf2", switch_fn=gate)
+
+
+# --- review 2026-12-28 N3 leftovers
+
+
+@pytest.mark.parametrize("order", ["none_first", "number_first"])
+def test_loss_unit_cache_keys_on_which_values_are_numbers(order, monkeypatch):
+    """The loss-unit cache is shared across calls: an entry seen once with
+    ``P_avg=None`` must not leave a later numeric ``P_avg`` without a unit
+    (nor the reverse give a ``None`` key a unit)."""
+    from pulsim import _units
+    monkeypatch.setattr(_units, "_LOSS_CACHE", {})
+    b, _ = _buck()
+    bid = b.branch_id_of("D")
+    shapes = [{"kind": "diode", "branch_id": bid, "P_avg": None, "E_total": 1.0},
+              {"kind": "diode", "branch_id": bid, "P_avg": 2.0, "E_total": 1.0}]
+    if order == "number_first":
+        shapes.reverse()
+    for e in shapes:
+        _units.add_loss_units([e], b)
+        numeric = {k for k in ("P_avg", "E_total") if e[k] is not None}
+        assert set(e["units"]) == numeric, e
+        assert all(e["units"][k] == {"P_avg": "W", "E_total": "J"}[k] for k in numeric)

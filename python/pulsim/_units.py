@@ -114,8 +114,11 @@ def loss_units(entry: dict, across: str = "V", through: str = "A") -> "dict[str,
     thermal one: ``degC`` and ``W``, so its "power" is ``degC*W``)."""
     tab = _domain_table(across, through)
     return {k: _KEY_UNITS.get(k) or tab.get(k.partition("_")[0], UNKNOWN)
-            for k, v in entry.items()
-            if isinstance(v, (int, float)) and not isinstance(v, bool) and k != "branch_id"}
+            for k, v in entry.items() if _numeric(v) and k != "branch_id"}
+
+
+def _numeric(v) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
 
 
 def add_loss_units(summary: list, builder) -> None:
@@ -124,9 +127,7 @@ def add_loss_units(summary: list, builder) -> None:
     resistor's ``i_avg`` is a heat flow in W, a magnetic resistance's
     ``R_m`` is A/V). An excess-loss element's summary reads MMF [A] and flux
     rate [V] under electrical names, so it keeps them. The map is computed
-    once per (kind, units, keys) and copied: a key's value type is fixed by
-    the code that writes it (a later entry whose value is not a number keeps
-    the unit, one whose None became a number has none: never a wrong one)."""
+    once per (kind, units, numeric keys) and copied."""
     bu = None
     cache = _LOSS_CACHE
     for e in summary:
@@ -138,7 +139,9 @@ def add_loss_units(summary: list, builder) -> None:
                 bu = _pulsim.branch_units(builder)
             bid = e.get("branch_id", -1)
             pair = bu[bid] if type(bid) is int and 0 <= bid < len(bu) else _NO_PAIR
-        key = (kind, pair, tuple(e))
+        # keyed on the NUMERIC keys: a key whose value is None in one call
+        # and a number in the next must not share a map (review N3)
+        key = (kind, pair, tuple(k for k, v in e.items() if _numeric(v) and k != "branch_id"))
         units = cache.get(key)
         if units is None:
             if len(cache) > 1024:
