@@ -367,6 +367,72 @@ def test_stub_signatures_match_bindings(stub_src):
         + "\n  ".join(problems) + f"\nRegenerate with: {REGEN}")
 
 
+# The return annotation stubgen prints for a bare pybind11 type, and the
+# numeric spellings generate_stubs.py normalises.
+_BARE_RETURN = {"list": "list[typing.Any]", "dict": "dict[typing.Any, typing.Any]",
+                "tuple": "tuple[typing.Any, ...]", "object": "typing.Any"}
+_NUMERIC = (("typing.SupportsFloat | typing.SupportsIndex", "float"),
+            ("typing.SupportsInt | typing.SupportsIndex", "int"),
+            ("typing.SupportsFloat", "float"), ("typing.SupportsInt", "int"))
+# shortcut: two stub returns predate this check and differ from the doc line
+# (Annotated [m, 1] dropped); regenerate with stubgen to retire this list.
+_RETURN_KNOWN = {"CxxBlockChain.continuous_initial_state",
+                 "_NativeCircuitBuilderAdapter.continuous_initial_state"}
+
+
+class _Bare(ast.NodeTransformer):
+    def visit_Name(self, n):
+        return ast.parse(_BARE_RETURN[n.id], mode="eval").body if n.id in _BARE_RETURN else n
+
+    def visit_Subscript(self, n):   # list[str] stays: only a bare name is widened
+        n.slice = self.visit(n.slice)
+        return n
+
+
+def _runtime_return(obj: object, name: str) -> str | None:
+    lines = (getattr(obj, "__doc__", None) or "").splitlines()
+    if (not lines or not lines[0].startswith(name + "(")
+            or (len(lines) > 1 and lines[1].strip() == "Overloaded function.")):
+        return None
+    m = re.search(r"\) -> (.*)$", lines[0])
+    if m is None:
+        return None
+    r = m.group(1).replace("pulsim._pulsim.", "")
+    for a, b in _NUMERIC:
+        r = r.replace(a, b)
+    try:
+        return ast.unparse(_Bare().visit(ast.parse(r, mode="eval")))
+    except SyntaxError:   # a C++ type name in the doc: not comparable
+        return None
+
+
+def return_problems(stub_src: str) -> list[str]:
+    idx = _StubIndex(stub_src)
+    problems = []
+    for cname, cls in _runtime_classes().items():
+        scls = idx.classes.get(cname)
+        for k, v in vars(cls).items() if scls else ():
+            defs = scls.functions.get(k)
+            if (not _is_pybind_callable(v) or not defs or len(defs) != 1
+                    or defs[0].returns is None or f"{cname}.{k}" in _RETURN_KNOWN):
+                continue
+            rt = _runtime_return(v, k)
+            if rt is not None and ast.unparse(defs[0].returns) != rt:
+                problems.append(f"{cname}.{k}: binding returns {rt}, stub "
+                                f"{ast.unparse(defs[0].returns)}")
+    return problems
+
+
+def test_stub_return_types_match_bindings(stub_src):
+    """Review of 6844e6f66: nominal_tables was stubbed ``-> tuple`` while the
+    binding returns ``tuple[list[float], list[float]]`` (stubgen --check fails)."""
+    problems = return_problems(stub_src)
+    assert not problems, "\n  ".join(problems) + f"\nRegenerate with: {REGEN}"
+    assert return_problems(stub_src.replace(
+        "def nominal_tables(self) -> tuple[list[float], list[float]]:",
+        "def nominal_tables(self) -> tuple:")), "the return check reads nothing"
+
+
 def test_signature_check_actually_reads_the_bindings():
     # Guard against a parser that silently returns nothing.
     sig = _runtime_overloads(native.CircuitBuilder.add_sine_voltage_source,
