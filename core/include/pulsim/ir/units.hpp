@@ -167,6 +167,9 @@ public:
             case K::DevicePower: return branch_power(e.branch);
             case K::ModeBit: return "1";
             case K::DeviceOutput:
+                if (d.channel == "power" && machine_phase_(e.branch)) {
+                    return branch_power(e.branch);   // res.device_output reads it from the state
+                }
                 if (d.channel == "power") {   // a recorded external device's trace only
                     if (const auto* x = xdev_of_(e.branch); x && x->record) {
                         return branch_power(e.branch);
@@ -197,6 +200,18 @@ private:
             }
         }
         return nullptr;
+    }
+    /// A PMSM / induction-machine phase branch: res.device_output reads its
+    /// power from the state (no record needed).
+    [[nodiscard]] bool machine_phase_(Index bi) const {
+        const auto& pool = b_.pool();
+        for (const auto& m : pool.pmsm_mna_machines()) {
+            for (const Index y : m.branch_id) if (y == bi) return true;
+        }
+        for (const auto& m : pool.induction_machines()) {
+            for (const Index y : m.branch_id) if (y == bi) return true;
+        }
+        return false;
     }
     [[nodiscard]] Index find_node_(const std::string& n) const {
         try { return b_.node_id_of(n); } catch (const std::exception&) { return kNoNode; }

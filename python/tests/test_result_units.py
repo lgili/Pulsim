@@ -422,3 +422,17 @@ def test_a_device_between_two_units_reads_unknown():
     r = _run(b, 1e-4, "trbdf2")
     assert (r.unit("i(R1)"), r.unit("p(R1)"), r.unit("i(R2)"), r.unit("p(R2)")) == ("?",) * 4
     assert (r.unit("v(ua)"), r.unit("v(M_psi_ra)")) == ("V", "V*s")
+
+
+# --- review 2026-12-28 n2 leftovers
+
+
+@pytest.mark.parametrize("machine", ["pmsm", "im"])
+def test_machine_phase_channels_have_units_as_res_reads_them(machine):
+    b = _pmsm() if machine == "pmsm" else _im()
+    r = _run(b, 2e-4, "trbdf2")
+    assert np.isfinite(np.asarray(r["M_a.power"])).all()   # res[...] reads it
+    assert r.unit("M_a.power") == "W"
+    with pytest.raises(ValueError, match="no power channel"):
+        r.unit("Bload.power")   # res[...] refuses this one
+
