@@ -14,20 +14,37 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace pulsim::ir {
 
-/// The through unit of a domain: what `i(dev)` of a device in it reports
-/// (a thermal "current" is a heat flow, a magnetic one the flux rate).
-[[nodiscard]] constexpr std::string_view through_unit(Domain d) noexcept {
-    switch (d) {
-        case Domain::Electrical: return "A";
-        case Domain::Thermal:    return "W";
-        case Domain::Mechanical: return "N\xc2\xb7m";   // N·m (UTF-8)
-        case Domain::Magnetic:   return "V";
+/// The unknown marker: a reading whose unit the circuit does not establish
+/// (a wrong unit is worse than none).
+inline constexpr std::string_view kUnknownUnit = "?";
+
+/// The through unit that goes with an across unit: what `i(dev)` of a
+/// device on such a node reports (a thermal "current" is a heat flow, a
+/// magnetic one the flux rate, a 1 F capacitor on a flux node dpsi/dt, one
+/// on an angle node the speed). Anything else: unknown.
+[[nodiscard]] constexpr std::string_view through_of(std::string_view across) noexcept {
+    if (across == "V") return "A";
+    if (across == "degC") return "W";
+    if (across == "rad/s") return "N\xc2\xb7m";   // N·m (UTF-8)
+    if (across == "A") return "V";                  // magnetic: MMF -> flux rate
+    if (across == "rad") return "rad/s";
+    if (across == "V*s") return "V";
+    return kUnknownUnit;
+}
+
+/// across x through: W for the power pairs, the product otherwise (a
+/// thermal "power" dT*Q is degC*W, not a power), unknown if either is.
+[[nodiscard]] inline std::string power_of(std::string_view a, std::string_view t) {
+    if (a == kUnknownUnit || t == kUnknownUnit) return std::string{kUnknownUnit};
+    if ((a == "V" && t == "A") || (a == "A" && t == "V") || (a == "rad/s" && t == through_of("rad/s"))) {
+        return "W";
     }
-    return "A";
+    return std::format("{}*{}", a, t);
 }
 
 /// Units of the readings of one circuit (`b`: the run's builder).
@@ -43,10 +60,33 @@ public:
     [[nodiscard]] Domain node_domain(Index i) const {
         return i < 0 ? Domain::Electrical : dom_.domain[static_cast<std::size_t>(i)];
     }
-    /// Domain of a branch: that of its first non-ground pin.
-    [[nodiscard]] Domain branch_domain(Index bi) const {
+    /// Across unit of a branch: that of its first non-ground pin.
+    [[nodiscard]] std::string_view branch_across(Index bi) const {
         const auto& br = b_.graph().branch(bi);
-        return node_domain(br.from >= 0 ? br.from : br.to);
+        return node_unit(br.from >= 0 ? br.from : br.to);
+    }
+    /// Through unit of a branch; an external device with internal unknowns
+    /// carries one of them on each of its branches: unknown.
+    [[nodiscard]] std::string_view branch_through(Index bi) const {
+        const auto& pool = b_.pool();
+        for (const Index x : pool.external_device_branches()) {
+            const auto& p = pool.external_device_params(x);
+            if (p.inst->model().d().n_internal == 0) continue;
+            for (const Index y : p.branches) {
+                if (y == bi) return kUnknownUnit;
+            }
+        }
+        return through_of(branch_across(bi));
+    }
+    /// (across, through) of every branch, by branch id (the loss summary's).
+    [[nodiscard]] std::vector<std::pair<std::string, std::string>> branch_units() const {
+        const auto nb = b_.graph().num_branches();
+        std::vector<std::pair<std::string, std::string>> out;
+        out.reserve(static_cast<std::size_t>(nb));
+        for (Index bi = 0; bi < nb; ++bi) {
+            out.emplace_back(std::string{branch_across(bi)}, std::string{branch_through(bi)});
+        }
+        return out;
     }
 
     /// One unit per state column: nodes (across), then the branch currents
@@ -62,7 +102,7 @@ public:
             else if (pool.is_voltage_source(bi)) col = pool.branch_var_id_for_source(bi, g);
             else col = pool.branch_var_id_for_switch(bi, g);
             if (col >= 0 && static_cast<std::size_t>(col) < out.size()) {
-                out[static_cast<std::size_t>(col)] = through_unit(branch_domain(bi));
+                out[static_cast<std::size_t>(col)] = branch_through(bi);
             }
         }
         return out;
@@ -76,19 +116,29 @@ public:
     [[nodiscard]] std::string probe_unit(std::string_view probe) const {
         const std::string text{probe};
         if (text.find('(') == std::string::npos) {   // a bare node or device name
-            if (const Index n = find_node_(text); n != kNoNode) return std::string{node_unit(n)};
-            if (const Index bi = find_branch_(text); bi >= 0) {
-                return std::string{through_unit(branch_domain(bi))};
+            const Index n = find_node_(text);
+            const Index bi = find_branch_(text);
+            if (n != kNoNode && bi >= 0) {
+                throw std::invalid_argument(std::format(
+                    "res.unit(\"{0}\"): \"{0}\" is both a node and a device; ask for "
+                    "\"v({0})\" ({1}) or \"i({0})\" ({2})", text, node_unit(n),
+                    branch_through(bi)));
             }
+            if (n != kNoNode) return std::string{node_unit(n)};
+            if (bi >= 0) return std::string{branch_through(bi)};
         }
         record::ProbeDecl d;
         try {
             d = record::ProbeSet::parse(text);
         } catch (const record::ProbeNameError&) {
-            if (several_readings_(text)) {
+            if (const int n = readings_(text); n >= 2) {
                 throw std::invalid_argument(std::format(
                     "res.unit(\"{}\"): an expression of several readings has no one unit "
                     "(products of units are not computed); ask for each reading", text));
+            } else if (n == 1) {
+                throw std::invalid_argument(std::format(
+                    "res.unit(\"{}\"): an expression is not a probe (res[...] does not "
+                    "read it either); ask for the reading itself", text));
             }
             throw;
         }
@@ -110,11 +160,19 @@ public:
                 }
                 return std::string{node_unit(e.a)};
             }
-            case K::PinCurrent: return std::string{through_unit(branch_domain(e.branch))};
-            case K::DevicePower: return "W";
+            case K::PinCurrent: return std::string{branch_through(e.branch)};
+            case K::DevicePower: return power_of(branch_across(e.branch), branch_through(e.branch));
             case K::ModeBit: return "1";
             case K::DeviceOutput:
-                if (d.channel == "power") return "W";
+                if (d.channel == "power") {   // a recorded external device's trace only
+                    for (const Index x : b_.pool().external_device_branches()) {
+                        if (x == e.branch && b_.pool().external_device_params(x).record) return "W";
+                    }
+                    throw std::invalid_argument(std::format(
+                        "res.unit(\"{}\"): \"{}\" has no power channel (res[...] refuses it "
+                        "too: only an external device added with record=True has one); "
+                        "its power is p({})", text, d.target, d.target));
+                }
                 throw std::invalid_argument(std::format(
                     "res.unit(\"{}\"): the unit of channel \"{}\" is the device's own; "
                     "res.unit knows v(), i(), p(), sw.on, dev.power and node / device names",
@@ -132,15 +190,15 @@ private:
     [[nodiscard]] Index find_branch_(const std::string& n) const {
         try { return b_.branch_id_of(n); } catch (const std::exception&) { return -1; }
     }
-    [[nodiscard]] static bool several_readings_(const std::string& t) {
+    /// How many v( / i( / p( readings an expression holds.
+    [[nodiscard]] static int readings_(const std::string& t) {
         int n = 0;
         for (std::size_t k = 0; k + 1 < t.size(); ++k) {
             const bool start = k == 0 || !(std::isalnum(static_cast<unsigned char>(t[k - 1]))
                                            || t[k - 1] == '_');
             if (start && t[k + 1] == '(' && (t[k] == 'v' || t[k] == 'i' || t[k] == 'p')) ++n;
         }
-        return n >= 2 || t.find_first_of("+*/") != std::string::npos
-               || (n == 1 && t.front() == '-');
+        return n;
     }
 
     const builder::CircuitBuilder& b_;

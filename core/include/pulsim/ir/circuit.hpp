@@ -172,6 +172,23 @@ public:
         for (const auto& m : pool.induction_machines()) {   // add-mna-native-machines
             typed(g.branch_name(m.branch_id[0]), "omega", m.omega_node,
                   Domain::Mechanical, "rad/s");
+            // the rotor flux nodes: their voltages ARE lambda_r [Wb = V*s]
+            for (const Index rn : m.rotor_node) {
+                typed(g.branch_name(m.branch_id[0]), "psi_r", rn, Domain::Electrical, "V*s");
+            }
+        }
+        // A dc_machine's shaft (machines.py add_dc_machine): `{name}.j` sits
+        // on the speed node, `{name}.ct` on the angle node. Unit only: the
+        // node keeps the domain the circuit gives it (no new refusal).
+        std::vector<std::pair<Index, std::string_view>> shaft;
+        for (const auto& c : b.composites()) {
+            if (c.kind != "dc_machine") continue;
+            for (const auto& mem : c.members) {
+                const std::string_view u = mem == c.name + ".j" ? "rad/s"
+                                         : mem == c.name + ".ct" ? "rad" : "";
+                const Index bi = u.empty() ? -1 : b.branch_id_of(mem);
+                if (bi >= 0 && g.branch(bi).from >= 0) shaft.emplace_back(g.branch(bi).from, u);
+            }
         }
         std::vector<Index> pins;
         for (Index bi = 0; bi < g.num_branches(); ++bi) {
@@ -222,6 +239,11 @@ public:
         for (std::size_t k = 0; k < n; ++k) {
             const int d = dom[root(k)];
             dom[k] = d < 0 ? 0 : d;
+        }
+        for (const auto& [nd, u] : shaft) {
+            const auto k = static_cast<std::size_t>(nd);
+            const auto d = static_cast<Domain>(dom[k]);
+            if (unit[k].empty() && (d == Domain::Electrical || d == Domain::Mechanical)) unit[k] = u;
         }
         Domains out;
         out.domain.reserve(n);

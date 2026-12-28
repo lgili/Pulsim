@@ -285,6 +285,11 @@ void init_module(py::module_& m) {
         }, py::arg("builder"),
         "One unit per state column: node across units, then the through unit "
         "of each source, inductor and branch-form switch current.");
+    m.def("branch_units", [](const CircuitBuilder& b) {
+            return pulsim::ir::UnitTable{b}.branch_units();
+        }, py::arg("builder"),
+        "(across, through) unit of every branch, by branch id; \"?\" where "
+        "the circuit does not establish it.");
     m.def("_eval_expr", [](const std::string& text, const std::vector<std::string>& names,
                            const std::vector<pulsim::Real>& values, const std::string& who) {
             if (names.size() != values.size()) {

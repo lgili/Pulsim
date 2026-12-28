@@ -15,6 +15,10 @@ Tick a task only when its whole text holds with a test.
   (`ir/units.hpp`, `_pulsim.probe_unit` / `state_units`), not stored by the kernel, so every
   engine's result (the dsed one assembled in Python too) has them at no run cost.
   Test: `test_result_units.py` (buck, thermal, PMSM, magnetic on all four configurations).
+  Review 2026-12-28 fixes (design §5.4, "a wrong unit is worse than none"): through unit follows
+  the across unit, `?` where the circuit does not establish it; induction-machine flux nodes
+  `V*s`, DC-machine shaft `rad/s` / `rad`, magnetic and mechanical loss entries `W` / `J`,
+  thermal `p(dev)` `degC*W` everywhere; tests `test_result_units.py` (reference set x 4 engines).
 - [x] 1.2 Add a `"units"` map to `device_loss_summary` entries, through the new module
   `pulsim/_units.py`. Check the summary's bytecode against its ratchet, and wire through an
   existing helper if needed. No ratchet on the summary exists in the tests; measured on the

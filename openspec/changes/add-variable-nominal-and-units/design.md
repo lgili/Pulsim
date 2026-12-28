@@ -399,6 +399,25 @@ assembled in Python; and a read-time table costs nothing per run or per step and
 - A probe expression of several readings raises `ValueError` naming it. Products of units are
   not computed (non-goal).
 
+Decided after the phase-1 review (2026-12-28), on the owner's rule **a wrong unit is worse than
+none**:
+- The through unit follows the node's across unit, not only its domain (`through_of` in
+  `ir/units.hpp`): `V`→`A`, `degC`→`W`, `rad/s`→`N·m`, MMF `A`→`V`, `rad`→`rad/s` (a PMSM's 1 F
+  angle capacitor carries the speed), `V*s`→`V` (an induction machine's rotor flux nodes, typed
+  `V*s` at the source; their 1 F capacitors carry dψ/dt). Anything else reads the unknown
+  marker `?`, never a default `V` / `A`; an external device with internal unknowns reads `?`
+  on its branches; `scope` then prints no unit.
+- A DC machine's speed / angle node (`add_dc_machine`, recorded as a composite) reads `rad/s` /
+  `rad`: unit only, the node keeps its domain (no new refusal, no hash change). A node of plain
+  primitives cannot be told from an electrical one: it reads electrical units unless declared,
+  and `docs/known-limitations.md` (Node domains) says so.
+- **Deviation from the spec text** ("`p(dev)` W"): `p(dev)` reads `W` only for a power pair
+  (V·A, MMF·flux rate, speed·torque) and the product otherwise. A thermal element's `p(Rjc)` is
+  ΔT·Q (46.08 on the review's circuit): not a power, so it reads `degC*W` in `res.unit` and in
+  the loss summary alike — one answer everywhere (owner, 2026-12-28).
+- Loss-summary units come from one `_pulsim.branch_units(builder)` call per summary and a map
+  cached per (kind, units, numeric keys), so the per-call cost stays within 2 %.
+
 Then:
 - `res.avg` / `rms` / `integral` keep returning floats. `res.unit("integral:…")` is not added;
   the docs state that an integral's unit is unit·s.

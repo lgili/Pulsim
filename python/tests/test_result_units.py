@@ -140,10 +140,14 @@ def test_magnetic_pins_read_ampere_turns_and_flux_rate():
 def test_expressions_and_unknown_names_are_refused_by_name():
     b, fn = _buck()
     r = _run(b, 2e-5, "pwl", switch_fn=fn)
-    for expr in ("v(out)*i(L)", "v(in)-v(out)", "-v(out)", "2*i(L)"):
+    for expr in ("v(out)*i(L)", "v(in)-v(out)"):
         with pytest.raises(ValueError, match="several readings") as e:
             r.unit(expr)
         assert expr in str(e.value)
+    for expr in ("-v(out)", "2*i(L)", "v(out)/2"):   # one reading: res[...] refuses it too
+        with pytest.raises(ValueError, match="not a probe") as e:
+            r.unit(expr)
+        assert expr in str(e.value) and "several" not in str(e.value)
     with pytest.raises(p.NetlistError, match="nowhere"):
         r.unit("v(nowhere)")
     with pytest.raises(ValueError, match='channel "q"'):
@@ -225,3 +229,173 @@ def test_scope_labels_axes_with_units():
     fig = p.scope(b, r, signals=["tj", "out"])
     assert [a.get_ylabel() for a in fig.axes] == ["tj [degC]", "out [V]"]
     plt.close(fig)
+
+
+# --- review 2026-12-28 n1: readings that got a WRONG unit (a wrong unit is
+# worse than none: where the circuit does not establish it, "?").
+
+def _im():
+    b = p.CircuitBuilder()
+    for i, n in enumerate(("ua", "ub", "uc")):
+        b.add_sine_voltage_source(f"V{i}", n, "gnd", 0.0, 100.0, 50.0, -2.094 * i)
+    b.add_induction_machine_mna("M", "ua", "ub", "uc", "nn", "w", J=1e-2, R_s=0.5, L_ls=2e-3,
+                                R_r=0.4, L_lr=2e-3, L_m=60e-3, pole_pairs=2)
+    b.add_resistor("Bload", "w", "gnd", 10.0)
+    return b
+
+
+def test_induction_machine_rotor_flux_nodes_read_volt_seconds():
+    b = _im()
+    r = _run(b, 2e-4, "trbdf2")
+    assert (r.unit("v(M_psi_ra)"), r.unit("M_psi_rb"), r.unit("i(M_Cra)"),
+            r.unit("p(M_Cra)"), r.unit("v(w)"), r.unit("i(M_J)")) == (
+        "V*s", "V*s", "V", "V*s*V", "rad/s", "N·m")
+    su = dict(zip(b.state_var_names(), r.state_units))
+    assert su["V(M_psi_ra)"] == su["V(M_psi_rb)"] == "V*s"
+    with pytest.raises(ValueError, match="no unit"):
+        r.unit("v(M_psi_ra,ua)")
+
+
+def test_pmsm_angle_capacitor_carries_the_speed():
+    b = _pmsm()
+    r = _run(b, 2e-4, "trbdf2")
+    assert (r.unit("i(M_theta)"), r.unit("i(M_J)"), r.unit("p(M_B)")) == ("rad/s", "N·m", "W")
+
+
+def _dcm(declare=False):
+    b = p.CircuitBuilder()
+    b.add_voltage_source("V", "a", "gnd", 12.0)
+    b.add_dc_machine("M", "a", "gnd", "w", R_a=1.0, L_a=1e-3, K=0.05, J=1e-4, B=1e-5,
+                     T_load=0.01, theta_node="th")
+    if declare:
+        b.node("w", "mechanical")
+    return b
+
+
+@pytest.mark.parametrize("declare", [False, True])
+def test_dc_machine_shaft_reads_mechanical_units(declare):
+    b = _dcm(declare)
+    r = _run(b, 1e-3, "trbdf2")
+    assert (r.unit("v(w)"), r.unit("v(th)"), r.unit("i(M.j)"), r.unit("i(M.b)"),
+            r.unit("i(M.tl)"), r.unit("i(M.th)"), r.unit("p(M.b)"), r.unit("v(a)"),
+            r.unit("i(M.la)")) == ("rad/s", "rad", "N·m", "N·m", "N·m", "rad/s", "W", "V", "A")
+    loss = {e["name"]: e["units"] for e in p.device_loss_summary(b, r)}
+    assert (loss["M.b"]["P_avg"], loss["M.b"]["i_rms"]) == ("W", "N·m")
+    assert loss["M.ra"]["P_avg"] == "W"
+
+
+def test_magnetic_loss_entries_read_watts_and_joules():
+    b = _magnetic()
+    b.add_magnetic_resistance("Rm", "m1", "gnd", 100.0)
+    b.add_saturable_permeance("Cs", "m1", "gnd", 76e-6, 72e-3, mu_r=2000.0, B_sat=0.35)
+    r = _run(b, 1e-3, "trbdf2")
+    loss = {e["name"]: e for e in p.device_loss_summary(b, r)}
+    u = loss["Rm"]["units"]
+    assert (u["R_m"] if "R_m" in u else u.get("R_ohms"), u["P_avg"], u["E_total"]) == (
+        "A/V", "W", "J"), u
+    assert loss["Cs"]["units"]["P_avg"] == "W", loss["Cs"]["units"]
+    for e in loss.values():
+        for k, unit in e["units"].items():
+            if k.startswith("P_"):
+                assert unit == "W", (e["name"], e["kind"], k, unit)
+            if k.startswith("E_"):
+                assert unit == "J", (e["name"], e["kind"], k, unit)
+
+
+def test_thermal_power_reads_degc_watt_everywhere():
+    b = _thermal()
+    r = _run(b, 1e-3, "trbdf2")
+    loss = {e["name"]: e["units"] for e in p.device_loss_summary(b, r)}
+    assert r.unit("p(Rjc)") == loss["Rjc"]["P_avg"] == "degC*W"
+    assert r.unit("p(Ta)") == "degC*W"
+
+
+def test_shockley_breakdown_voltage_and_power_channels():
+    b = p.CircuitBuilder()
+    b.add_voltage_source("V", "a", "gnd", 1.0)
+    b.add_resistor("R", "a", "k", 10.0)
+    b.add_shockley_diode("D", "k", "gnd", 1e-12, 1.0)
+    r = _run(b, 1e-5, "trbdf2")
+    (e,) = [x for x in p.device_loss_summary(b, r) if x["name"] == "D"]
+    assert "?" not in e["units"].values(), e["units"]
+    if "BV" in e["units"]:
+        assert e["units"]["BV"] == "V"
+    with pytest.raises(ValueError, match="no power channel"):
+        r.unit("R.power")
+
+
+def test_a_name_that_is_both_node_and_device_is_refused():
+    b = p.CircuitBuilder()
+    b.add_voltage_source("V", "in", "gnd", 10.0)
+    b.add_resistor("R", "in", "L", 1.0)
+    b.add_inductor("L", "L", "gnd", 1e-3)
+    r = _run(b, 1e-5, "trbdf2")
+    with pytest.raises(ValueError, match='"L" is both a node and a device'):
+        r.unit("L")
+    assert (r.unit("R"), r.unit("in"), r.unit("v(L)"), r.unit("i(L)")) == ("A", "V", "V", "A")
+
+
+def test_scope_prints_no_unit_where_none_is_established(monkeypatch):
+    pytest.importorskip("matplotlib")
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    b = _thermal()
+    r = _run(b, 1e-3, "pwl", dt=1e-5)
+    real = p._pulsim.state_units
+    monkeypatch.setattr(p._pulsim, "state_units", lambda bb: ["?" for _ in real(bb)])
+    fig = p.scope(b, r, signals=["tj"])
+    assert [a.get_ylabel() for a in fig.axes] == ["tj"]
+    plt.close(fig)
+
+
+_UNIT_BY_PREFIX = {"P": "W", "E": "J", "Q": "C", "t": "s", "n": "1", "duty": "1"}
+
+
+@pytest.mark.parametrize("cfg", list(ENGINES))
+def test_every_reference_loss_key_has_a_sound_unit(cfg):
+    """Every device kind in the reference set, on every engine: every numeric
+    loss key has a unit, none is "?", powers read W, energies J, charges C,
+    times s, counts 1 (the review's usweep, kept as a test: ~3 s per engine)."""
+    import sys
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[2]
+    sys.path[:0] = [str(root / "benchmarks" / "tools")]
+    import differential_runner as dr
+    import v1_reader
+    rels = [rel for rel, e in sorted(dr.load_triage().items()) if e["status"] == "runs"]
+    assert len(rels) >= 100
+    kinds, ran = set(), 0
+    for rel in rels:
+        case = v1_reader.load(root / "benchmarks" / rel)
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                b, sfn, obs = case.build()
+                args = {k: v for k, v in ENGINES[cfg].items() if k != "dt"}
+                if cfg == "pwl":
+                    args["dt"] = case.dt
+                args["t_start"] = case.t_start
+                if sfn is not None:
+                    args["switch_fn"] = sfn
+                if obs is not None:
+                    args["step_observer"] = obs
+                x0 = None if case.uic else case._dc_start(b, sfn)
+                if x0 is not None:
+                    args["initial_state"] = x0
+                res = p.simulate(b, case.t_end, **args)
+                summary = p.device_loss_summary(b, res)
+        except Exception:   # a reference this engine refuses: nothing to read
+            continue
+        ran += 1
+        for e in summary:
+            kinds.add(e.get("kind"))
+            num = {k for k, v in e.items() if isinstance(v, (int, float))
+                   and not isinstance(v, bool) and k != "branch_id"}
+            assert set(e["units"]) == num, (rel, e["name"])
+            for k, u in e["units"].items():
+                assert u != "?", (rel, e["name"], k)
+                want = _UNIT_BY_PREFIX.get(k.partition("_")[0])
+                if want is not None:
+                    assert u == want, (rel, e["name"], e["kind"], k, u)
+    assert ran >= 90 and len(kinds) >= 4, (ran, sorted(kinds))   # dsed: 4 kinds, 104 refs

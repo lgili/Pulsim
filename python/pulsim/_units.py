@@ -9,14 +9,21 @@ from __future__ import annotations
 
 from . import _pulsim
 
+UNKNOWN = "?"   # a unit the circuit does not establish (a wrong unit is worse than none)
 # device_loss_summary keys by their prefix (the text before the first "_"):
 # every numeric key of an entry has one of these; `branch_id` is an index.
 _LOSS_PREFIX = {"duty": "1", "n": "1", "P": "W", "E": "J", "i": "A", "I": "A", "Q": "C",
                 "V": "V", "v": "V", "t": "s", "f": "Hz", "B": "T", "R": "Ohm", "r": "Ohm"}
-# whole keys the prefix rule does not name (an excess-loss law's parameters)
-_KEY_UNITS = {"c": "A/V^0.5", "eps": "V"}
-# a through unit's across partner (the node a loss device sits between)
-_ACROSS = {"A": "V", "W": "degC", "N\u00b7m": "rad/s"}
+# whole keys the prefix rule does not name (an excess-loss law's parameters,
+# a Shockley diode's breakdown voltage)
+_KEY_UNITS = {"c": "A/V^0.5", "eps": "V", "BV": "V"}
+_NM = "N\u00b7m"
+# across x through pairs whose product is a power, and their ratio's name
+_POWER = {("V", "A"), ("A", "V"), ("rad/s", _NM)}
+_RATIO = {("V", "A"): "Ohm", ("A", "V"): "A/V", ("degC", "W"): "degC/W",
+          ("rad/s", _NM): "rad/(N\u00b7m\u00b7s)"}
+_CHARGE = {"A": "C", "W": "J", "V": "V*s", _NM: "N\u00b7m\u00b7s"}
+_LOSS_CACHE: "dict[tuple, dict[str, str]]" = {}
 
 
 def _builder_of(res):
@@ -28,15 +35,18 @@ def _builder_of(res):
 
 def result_unit(self, probe: str) -> str:
     """Unit of a reading of this result: ``"v(tj)"`` -> ``"degC"``,
-    ``"v(w)"`` of a PMSM speed node -> ``"rad/s"``, ``"i(R1)"`` -> ``"A"``
-    (``"W"`` for a thermal element, ``"N·m"`` mechanical, ``"V"`` (flux rate)
-    for a magnetic one), ``"p(D1)"`` -> ``"W"``, ``"S1.on"`` -> ``"1"``; a
-    bare node name gives its across unit, a device name its current's unit,
-    a state name (``builder.state_var_names()``: ``"V(out)"``) its column's.
-    The same on every engine. ``ValueError`` for ``v(a,b)`` across two
-    domains or an expression of several readings (``"v(a)*i(L1)"``: products
-    of units are not computed); :class:`NetlistError` (a ``ValueError``) for
-    an unknown name. An integral's unit is this unit times ``s``."""
+    ``"v(w)"`` of a machine's speed node -> ``"rad/s"``, ``"i(R1)"`` -> ``"A"``
+    (the through unit that goes with the node's: ``"W"`` thermal, ``"N·m"``
+    on a speed node, ``"V"`` (flux rate) magnetic), ``"p(D1)"`` -> ``"W"``
+    (a thermal element's ``"degC*W"``: not a power), ``"S1.on"`` -> ``"1"``;
+    a bare node name gives its across unit, a device name its current's
+    unit, a state name (``builder.state_var_names()``: ``"V(out)"``) its
+    column's. ``"?"`` where the circuit does not establish the unit (never a
+    default). The same on every engine. ``ValueError`` for ``v(a,b)`` across
+    two domains, an expression (``"v(a)*i(L1)"``, ``"v(a)/2"``), a bare name
+    that is both a node and a device, or ``dev.power`` on a device without a
+    power trace; :class:`NetlistError` (a ``ValueError``) for an unknown
+    name. An integral's unit is this unit times ``s``."""
     builder = _builder_of(self)
     alias = builder._resolve_alias(probe) if hasattr(builder, "_resolve_alias") else None
     if alias is not None:
@@ -59,34 +69,63 @@ def result_state_units(self) -> "list[str]":
     return _pulsim.state_units(_builder_of(self))
 
 
+def _domain_table(across: str, through: str) -> "dict[str, str]":
+    if (across, through) == ("V", "A"):
+        return _LOSS_PREFIX
+    if UNKNOWN in (across, through):
+        return {**_LOSS_PREFIX, **dict.fromkeys(("i", "I", "V", "v", "P", "E", "R", "r", "Q"),
+                                                UNKNOWN)}
+    power = "W" if (across, through) in _POWER else f"{across}*{through}"
+    return {**_LOSS_PREFIX, "i": through, "I": through, "V": across, "v": across,
+            "P": power, "E": "J" if power == "W" else f"{power}*s",
+            "R": _RATIO.get((across, through), f"({across})/({through})"),
+            "r": _RATIO.get((across, through), f"({across})/({through})"),
+            "Q": _CHARGE.get(through, f"{through}*s")}
+
+
 def loss_units(entry: dict, across: str = "V", through: str = "A") -> "dict[str, str]":
     """The ``units`` map of one ``device_loss_summary`` entry: every
     numeric key (bools and ``branch_id`` excluded) to its unit, for a device
-    whose nodes read ``across`` and whose current reads ``through``."""
-    tab = _LOSS_PREFIX if (across, through) == ("V", "A") else {
-        **_LOSS_PREFIX, "i": through, "I": through, "V": across, "v": across,
-        "P": f"{across}*{through}", "E": f"{across}*{through}*s",
-        "R": f"{across}/{through}", "r": f"{across}/{through}"}
-    return {k: _KEY_UNITS.get(k) or tab.get(k.partition("_")[0], "?") for k, v in entry.items()
+    whose nodes read ``across`` and whose current reads ``through`` (a
+    magnetic part: MMF ``A`` and flux rate ``V``, so its power is ``W``; a
+    thermal one: ``degC`` and ``W``, so its "power" is ``degC*W``)."""
+    tab = _domain_table(across, through)
+    return {k: _KEY_UNITS.get(k) or tab.get(k.partition("_")[0], UNKNOWN)
+            for k, v in entry.items()
             if isinstance(v, (int, float)) and not isinstance(v, bool) and k != "branch_id"}
 
 
 def add_loss_units(summary: list, builder) -> None:
-    """Set ``entry["units"]`` on every entry. A device in a thermal or
-    mechanical network takes that domain's units (a thermal resistor's
-    ``i_avg`` is a heat flow in W); an excess-loss element's summary reads
-    MMF [A] and flux rate [V], so it keeps the electrical names."""
-    n = builder.graph.num_nodes
-    plain = all(u == "V" for u in _pulsim.state_units(builder)[:n])
+    """Set ``entry["units"]`` on every entry, from the (across, through)
+    units of the entry's branch (``_pulsim.branch_units``: a thermal
+    resistor's ``i_avg`` is a heat flow in W, a magnetic resistance's
+    ``R_m`` is A/V). An excess-loss element's summary reads MMF [A] and flux
+    rate [V] under electrical names, so it keeps them. The map is computed
+    once per (kind, units, keys) and copied."""
+    bu = None
+    cache, memo = _LOSS_CACHE, {}
     for e in summary:
-        across, through = "V", "A"
-        if not plain and e.get("kind") != "excess_loss":
-            try:
-                through = _pulsim.probe_unit(builder, f"i({e.get('name', '')})")
-            except (LookupError, ValueError):   # an entry that is not one branch
-                through = "A"
-            across = _ACROSS.get(through, "V")
-        e["units"] = loss_units(e, across, through)
+        kind = e.get("kind")
+        if kind == "excess_loss":
+            pair = ("V", "A")
+        else:
+            if bu is None:
+                bu = _pulsim.branch_units(builder)
+            bid = e.get("branch_id", -1)
+            pair = bu[bid] if type(bid) is int and 0 <= bid < len(bu) else (UNKNOWN, UNKNOWN)
+        keys, types = tuple(e), tuple(map(type, e.values()))   # types decide "numeric"
+        last = memo.get((kind, pair))
+        if last is not None and last[0] == keys and last[1] == types:
+            units = last[2]   # the previous entry of this kind: no hashing of the long key
+        else:
+            key = (kind, pair, keys, types)
+            units = cache.get(key)
+            if units is None:
+                if len(cache) > 1024:
+                    cache.clear()
+                units = cache[key] = loss_units(e, *pair)
+            memo[(kind, pair)] = (keys, types, units)
+        e["units"] = units.copy()
 
 
 def _commutation_units(self) -> "dict[str, str]":

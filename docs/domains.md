@@ -72,18 +72,27 @@ floating thermal network (no path to ambient) reads
 
 | Probe | Unit |
 |---|---|
-| `v(node)`, `v(a,b)`, a bare node name, a state name (`"V(out)"`) | the node's across unit: `V`, `degC`, `rad/s`, `rad`, `A` (magnetic MMF) |
-| `i(dev)`, `i(dev.to)`, a bare device name | its domain's through unit: `A`, `W` (heat flow), `N·m`, `V` (magnetic flux rate) |
-| `p(dev)`, `dev.power` | `W` |
+| `v(node)`, `v(a,b)`, a bare node name, a state name (`"V(out)"`) | the node's across unit: `V`, `degC`, `rad/s`, `rad`, `A` (magnetic MMF), `V*s` (an induction machine's rotor flux nodes) |
+| `i(dev)`, `i(dev.to)`, a bare device name | the through unit that goes with the node's: `A`, `W` (heat flow), `N·m`, `V` (magnetic flux rate, or dψ/dt into a 1 F flux capacitor), `rad/s` (into an angle capacitor) |
+| `p(dev)` | `W` for a power pair (`V`·`A`, MMF·flux rate, speed·torque); the product otherwise (a thermal element's ΔT·Q reads `degC*W`: it is not a power) |
+| `dev.power` | `W`, only for an external device added with `record=True` (others are refused, as `res[...]` refuses them) |
 | `sw.on` | `1` |
 
+`?` marks a unit the circuit does not establish (an external device's
+internal unknowns); `pulsim.scope` then prints no unit. A bare name that is
+both a node and a device raises `ValueError` (`res[...]` reads no bare names
+at all). A DC machine's speed and angle nodes read `rad/s` and `rad` from the
+helper's record; a node of plain primitives reads electrical units unless it
+is declared (see known limitations).
+
 `v(a,b)` across two domains (or two units, a PMSM's speed and angle) and an
-expression of several readings (`"v(a)*i(L1)"`) raise `ValueError` naming
-them: products of units are not computed. An integral's unit is the unit
+expression (`"v(a)*i(L1)"`, `"v(a)/2"`) raise `ValueError` naming them:
+products of units are not computed. An integral's unit is the unit
 times `s`. `res.state_units` lists one unit per column of `res.states`;
 `pulsim.scope` labels its axes from it. `device_loss_summary` entries carry
 a `units` map (`W`, `J`, `A`, `C`, `V`, `s`, `Hz`, `T`, `Ohm`, `1` for counts
 and fractions; a resistor in a thermal network reads `W` for its "current" and
-`degC*W` for its "power"), and `commutation_events` / `reinit_records` members a
+`degC*W` for its "power"; a magnetic resistance `A/V`, `W`, `J`; a DC
+machine's friction resistor `N·m`, `W`), and `commutation_events` / `reinit_records` members a
 `units` map (a reinit record's `lambda_` is `V*s` on a cut set, `C` on a
 capacitor loop). Reading a unit changes no number.

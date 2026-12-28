@@ -956,15 +956,18 @@ class SimulationResult:
     def unit(self, probe: str) -> str:
         """
         Unit of a reading of this result: ``"v(tj)"`` -> ``"degC"``,
-        ``"v(w)"`` of a PMSM speed node -> ``"rad/s"``, ``"i(R1)"`` -> ``"A"``
-        (``"W"`` for a thermal element, ``"N·m"`` mechanical, ``"V"`` (flux rate)
-        for a magnetic one), ``"p(D1)"`` -> ``"W"``, ``"S1.on"`` -> ``"1"``; a
-        bare node name gives its across unit, a device name its current's unit,
-        a state name (``builder.state_var_names()``: ``"V(out)"``) its column's.
-        The same on every engine. ``ValueError`` for ``v(a,b)`` across two
-        domains or an expression of several readings (``"v(a)*i(L1)"``: products
-        of units are not computed); :class:`NetlistError` (a ``ValueError``) for
-        an unknown name. An integral's unit is this unit times ``s``.
+        ``"v(w)"`` of a machine's speed node -> ``"rad/s"``, ``"i(R1)"`` -> ``"A"``
+        (the through unit that goes with the node's: ``"W"`` thermal, ``"N·m"``
+        on a speed node, ``"V"`` (flux rate) magnetic), ``"p(D1)"`` -> ``"W"``
+        (a thermal element's ``"degC*W"``: not a power), ``"S1.on"`` -> ``"1"``;
+        a bare node name gives its across unit, a device name its current's
+        unit, a state name (``builder.state_var_names()``: ``"V(out)"``) its
+        column's. ``"?"`` where the circuit does not establish the unit (never a
+        default). The same on every engine. ``ValueError`` for ``v(a,b)`` across
+        two domains, an expression (``"v(a)*i(L1)"``, ``"v(a)/2"``), a bare name
+        that is both a node and a device, or ``dev.power`` on a device without a
+        power trace; :class:`NetlistError` (a ``ValueError``) for an unknown
+        name. An integral's unit is this unit times ``s``.
         """
         ...
     @property
@@ -5022,6 +5025,10 @@ def _trbdf2_options_kw(t_end: float, dt: float | None, engine: str, t_start: flo
 def block_laws_source() -> str:
     """
     The C99 law table (block_laws.h) the kernel graph calls; pulsim.export_c copies it into the C it generates.
+    """
+def branch_units(builder: CircuitBuilder) -> list[tuple[str, str]]:
+    """
+    (across, through) unit of every branch, by branch id; "?" where the circuit does not establish it.
     """
 def compose_chain_observers(parts: collections.abc.Sequence[tuple[CxxBlockChain, float]]) -> CxxChainTick:
     """

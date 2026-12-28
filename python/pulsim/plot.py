@@ -189,7 +189,7 @@ def scope(builder, result, *,
                 label = f"{sig} (?)"
             else:
                 y = np.array([s[idx] for s in result.states])
-                label = f"{sig} [{units[idx]}]" if idx < len(units) else sig
+                label = f"{sig} [{units[idx]}]" if idx < len(units) and units[idx] != "?" else sig
         ax.plot(times * scale, y, lw=lw, label=label)
         if stack:
             ax.set_ylabel(label)

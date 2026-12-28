@@ -1113,7 +1113,7 @@ event where the signal jumps.
 
 | Limitation | Measured | Workaround |
 |---|---|---|
-| Only declared tags, PMSM speed/angle pins, the induction machine's speed pin and the magnetic (winding / permeance) pins set a domain. A DC machine's `omega_node`, the mechanical helpers and user-built mechanical networks stay electrical unless declared. | DC machine with `omega_node` declared mechanical: `node_domain` reads `mechanical`, samples bit-identical to the untagged run. | `builder.node(name, "mechanical")` before `build()`. |
+| Only declared tags, PMSM speed/angle pins, the induction machine's speed pin and the magnetic (winding / permeance) pins set a domain. A DC machine's `omega_node` / `theta_node` stay electrical unless declared, but read `rad/s` / `rad` (and the devices on them `N·m` / `rad/s`) in `res.unit`, `Circuit.unit_of` and the loss summary: the helper records them. **A node of plain primitives (resistors, capacitors, sources) that models a non-electrical quantity is indistinguishable from an electrical node: `res.unit` reads `V` / `A` / `W` there unless the node is declared** (`motor_dc_brush_step_load`, a hand-built mechanical or control network). An external device with internal unknowns reads `?` for its branch currents. | DC machine with `omega_node` declared mechanical: `node_domain` reads `mechanical`, samples bit-identical to the untagged run. | `builder.node(name, "mechanical")` / `"thermal"` before `build()`. |
 
 ## Devices
 
