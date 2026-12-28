@@ -103,7 +103,8 @@ and fractions; a resistor in a thermal network reads `W` for its "current" and
 `degC*W` for its "power"; a magnetic resistance `A/V`, `W`, `J`; a DC
 machine's friction resistor `N·m`, `W`), and `commutation_events` / `reinit_records` members a
 `units` map. A reinit record does not see its circuit: its `units` give
-`J` for `dW` and `energies` (an energy in every domain) and `?` for
+`J` for `dW` and `energies` (`record_units` reads `degC*J` in a thermal
+network) and `?` for
 `charges`, `areas` and `lambda_`, and
 `res.record_units(rec)` names them from the domains of its devices and
 nodes (`C` and `V*s` on an electrical loop or cut, `N·m·s` and `rad` on a
