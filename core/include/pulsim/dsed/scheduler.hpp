@@ -580,6 +580,10 @@ public:
         probe_t_end_ = t_end;
         last_time_event_t_ = Real{0};   // the start samples the gates like a landed edge
         many_fires_ = false;
+        // the old window starts at the run's start (a resume or a re-run: laxer, never stricter)
+        std::fill(fires_win_n_.begin(), fires_win_n_.end(), Size{0});
+        std::fill(fires_win_t0_.begin(), fires_win_t0_.end(),
+                  resume != nullptr ? resume->t : Real{0});
         using clock = std::chrono::high_resolution_clock;
         const auto t0_wall = clock::now();
 
