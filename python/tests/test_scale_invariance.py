@@ -14,8 +14,9 @@ kz = kv = 1 run:
 Nominals are declared on every cell (nu_v = 100 kv on nodes, nu_i = 10 kv/kz
 on state branches) and, in this phase, stored only: the control test pins
 that a run with them is bit-identical to one without. The cells that fail
-today are ``xfail(strict=False)`` with the number measured on the
-2026-12-28 build (``MEASURED``); each later phase of the change flips its
+today fail exactly as ``MEASURED`` pins them (kind, and the number measured
+on the 2026-12-28 build within a band): a crash or a new failure fails the
+test; a cell that no longer fails passes. Each later phase of the change flips its
 own (phase 3: the trbdf2 count spread and the uV loss shift; phase 4: the
 1e6 bridge refusals; phase 6/7: the 10 MV pwl warning).
 """
@@ -277,15 +278,76 @@ def _cells():
                 for kv in KV:
                     if kz == kv == 1.0:
                         continue
-                    why = MEASURED.get((c, e, kz, kv))
-                    marks = [pytest.mark.xfail(strict=False, reason=why)] if why else []
-                    yield pytest.param(c, e, kz, kv, marks=marks, id=f"{c}-{e}-kz{kz:g}-kv{kv:g}")
+                    yield pytest.param(c, e, kz, kv, id=f"{c}-{e}-kz{kz:g}-kv{kv:g}")
+
+
+_COUNTS = ("steps", "rejects", "edges")
+
+
+def _kind(item):
+    """(kind, number, base) of one grade() failure: a refusal or a warning is
+    its own text (60 chars: the exception type and the message head);
+    ``"P_D +5.61e-04 rel"`` -> ("drift", 5.61e-4, None);
+    ``"steps 1326 vs 2045"`` -> ("count", 1326, 2045)."""
+    if item.startswith(("refused:", "warns:")):
+        return item[:60], None, None
+    key, num, *rest = item.split()
+    if key in _COUNTS:
+        return "count", float(num), float(rest[1])
+    return "drift", abs(float(num)), None
+
+
+def failure_kind_problems(bad, pinned):
+    """What in a cell's failures ``bad`` is not the kind ``pinned`` records.
+    Refusals and warnings must be the pinned ones (type and message head).
+    Drifts and counts are decided at round-off (measured under fuzz seeds
+    0..60: a pinned P_D +3.4e-4 read +1.8e-4, rejects 85 read 145, and a
+    count can fail on a cell pinned for its warning only), so they are
+    bounded, not matched: a drift at most 10x the largest pinned drift
+    (1e-3 where none is pinned), a count at most 4x the larger of its
+    base and its pinned value (50 at least). A failure the cell no longer
+    has is not a problem (the cell got better)."""
+    want = [_kind(x) for x in pinned.split("; ")]
+    texts = {k for k, _, _ in want if k not in ("drift", "count")}
+    drift_cap = 10.0 * max([v for k, v, _ in want if k == "drift"], default=1e-4)
+    count_pin = max([v for k, v, _ in want if k == "count"], default=0.0)
+    out = []
+    for item in bad:
+        k, v, base = _kind(item)
+        if k == "drift":
+            ok = v <= drift_cap
+        elif k == "count":
+            ok = v <= max(4.0 * max(base, count_pin), 50.0)
+        else:
+            ok = k in texts
+        if not ok:
+            out.append(f"{item!r} is not the failure pinned for this cell ({pinned!r})")
+    return out
 
 
 @pytest.mark.parametrize("circuit,engine,kz,kv", list(_cells()))
 def test_scale_invariance_cell(circuit, engine, kz, kv):
+    """A cell passes the battery's rules, or fails exactly the way MEASURED
+    pins it (review of 6844e6f66: an xfail cell that crashed stayed XFAIL)."""
     bad = grade(circuit, engine, kz, kv)
-    assert not bad, bad
+    pinned = MEASURED.get((circuit, engine, kz, kv))
+    if pinned is None:
+        assert not bad, bad
+    else:
+        problems = failure_kind_problems(bad, pinned)
+        assert not problems, problems
+
+
+def test_failure_kind_check_catches_a_crash_and_a_moved_drift():
+    pinned = "P_D +5.61e-04 rel; steps 1326 vs 2045"
+    assert not failure_kind_problems(["P_D +1.8e-04 rel", "rejects 145 vs 84"], pinned)
+    assert not failure_kind_problems([], pinned)   # cured: not a problem
+    assert failure_kind_problems(["refused: RuntimeError: boom"], pinned)
+    assert failure_kind_problems(["vo -1.0e-01 rel"], pinned)   # a blow-up
+    assert failure_kind_problems(["steps 90000 vs 2045"], pinned)
+    assert failure_kind_problems(["warns: held in a state its commutation rule forbids"], pinned)
+    assert failure_kind_problems(["refused: ValueError: x"],
+                                 "refused: SingularError: run_transient: the step ending at t ")
 
 
 @pytest.mark.parametrize("circuit,engine", [(c, e) for c in CIRCUITS for e in _engines(c)])
