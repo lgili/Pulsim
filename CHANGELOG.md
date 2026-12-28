@@ -12,6 +12,77 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `device_loss_summary` entries carry a `units` map naming the unit of every numeric key; `commutation_events` and `reinit_records` members carry `units`; a reinit record does not see its circuit, so its domain-bound members (`charges`, `areas`, `lambda_`, `dW`, `energies`) read `?` there and `res.record_units(rec)` names them from its devices' and nodes' domains (`C` / `V*s` electrical, `N·m·s` / `rad` on a machine shaft, `?` across a clutch's two sides). A PMSM / induction-machine phase's `M_a.power` / `M_a.i(from)` read `W` / `A`, as `res[...]` reads them.
 - The units are read from the circuit's domain tables on the first query and cached with the run: `simulate()` computes none (no run cost), every stored array and reading unchanged. The "Result traces carry no unit" limitation is removed.
 - A unit the circuit does not establish reads `?` (never a default `V` / `A`); `scope` prints none. An induction machine's rotor flux nodes read `V*s` (their capacitors `V`), a PMSM's angle capacitor `rad/s`, a DC machine's speed / angle nodes `rad/s` / `rad` (its shaft devices `N·m`). Loss-summary entries of magnetic parts read `A/V`, `W`, `J`; a DC machine's friction resistor `N·m`, `W`; a thermal element's `p(dev)` reads `degC*W` in `res.unit` too (it is not a power). A machine's stated speed / angle unit spreads along the generic devices of its shaft network; a device between two nodes of different units reads `?`. A bare name that is both a node and a device, `dev.power` on a device without a power trace, and `v(a)/2` are refused with their own message.
+### Fixed (wave 62, variable step)
+
+- `trbdf2`: a light-load diode bridge no longer misses recharges. A V_f = 0.7 V bridge
+  onto 1 mF at R = 3e5 / 1e6 took 8 / 5 of 10 recharges, onto 10 mF at R = 1e4 7 of 10
+  (ripple 6.56 / 2.96 / 20.0 mV against 3.28 / 0.985 / 9.81 mV on `dsed`); it now takes
+  10 of 10 on both integrators and the ripple is within 0.12 % of `dsed` (esdirk43 at 1e6:
+  +0.59 %). A 20 kHz bridge
+  at 1e5 / 100 uF took 0 of 128 and now takes 128. A step that jumps a diode's forward
+  window is retaken to end inside it (`res._trbdf2_stats['n_hidden_windows']` counts
+  them); such runs take 3 to 55 % more steps.
+- `trbdf2`: a step cap `dt` no longer makes a diode bridge miss its recharges. The step's
+  round-off bound on each diode grows as the step shrinks (75 mV at `dt` = 1 us onto 1 mF)
+  while the floating island's common mode does not move, so one diode of the pair read forward
+  alone first and the pair's sum crossed later, under that bound: neither was taken. A
+  V_f = 0.7 V bridge onto 1 mF took 4 / 1 / 0 of 8 recharges at R = 1e4 / 1e5 / 1e6 with
+  `dt` = 1 us (ripple 196 / 68.9 / 7.9 mV against 97.1 / 9.81 / 0.985 mV on `dsed`) and 4 of 8
+  at 1e6 with `dt` = 10 us; the pair's sum is now the crossing whatever its diodes read
+  alone, and every `dt` from 100 us to 0.1 us takes 8 of 8 with the ripple within 0.01 % of
+  `dsed`.
+- `trbdf2`: the diode charge of a light-load rectifier read from the rows stays open
+  (bridge onto 1 mF at R = 1e5 / 3e5 / 1e6: -0.59 / -1.76 / -6.3 % against `dsed`; 10 mF at
+  1e4 -3.8 %; 3 mF at 1e6 -48.9 %; the half-wave and 3 mF / 3 MOhm / 60 Hz worse). Storing
+  the step's quadrature mean was tried and not landed: it broke the charge balance between
+  series diodes and made the readers disagree (`docs/known-limitations.md`).
+
+### Fixed (wave 67, exact engine: fast rings without `dt`)
+
+- `engine="dsed"` without `dt` still lost turn-ons of a diode that conducts on every
+  period of a fast ring, silently, on long steps. Two scan starts skipped the first scan
+  interval: a start the rounding-band test read as decided while the step's own band read
+  it as not yet significant (by 4.969e-12 against 4.973e-12 V), and a re-start just past
+  the threshold after a graze that the mode decision kept off (the next turn-on 2 ns
+  later sat in the same interval). Event counts now equal the `dt=1e-9` run's: snubbed
+  boost 5 nH / 20 pF 5212 -> 5914, flyback 200 uH / k = 0.99999 13984 -> 18894, boost
+  20 nH / 20 pF 8296 -> 8338, flyback k = 0.99999 7562 -> 7564.
+- `engine="dsed"` without `dt`: a run that follows a ring of period at most 1e-3 of
+  `dt_max` (10 ns by default) event by event stops with `ConvergenceError`
+  (`kind="max_steps"`, naming the diode, its period and the event count) once it has
+  stored 1.5 million rows, instead of running on into gigabytes; only a run in which one
+  diode fired 33 times inside `dt_max`/100 (what earlier releases refused as
+  chattering) stops there; the row count stops no other run (snubbed boost
+  20 nH / 50 pF, 130 us: 9021 events as `dt=1e-9`, 1.60 million rows). The output rule samples
+  such a ring about 440 times per period (its `output_rtol` promise): the snubbed boost
+  20 nH / 20 pF stored 1.86 million rows in 65 us (735 MB; one `res.avg` then took
+  2.4 GB) where `dt=1e-9` stores 66 thousand. Pass `dt`, or `dt_out` (same events,
+  fewer rows); the message names both.
+- The chattering guard's "no time advance" floor on the numerical (non-exact) step path
+  is two of that locator's time resolutions (1e-10 s); it was the exact path's last value,
+  or 0.
+
+### Fixed (wave 66, exact engine: rings after a diode turn-off)
+
+- `engine="dsed"` without `dt` lost a diode turn-on one ring period after a turn-off
+  when the step was long (silent wrong event count). After a turn-off the turn-on test
+  starts inside its rounding band, and the scan searched only intervals whose two ends
+  were clear of that band; on a long step the first interval (7.3 ns on a 7.5 us step)
+  holds a whole 6.28 ns ring. Such a start is now decided the way a start at exactly
+  zero is. DCM flyback, coupling 0.9999, 190 us: 2590 events (1276 turn-ons) -> 2760
+  (1361), the `dt=1e-9` and `dt=5e-10` count; `rms i(D2)` 11.86434065 -> 11.86434035
+  (the `dt` value). Same wall time; the 99 ps ring cases of the previous wave read the
+  same 2057 predicate values.
+- `engine="dsed"`: a diode that really conducts once per ring period is no longer
+  refused as chattering. The guard counted 32 fires inside 100 ns; it now counts only
+  re-fires with no time advance the event locator can resolve (2 of its time
+  resolutions), 33 in a row. The DCM boosts at 4 and 20 times their length (5 nH /
+  50 pF ring, 3.14 ns), refused at 55.6 us, now run with the `dt=1e-9` run's event
+  count (6991 / 39561; snubbed 6325 / 33239) and readings within 1.4e-10 (averages,
+  RMS, diode loss). The step-cap and no-progress refusals name the ringing diode,
+  its period and the event count. The 500 MHz rectifier that the chatter tests used
+  (it commutes twice per 2 ns) now reaches the end-of-run diode-law check, which
+  refuses it typed (its turn-off is degenerate; also with `dt=1e-11`).
 
 ### Changed (wave 65, exact engine readings on many rows)
 

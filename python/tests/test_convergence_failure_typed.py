@@ -14,7 +14,7 @@ from pulsim.design import SteadySpec
 KINDS = ("settle", "chatter", "no_progress", "max_steps", "nan")
 
 
-def _chattering_rectifier(_design=None):
+def _rectifier_500mhz(_design=None):
     # core/tests/dsed/test_convergence_failure.cpp, chatter case: tau = 1 ps
     # at 500 MHz, the diode commutes twice per 2 ns period (deterministic).
     b = p.CircuitBuilder()
@@ -26,26 +26,33 @@ def _chattering_rectifier(_design=None):
 
 
 @pytest.mark.parametrize("engine", ["dsed", "exact"])
-def test_a_chattering_diode_is_a_typed_convergence_error(engine):
-    with pytest.raises(p.ConvergenceError) as ei:
-        p.simulate(_chattering_rectifier(), t_end=1e-6, engine=engine)
-    e = ei.value
-    assert type(e) is p.ConvergenceError            # not SimulationAborted
-    assert isinstance(e, RuntimeError)              # old `except RuntimeError` still works
-    assert e.kind == "chatter"
-    assert e.device.startswith("D1 ")
-    assert 0.0 <= e.t_failed < 2e-7
-    assert f"{e.device} is chattering" in str(e)
+def test_a_real_periodic_commutation_is_not_a_chatter_give_up(engine):
+    # This circuit was the chatter give-up's trigger (32 fires inside 100 ns). It is a real
+    # commutation (each fire advances t by part of the 2 ns period); chatter is now a mode
+    # loop with no time advance, reached in core/tests only (test hook), where kind and
+    # device are asserted. The run now reaches the stored-sample law check, which refuses it
+    # (D1 OFF under 31 mV at 0.999 ns, also with dt=1e-11: its turn-off is degenerate, the
+    # 1 fF current cancels i_D where v_s is still 31 mV): a typed refusal either way, never
+    # the chatter give-up. A degenerate point: either typed outcome is accepted.
+    try:
+        r = p.simulate(_rectifier_500mhz(), t_end=1e-6, engine=engine)
+    except p._pulsim.DiodeModeInconsistentError as e:
+        assert "D1" in str(e)
+    except p.ConvergenceError as e:
+        raise AssertionError(f"refused as {e.kind}: {e}") from e
+    else:
+        assert len(r.event_times) >= 800
 
 
 def test_a_real_kernel_give_up_is_a_failed_design_record(monkeypatch):
     # The evaluator's own transient of a design lands on other checks first, so its
-    # simulate() is replaced by the chattering run: the exception object is the
-    # translator's, raised from C++.
-    real = p.simulate
-
+    # simulate() is replaced by a give-up carrying the translator's fields (bindings.cpp:
+    # kind, t_failed, device; no Python run reaches a C++ give-up deterministically since
+    # the 500 MHz rectifier above stopped being refused as chatter).
     def chatter(*a, **k):
-        return real(_chattering_rectifier(), t_end=1e-6, engine="dsed")
+        e = p.ConvergenceError("PEDSimulator: D1 (branch #1) is chattering at t = 1e-08 s")
+        e.kind, e.t_failed, e.device = "chatter", 1e-8, "D1 (branch #1)"
+        raise e
     monkeypatch.setattr(p, "simulate", chatter)
     from . import test_design_evaluation as tde
     rec = tde._ev(engine="dsed", steady=SteadySpec(method="transient")).evaluate(tde.CCM)
