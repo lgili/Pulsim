@@ -959,7 +959,8 @@ class SimulationResult:
         ``"v(w)"`` of a PMSM speed node -> ``"rad/s"``, ``"i(R1)"`` -> ``"A"``
         (``"W"`` for a thermal element, ``"N·m"`` mechanical, ``"V"`` (flux rate)
         for a magnetic one), ``"p(D1)"`` -> ``"W"``, ``"S1.on"`` -> ``"1"``; a
-        bare node name gives its across unit, a device name its current's unit.
+        bare node name gives its across unit, a device name its current's unit,
+        a state name (``builder.state_var_names()``: ``"V(out)"``) its column's.
         The same on every engine. ``ValueError`` for ``v(a,b)`` across two
         domains or an expression of several readings (``"v(a)*i(L1)"``: products
         of units are not computed); :class:`NetlistError` (a ``ValueError``) for
