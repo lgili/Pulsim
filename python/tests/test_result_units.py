@@ -436,3 +436,19 @@ def test_machine_phase_channels_have_units_as_res_reads_them(machine):
     with pytest.raises(ValueError, match="no power channel"):
         r.unit("Bload.power")   # res[...] refuses this one
 
+def test_unit_answers_are_cached_with_the_run_and_free_it():
+    import gc
+    import weakref
+    b, fn = _buck()
+    r = _run(b, 2e-5, "pwl", switch_fn=fn)
+    assert "_unit_cache" not in r.__dict__   # simulate() computes no unit
+    assert r.unit("v(out)") == "V" and r.state_units == r.state_units
+    assert r._unit_cache["v(out)"] == "V"
+    su = r.state_units
+    su[0] = "x"   # a copy: the cache is not the caller's list
+    assert r.state_units[0] == "V"
+    w = weakref.ref(r)
+    del r, su
+    gc.collect()
+    assert w() is None
+

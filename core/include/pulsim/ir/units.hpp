@@ -51,7 +51,7 @@ inline constexpr std::string_view kUnknownUnit = "?";
 class UnitTable {
 public:
     explicit UnitTable(const builder::CircuitBuilder& b)
-        : b_(b), dom_(Circuit::resolve_domains_(b)) {}
+        : b_(b), dom_(Circuit::resolve_domains_(b, true)) {}
 
     /// Across unit of node `i` (ground: V).
     [[nodiscard]] std::string_view node_unit(Index i) const {

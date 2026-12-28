@@ -47,13 +47,29 @@ def result_unit(self, probe: str) -> str:
     that is both a node and a device, or ``dev.power`` on a device without a
     power trace; :class:`NetlistError` (a ``ValueError``) for an unknown
     name. An integral's unit is this unit times ``s``."""
+    cache = _cache_of(self)
+    hit = cache.get(probe)
+    if hit is None:
+        hit = cache[probe] = _unit_uncached(self, probe)
+    return hit
+
+
+def _cache_of(res) -> dict:
+    """The run's unit answers (strings only: the result never holds itself)."""
+    c = res.__dict__.get("_unit_cache")
+    if c is None:
+        c = res._unit_cache = {}
+    return c
+
+
+def _unit_uncached(self, probe):
     builder = _builder_of(self)
     alias = builder._resolve_alias(probe) if hasattr(builder, "_resolve_alias") else None
     if alias is not None:
         probe = alias[1]
     names = builder.state_var_names()   # "V(out)", "I(L)": a state column's own name
     if probe in names:
-        return _pulsim.state_units(builder)[names.index(probe)]
+        return result_state_units(self)[names.index(probe)]
     try:
         return _pulsim.probe_unit(builder, str(probe))
     except LookupError as exc:
@@ -66,7 +82,14 @@ def result_unit(self, probe: str) -> str:
 def result_state_units(self) -> "list[str]":
     """One unit per column of ``res.states`` (node across units, then the
     source / inductor / branch-switch currents' through units)."""
-    return _pulsim.state_units(_builder_of(self))
+    cache = _cache_of(self)
+    su = cache.get(_STATE_UNITS)
+    if su is None:
+        su = cache[_STATE_UNITS] = tuple(_pulsim.state_units(_builder_of(self)))
+    return list(su)
+
+
+_STATE_UNITS = object()   # the cache key of res.state_units (no probe name)
 
 
 def _domain_table(across: str, through: str) -> "dict[str, str]":
@@ -101,31 +124,31 @@ def add_loss_units(summary: list, builder) -> None:
     resistor's ``i_avg`` is a heat flow in W, a magnetic resistance's
     ``R_m`` is A/V). An excess-loss element's summary reads MMF [A] and flux
     rate [V] under electrical names, so it keeps them. The map is computed
-    once per (kind, units, keys) and copied."""
+    once per (kind, units, keys) and copied: a key's value type is fixed by
+    the code that writes it (a later entry whose value is not a number keeps
+    the unit, one whose None became a number has none: never a wrong one)."""
     bu = None
-    cache, memo = _LOSS_CACHE, {}
+    cache = _LOSS_CACHE
     for e in summary:
         kind = e.get("kind")
         if kind == "excess_loss":
-            pair = ("V", "A")
+            pair = _VA
         else:
             if bu is None:
                 bu = _pulsim.branch_units(builder)
             bid = e.get("branch_id", -1)
-            pair = bu[bid] if type(bid) is int and 0 <= bid < len(bu) else (UNKNOWN, UNKNOWN)
-        keys, types = tuple(e), tuple(map(type, e.values()))   # types decide "numeric"
-        last = memo.get((kind, pair))
-        if last is not None and last[0] == keys and last[1] == types:
-            units = last[2]   # the previous entry of this kind: no hashing of the long key
-        else:
-            key = (kind, pair, keys, types)
-            units = cache.get(key)
-            if units is None:
-                if len(cache) > 1024:
-                    cache.clear()
-                units = cache[key] = loss_units(e, *pair)
-            memo[(kind, pair)] = (keys, types, units)
+            pair = bu[bid] if type(bid) is int and 0 <= bid < len(bu) else _NO_PAIR
+        key = (kind, pair, tuple(e))
+        units = cache.get(key)
+        if units is None:
+            if len(cache) > 1024:
+                cache.clear()
+            units = cache[key] = loss_units(e, *pair)
         e["units"] = units.copy()
+
+
+_VA = ("V", "A")
+_NO_PAIR = (UNKNOWN, UNKNOWN)
 
 
 def _commutation_units(self) -> "dict[str, str]":

@@ -122,12 +122,16 @@ public:
     /// The domain of every node (index = unknown), as `nodes()` reports
     /// it, and the across unit of each. Throws `std::invalid_argument`
     /// naming the device, the pin and the node of a connection across
-    /// domains.
+    /// domains. `with_units`: also the units no domain implies (a DC
+    /// machine's shaft, an induction machine's rotor flux, a stated unit
+    /// spread along its group); they never change a domain, so the
+    /// simulation path (from_builder) skips them.
     struct Domains {
         std::vector<Domain> domain;
         std::vector<std::string_view> unit;
     };
-    [[nodiscard]] static Domains resolve_domains_(const builder::CircuitBuilder& b) {
+    [[nodiscard]] static Domains resolve_domains_(const builder::CircuitBuilder& b,
+                                                  bool with_units = false) {
         const auto& g = b.graph();
         const auto& pool = b.pool();
         const auto n = static_cast<std::size_t>(g.num_nodes());
@@ -176,17 +180,13 @@ public:
         for (const auto& m : pool.induction_machines()) {   // add-mna-native-machines
             typed(g.branch_name(m.branch_id[0]), "omega", m.omega_node,
                   Domain::Mechanical, "rad/s");
-            // the rotor flux nodes: their voltages ARE lambda_r [Wb = V*s]
-            for (const Index rn : m.rotor_node) {
-                typed(g.branch_name(m.branch_id[0]), "psi_r", rn, Domain::Electrical, "V*s");
-            }
         }
         // A dc_machine's shaft (machines.py add_dc_machine): `{name}.j` sits
         // on the speed node, `{name}.ct` on the angle node. Unit only: the
         // node keeps the domain the circuit gives it (no new refusal).
         std::vector<std::pair<Index, std::string_view>> shaft;
         for (const auto& c : b.composites()) {
-            if (c.kind != "dc_machine") continue;
+            if (!with_units || c.kind != "dc_machine") continue;
             for (const auto& mem : c.members) {
                 const std::string_view u = mem == c.name + ".j" ? "rad/s"
                                          : mem == c.name + ".ct" ? "rad" : "";
@@ -218,8 +218,8 @@ public:
         // from a thermal junction to a new case node makes the case thermal).
         // Two decided domains meeting in one pair are refused; a group no
         // declaration or typed pin reaches is electrical.
-        std::vector<char> decided(n, 0);   // declared or typed before the spread
-        for (std::size_t k = 0; k < n; ++k) decided[k] = why[k].empty() ? 0 : 1;
+        std::vector<char> decided(with_units ? n : 0, 0);   // declared or typed before the spread
+        for (std::size_t k = 0; k < decided.size(); ++k) decided[k] = why[k].empty() ? 0 : 1;
         std::vector<std::size_t> up(n);
         for (std::size_t k = 0; k < n; ++k) up[k] = k;
         auto root = [&](std::size_t k) {
@@ -254,10 +254,21 @@ public:
             const int d = dom[root(k)];
             dom[k] = d < 0 ? 0 : d;
         }
+        // An induction machine's rotor flux nodes: their voltages ARE
+        // lambda_r [Wb = V*s] (unit only, on the electrical node they are).
+        for (const auto& m : pool.induction_machines()) {
+            for (const Index rn : m.rotor_node) {
+                const auto k = static_cast<std::size_t>(rn);
+                if (with_units && rn >= 0 && dom[k] == static_cast<int>(Domain::Electrical)
+                    && unit[k].empty()) {
+                    unit[k] = "V*s";
+                }
+            }
+        }
         // A stated unit (typed pin, shaft) spreads along generic devices to the
         // nodes nothing decided, as the domain does; a group holding two
         // stated units gives those nodes the unknown marker "?".
-        {
+        if (with_units) {
             std::vector<std::string_view> gu(n);
             std::vector<char> clash(n, 0);
             for (std::size_t k = 0; k < n; ++k) {
@@ -548,7 +559,7 @@ private:
         auto* d = &out;
         const auto& g = dd.lowered.graph();
         const auto& pool = dd.lowered.pool();
-        const auto doms = resolve_domains_(dd.lowered);
+        const auto doms = resolve_domains_(dd.lowered, true);
 
         Hash s;  // structure
         s.idx(g.num_nodes());
