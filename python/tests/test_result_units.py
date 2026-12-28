@@ -215,9 +215,10 @@ def test_event_records_name_their_units():
               on_impulse="record", discontinuity_restart=True)
     (rec,) = rr.reinit_records
     assert rec.kind == "capacitor_loop"
-    # the record alone does not see its circuit: domain-bound members "?"
-    assert rec.units == {"t": "s", "dW": "?", "charges": "?", "areas": "?",
-                         "energies": "?", "lambda_": "?"}
+    # the record alone does not see its circuit: domain-bound members "?";
+    # an energy is J in every domain
+    assert rec.units == {"t": "s", "dW": "J", "charges": "?", "areas": "?",
+                         "energies": "J", "lambda_": "?"}
     assert rr.record_units(rec) == {"t": "s", "dW": "J", "charges": "C", "areas": "?",
                                     "energies": "J", "lambda_": "C"}
 
@@ -498,7 +499,8 @@ def test_a_clutch_record_never_reads_coulomb():
         u = r.record_units(rec)
         assert rec.devices == ["S"], rec.devices
         # S joins w (rad/s) to w2 (behind the switch: V): no one unit, never C
-        assert u["charges"] == u["lambda_"] == u["dW"] == "?", u
+        assert u["charges"] == u["lambda_"] == "?", u
+        assert u["dW"] == u["energies"] == rec.units["dW"] == "J", u   # energy: J anywhere
         assert "C" not in rec.units.values()
     with pytest.raises(p.NetlistError, match='"S": pin to'):   # the far side cannot be declared
         b.node("w2", "mechanical")

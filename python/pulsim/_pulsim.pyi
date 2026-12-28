@@ -976,10 +976,9 @@ class SimulationResult:
         from the domains of its devices and nodes: a capacitor loop's
         ``charges`` / ``lambda_`` are its devices' through unit times s (C;
         N·m·s on a machine shaft), a cut set's ``lambda_`` and ``areas`` the
-        across unit times s (V*s; rad on a speed node), ``dW`` / ``energies``
-        J where the devices' power is W. ``"?"`` where the circuit does not
-        establish one unit (devices of two domains, a clutch whose far side
-        reads electrical).
+        across unit times s (V*s; rad on a speed node); ``dW`` / ``energies``
+        are J. ``"?"`` where the circuit does not establish one unit (devices
+        of two domains, a clutch whose far side reads electrical).
         """
         ...
     @property
@@ -2981,7 +2980,7 @@ class EventIterationBreach:
         ...
 class ReinitRecord:
     """
-    One impulsive re-initialisation (add-branch-form-ideal-switch D4): kind 'cut_set' (lambda = flux, V*s) or 'capacitor_loop' (lambda = charge, C), or on the exact engine 'start_projection' (a given initial state the start mode cannot keep, moved at t0; projection_gap the largest move); dW the energy removed [J]; sample the stored sample of the step that carried the pulse (-1: not stored).
+    One impulsive re-initialisation (add-branch-form-ideal-switch D4): kind 'cut_set' (lambda = flux) or 'capacitor_loop' (lambda = charge), or on the exact engine 'start_projection' (a given initial state the start mode cannot keep, moved at t0; projection_gap the largest move); dW the energy removed [J]; lambda_, charges and areas take their devices' domain (V*s / C electrical, N·m·s / rad on a machine shaft): res.record_units(rec) names them; sample the stored sample of the step that carried the pulse (-1: not stored).
     """
     @property
     def area_nodes(self) -> list[str]:
@@ -2991,7 +2990,7 @@ class ReinitRecord:
     @property
     def areas(self) -> list[float]:
         """
-        The impulse's volt-seconds [V*s] at each of area_nodes (NaN where the instant's network does not decide it). res.avg / res.integral add it to v(node).
+        The impulse's volt-seconds (V*s electrical) at each of area_nodes (NaN where the instant's network does not decide it). res.avg / res.integral add it to v(node).
         """
     @property
     def cause(self) -> str:
@@ -3001,7 +3000,7 @@ class ReinitRecord:
     @property
     def charges(self) -> list[float]:
         """
-        A capacitor loop's impulse charge [C] through each of devices, from -> to (the sign of i(device)); NaN where KCL at its terminals does not decide it; empty when the engine attributes none. res.avg / res.integral and device_loss_summary add it to i(device).
+        A capacitor loop's impulse charge (C electrical) through each of devices, from -> to (the sign of i(device)); NaN where KCL at its terminals does not decide it; empty when the engine attributes none. res.avg / res.integral and device_loss_summary add it to i(device).
         """
     @property
     def dW(self) -> float:
@@ -3041,10 +3040,11 @@ class ReinitRecord:
     @property
     def units(self) -> dict[str, str]:
         """
-        Units of the members that hold a physical value. The record does not
-        see its circuit: ``charges``, ``areas``, ``dW``, ``energies`` and
-        ``lambda_`` (a flux on a cut set, a charge on a capacitor loop) read
-        ``"?"`` here, since on a machine shaft they are N·m·s, rad, ...;
+        Units of the members that hold a physical value: ``t`` s, ``dW`` and
+        ``energies`` J (an energy in every domain). The record does not see its
+        circuit, so ``charges``, ``areas`` and ``lambda_`` (a flux on a cut set,
+        a charge on a capacitor loop) read ``"?"`` here: their unit is their
+        devices' domain (C / V*s electrical, N·m·s / rad on a machine shaft);
         ``res.record_units(rec)`` names them from the circuit's domains
         (``projection_gap`` mixes constraint rows: no one unit).
         """

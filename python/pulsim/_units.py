@@ -157,14 +157,14 @@ def _commutation_units(self) -> "dict[str, str]":
 
 
 def _reinit_units(self) -> "dict[str, str]":
-    """Units of the members that hold a physical value. The record does not
-    see its circuit: ``charges``, ``areas``, ``dW``, ``energies`` and
-    ``lambda_`` (a flux on a cut set, a charge on a capacitor loop) read
-    ``"?"`` here, since on a machine shaft they are N·m·s, rad, ...;
+    """Units of the members that hold a physical value: ``t`` s, ``dW`` and
+    ``energies`` J (an energy in every domain). The record does not see its
+    circuit, so ``charges``, ``areas`` and ``lambda_`` (a flux on a cut set,
+    a charge on a capacitor loop) read ``"?"`` here: their unit is their
+    devices' domain (C / V*s electrical, N·m·s / rad on a machine shaft);
     ``res.record_units(rec)`` names them from the circuit's domains
     (``projection_gap`` mixes constraint rows: no one unit)."""
-    out = {"t": "s", "dW": UNKNOWN, "charges": UNKNOWN, "areas": UNKNOWN,
-           "energies": UNKNOWN}
+    out = {"t": "s", "dW": "J", "charges": UNKNOWN, "areas": UNKNOWN, "energies": "J"}
     if self.kind in ("cut_set", "capacitor_loop"):
         out["lambda_"] = UNKNOWN
     return out
@@ -187,10 +187,9 @@ def result_record_units(self, rec) -> "dict[str, str]":
     from the domains of its devices and nodes: a capacitor loop's
     ``charges`` / ``lambda_`` are its devices' through unit times s (C;
     N·m·s on a machine shaft), a cut set's ``lambda_`` and ``areas`` the
-    across unit times s (V*s; rad on a speed node), ``dW`` / ``energies``
-    J where the devices' power is W. ``"?"`` where the circuit does not
-    establish one unit (devices of two domains, a clutch whose far side
-    reads electrical)."""
+    across unit times s (V*s; rad on a speed node); ``dW`` / ``energies``
+    are J. ``"?"`` where the circuit does not establish one unit (devices
+    of two domains, a clutch whose far side reads electrical)."""
     out = _reinit_units(rec)
     builder = _builder_of(self)
     bu = _pulsim.branch_units(builder)
@@ -201,8 +200,6 @@ def result_record_units(self, rec) -> "dict[str, str]":
         except (LookupError, ValueError):   # a name the circuit does not hold: no unit
             pairs.append((UNKNOWN, UNKNOWN))
     if pairs:
-        power = _one(_power_unit(a, t) for a, t in pairs)
-        out["dW"] = out["energies"] = _times_s(power) if power == "W" else UNKNOWN
         through = _one(t for _, t in pairs)
         across = _one(a for a, _ in pairs)
         out["charges"] = _times_s(through)
@@ -214,12 +211,6 @@ def result_record_units(self, rec) -> "dict[str, str]":
     if nodes:
         out["areas"] = _times_s(_one(result_unit(self, f"v({n})") for n in nodes))
     return out
-
-
-def _power_unit(across: str, through: str) -> str:
-    if UNKNOWN in (across, through):
-        return UNKNOWN
-    return "W" if (across, through) in _POWER else f"{across}*{through}"
 
 
 def install(result_cls) -> None:

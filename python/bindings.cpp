@@ -3628,10 +3628,12 @@ void init_module(py::module_& m) {
 
     py::class_<ReinitRecord>(m, "ReinitRecord",
         "One impulsive re-initialisation (add-branch-form-ideal-switch "
-        "D4): kind 'cut_set' (lambda = flux, V*s) or 'capacitor_loop' "
-        "(lambda = charge, C), or on the exact engine 'start_projection' "
+        "D4): kind 'cut_set' (lambda = flux) or 'capacitor_loop' "
+        "(lambda = charge), or on the exact engine 'start_projection' "
         "(a given initial state the start mode cannot keep, moved at t0; "
-        "projection_gap the largest move); dW the energy removed [J]; sample the "
+        "projection_gap the largest move); dW the energy removed [J]; lambda_, "
+        "charges and areas take their devices' domain (V*s / C electrical, "
+        "N·m·s / rad on a machine shaft): res.record_units(rec) names them; sample the "
         "stored sample of the step that carried the pulse (-1: not "
         "stored).")
         .def_readonly("t", &ReinitRecord::t)
@@ -3646,7 +3648,7 @@ void init_module(py::module_& m) {
                       "The switch the impulsive energy dW is booked to "
                       "(pulsim.losses.impulse_losses).")
         .def_readonly("charges", &ReinitRecord::charges,
-                      "A capacitor loop's impulse charge [C] through each of "
+                      "A capacitor loop's impulse charge (C electrical) through each of "
                       "devices, from -> to (the sign of i(device)); NaN where "
                       "KCL at its terminals does not decide it; empty when the "
                       "engine attributes none. res.avg / res.integral and "
@@ -3655,7 +3657,7 @@ void init_module(py::module_& m) {
                       "The nodes an inductor cut's impulse puts volt-seconds on "
                       "(see areas); a node left out holds none.")
         .def_readonly("areas", &ReinitRecord::areas,
-                      "The impulse's volt-seconds [V*s] at each of area_nodes "
+                      "The impulse's volt-seconds (V*s electrical) at each of area_nodes "
                       "(NaN where the instant's network does not decide it). "
                       "res.avg / res.integral add it to v(node).")
         .def_readonly("energy_devices", &ReinitRecord::energy_devices,
