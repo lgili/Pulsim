@@ -624,8 +624,10 @@ def with_event_limits(result):
     strictly increasing and ``view.v()`` / ``view.i()`` show every jump
     as a jump. An event INSIDE a stored step (the fixed engine's event
     split) is inserted as its own rows, left limit at its time and right
-    limit one ulp later. A result without event limits is returned as it
-    is. On ``trbdf2`` every gate edge, restart corner and located diode
+    limit one ulp later. A fixed-engine step the restart rule sub-stepped
+    is shown as its pieces, one row each (so ``view.at`` and a peak read
+    the solved pieces, not a line over the step). A result without event
+    limits is returned as it is. On ``trbdf2`` every gate edge, restart corner and located diode
     commutation has its right limit; the probe rows that engine stores just
     after some events are no step's end (``result.probe_rows``, carried by
     the view with False on the rows it inserts).

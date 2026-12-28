@@ -133,7 +133,8 @@ struct StepLines {
     // starts above (x_start, right[]: the lines' business, never a limit).
     // `rl_*`: run_restart's scratch; `rl_start*`: at the step start, set
     // only where something happens; `rl_right*`: per inner event; `held`:
-    // the mixed step's held-pieces row (quadrature, not an event).
+    // the mixed step's held-pieces row (quadrature, not an event); `piece`: a
+    // held row that starts a sub-step piece (a solved state: an inner event row).
     Vector rl_x, rl_start;
     topology::SwitchStateMask rl_m, rl_m_start;
     // rl_left / rl_start_left: a continuity point (a located V_f = 0
@@ -141,7 +142,7 @@ struct StepLines {
     bool rl_ok = false, rl_start_ok = false, rl_left = false, rl_start_left = false;
     std::vector<Vector> rl_right;
     std::vector<topology::SwitchStateMask> rl_m_right;
-    std::vector<bool> rl_right_ok, held;
+    std::vector<bool> rl_right_ok, held, piece;
     // the event at the row carries a recorded jump: the row is x(t_e+) BEFORE
     // the collapse the record reports; the regular part (the loss tracker's
     // edge reading) starts after it, at the lines' start
@@ -179,6 +180,7 @@ struct StepLines {
         rl_m_right.resize(m);
         rl_right_ok.resize(m);
         held.resize(m);
+        piece.resize(m);
         rl_right_jump.resize(m);
         rl_c_right.resize(m);
         rl_left_right.resize(m);
