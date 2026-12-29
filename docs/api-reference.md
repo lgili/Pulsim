@@ -964,7 +964,7 @@ Every name in `pulsim.__all__` (3.2), with the first line of its docstring (`hel
 | `CoreLossElements` | class | Result of `fit_core_loss_elements`. |
 | `CoreMaterial` | class | One ferrite / powder-core material. |
 | `DcMotor` | class | A DC motor instance. Holds parameters + a `Mechanical` block. |
-| `Decimate` | class | ``RecordOptions.when``: keep every n-th row (task 8.1); the same as |
+| `Decimate` | class | ``RecordOptions.when``: keep every n-th row; the same as ``simulate(store_every=n)``. |
 | `DelayBlock` | class | FIFO-buffer delay: outputs the input from `samples` updates ago. |
 | `device_fields` | function | The value fields of device kind ``kind`` (its YAML / ``components()`` |
 | `device_loss_summary` | function | Walk every resistor, inductor, ideal-switch and switched-diode |
