@@ -604,7 +604,7 @@ def with_inner_events(result):
     return out
 
 
-def with_event_limits(result):
+def with_event_limits(result, collapse: bool = False):
     """The result's trace with BOTH limits of every event (public
     accessor, ``pulsim.with_event_limits``).
 
@@ -626,7 +626,12 @@ def with_event_limits(result):
     split) is inserted as its own rows, left limit at its time and right
     limit one ulp later. A fixed-engine step the restart rule sub-stepped
     is shown as its pieces, one row each (so ``view.at`` and a peak read
-    the solved pieces, not a line over the step). A result without event
+    the solved pieces, not a line over the step). At a re-initialisation
+    record's step the right limit is the state BEFORE the record's collapse
+    (a cut current through the OFF device: 3.24e9 V through 1 GOhm on a
+    push-pull); ``collapse=True`` adds one more row, one ulp later, holding
+    the state after it (``with_right_limits(collapse=True)``: 24.00002377 V
+    there, where ``engine='dsed'`` stores 24.0000238 V). A result without event
     limits is returned as it is. On ``trbdf2`` every gate edge, restart corner and located diode
     commutation has its right limit; the probe rows that engine stores just
     after some events are no step's end (``result.probe_rows``, carried by
@@ -667,7 +672,7 @@ def with_event_limits(result):
     ``Σ |c_j| · bound_j``, its terms' bounds (``docs/solvers.md``)."""
     from ._recorders import refuse_decimated
     refuse_decimated(result, "pulsim.with_event_limits")
-    return with_right_limits(with_inner_events(result))
+    return with_right_limits(with_inner_events(result), collapse=collapse)
 
 
 def pl_integral(times: np.ndarray, y: np.ndarray,

@@ -1510,6 +1510,7 @@ def impulse_charge(res, name: str, a: float, b: float) -> float:
 
 
 _CURRENT_PROBE = re.compile(r"^\s*i\(\s*([^()]+?)\s*\)\s*$")
+_POWER_PROBE = re.compile(r"^\s*p\(\s*([^(),]+?)\s*\)\s*$")
 _VOLTAGE_PROBE = re.compile(r"^\s*[vV]\(\s*([^(),]+?)\s*(?:,\s*([^(),]+?)\s*)?\)\s*$")
 
 
@@ -1748,7 +1749,37 @@ def _stat(res, probe: str, field: str, t0, t1) -> float:
         q = _impulse_term(res, probe, a, b)
         if q:
             v += q if field == "integral" else q / (b - a)
+        if getattr(res, "reinit_records", None):
+            _warn_excluded_impulse(res, probe, field, v * (b - a) if field == "avg" else v, a, b)
     return v
+
+
+def _warn_excluded_impulse(res, probe: str, field: str, e_read: float, a: float, b: float) -> None:
+    """res.avg / res.integral of ``p(X)`` keep the regular part (``E_total``'s
+    convention); once per result and device, a RuntimeWarning names the
+    impulsive re-initialisation energy booked to ``X`` in the window
+    (:func:`pulsim.losses.impulse_losses`, a series loop split by
+    ``ReinitRecord.energies``) when it is more than 1 % of the reading."""
+    m = _POWER_PROBE.match(probe)
+    builder = getattr(res, "_builder", None)
+    if m is None or builder is None:
+        return
+    name = m.group(1)
+    warned = res.__dict__.setdefault("_impulse_warned", set())
+    if name in warned:
+        return
+    from .losses import impulse_losses
+    E = float(impulse_losses(builder, res, t_from=a, t_to=b).get(name, {}).get("E_impulse_total", 0.0))
+    if not abs(E) > 1e-2 * abs(e_read):
+        return
+    warned.add(name)
+    warnings.warn(
+        f"res.{field}({probe!r}): {E:.6g} J of impulsive re-initialisation energy booked to "
+        f"{name!r} in [{a:.9g}, {b:.9g}) s is not in this reading ({e_read:.6g} J of regular "
+        f"conduction): a capacitor loop or inductor cut collapsed inside a step. Read it from "
+        f"device_loss_summary(...)['E_impulse_total'] (beside E_total) or "
+        f"pulsim.losses.impulse_losses; ReinitRecord.energies holds each device's share.",
+        RuntimeWarning, stacklevel=4)
 
 
 def result_avg(self, probe: str, t0=None, t1=None) -> float:
@@ -1781,7 +1812,10 @@ def result_avg(self, probe: str, t0=None, t1=None) -> float:
     ``Recorder`` window keeps the regular part only (the records report the
     impulse), so it reads less by that charge. A node voltage ``v(n)``
     likewise takes an inductor cut's volt-seconds (``ReinitRecord.areas``).
-    An impulse whose instant is within round-off (1e-12 relative) of a
+    ``p(X)`` keeps the regular part: the impulsive energy booked to ``X``
+    (``device_loss_summary``'s ``E_impulse_total``) is not added; a
+    RuntimeWarning names it, once per result and device, when it is more
+    than 1 % of the reading. An impulse whose instant is within round-off (1e-12 relative) of a
     window boundary belongs to the window that starts there, on every
     engine: adjacent windows add up to the whole."""
     return _stat(self, probe, "avg", t0, t1)

@@ -19,6 +19,32 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - `res.record_units(rec)` refuses (`NetlistError`) a record whose devices or nodes this run's circuit does not hold, instead of answering by name; the loss-unit cache no longer gives a numeric key no unit after a call where it was `None`.
 
+### Fixed (wave 64a-5, fixed step `pwl`)
+
+- `engine='pwl'`: a capacitor loop closed inside one step (a charged bank switched onto an
+  uncharged one through S 10 mΩ and D 1 mΩ, dt 10 µs) now names every dissipating device of
+  the series loop on its `capacitor_loop` record with its share by on-resistance
+  (`energy_devices` / `energies`): `device_loss_summary` books S 0.22600 J and D 0.022600 J
+  as `E_impulse_total` (`dsed` 0.22866 / 0.022866 J); before, all 0.2486 J went to S and D
+  got nothing. `E_total` keeps meaning the regular part (unchanged). The charge through D is
+  on the record too: `res.integral("i(D)")` 0.006548 → 0.011522 C (`dsed` 0.011521). Shares
+  that cannot be derived (parallel paths, a forward drop, a Newton device) are not booked:
+  the record names the devices with an empty `energies`, and dW stays the cause's.
+- `res.avg` / `res.integral` of `p(X)` keep excluding the impulsive energy booked to `X`,
+  and now warn (`RuntimeWarning`, once per result and device) naming that energy and where to
+  read it when it is more than 1 % of the reading.
+- `engine='pwl'`: a window whose length is not a multiple of `dt` (beyond 1e-9·dt) warns once
+  at the start that the run stops at the last grid point, naming it. The readers already
+  divide by the span simulated (`res.avg`, `device_loss_summary`'s `P_avg`); a window
+  reaching past the last grid point reads NaN. None of the 114 reference circuits warns.
+
+### Added (wave 64a-4)
+- `pulsim.with_event_limits(result, collapse=True)`: at each re-initialisation record (an
+  inductor current cut, a capacitor loop) one more row one ulp after the right limit holds the
+  state after the record's collapse: push-pull (4 windings, k 0.97, `R_off` 1 GΩ) at Qa's
+  opening v(da) 24.00002377 V (`dsed` 24.0000238 V) beside the right limit's 3.24e9 V. The
+  default view is unchanged.
+
 ### Added (units on results, no number changed)
 
 - `res.unit(probe)` on every engine (`pwl`, `trbdf2`, `esdirk43`, `dsed`): `v(node)` / `v(a,b)` / a node name read the node's across unit (`V`, `degC`, `rad/s`, `rad`, `A` on a magnetic pin), `i(dev)` / a device name its domain's through unit (`A`, `W` heat flow, `N·m`, `V` flux rate), `p(dev)` `W`, `sw.on` `1`. A `v(a,b)` across two domains or units, or an expression of several readings, raises `ValueError` naming it. `res.state_units` lists one unit per state column; `pulsim.scope` labels its axes with it.
