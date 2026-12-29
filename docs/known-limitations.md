@@ -491,7 +491,9 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
   the run so far (at least 1e-3 of its peak). Not bounded: a quantity computed nonlinearly from columns (a
   power `v·i` or `g·v²` read as the line through its end values: a boost
   switch's on-time is one stored line, and that line overstated its
-  `g·v²` integral by 0.22 % at 1e-5; the thermal summary now integrates the
+  `g·v²` integral by 0.22 % at 1e-5 (measured 2026-12-29, the default rule reads that
+  integral within 2.1e-9, but at `output_rtol=0` an expression probe `v(k)*i(L)` on a 5 MHz RLC
+  still reads +580 %); the thermal summary now integrates the
   product exactly, its `T_j_avg / (R_th · P_cond_avg)` within 1.1e-4 of
   the fixed engine's). The bound is relative to the column's whole range:
   a 20 mV conduction drop on a node that swings 24 V is held to 2.4e-4 V
@@ -646,6 +648,14 @@ the step with `dt`. `update-3.0-follow-ups` 13.20.
 
 ## On default options: light-load diode-bridge recharges on `trbdf2`
 
+Cured on a bridge whose source has one side grounded: measured 2026-12-29, the 20-100 ms
+ripple equals `dsed`'s (3.2784 / 0.9854 / 9.815 mV at 1 mF / 3e5, 1 mF / 1e6, 10 mF / 1e4).
+Still open, with no warning, on a bridge whose source floats with one side tied to ground
+through 1 MOhm (V_f 0.7 V, 100 V, 50 Hz): `trbdf2` and `esdirk43` miss recharges and read the
+ripple 13.14 / 6.91 / 29.65 mV against `dsed`'s 3.28 / 0.985 / 9.81 mV, the mean up to 3.9 mV
+low (the same on 3.1.0). Workaround: ground one side of the source, or use `engine='pwl'` with
+`dt`, or `engine='dsed'`.
+
 Cured in [Unreleased] down to about 1 mV of droop. A V_f = 0.7 V bridge onto C at light
 load turns on for a short window at each source peak, its overdrive the capacitor's droop
 per half-cycle (about 1/(R·C) V at 100 V, 50 Hz). At 1 mF / R 3e5 and 1e6 and at 10 mF /
@@ -722,7 +732,8 @@ kept 1: the 3.15 A leakage collapse fell under the record threshold, 1e-3 of vs�
 total booked loss reads 17.1901 W against the energy balance's 17.1900 W (13.63 W before)
 and avg v(sw) 24.0006 V against the flux oracle's 24.0000 V.
 
-`integrator='esdirk43'` on `flyback_converter` reads 24.07 V and 25.06 W (it read 184.85 V
+`integrator='esdirk43'` on `flyback_converter` reads 24.000 V, its switch 24.91 W against the
+default integrator's 24.93 W (measured 2026-12-29; it read 24.07 V and 25.06 W, and 184.85 V
 and 2015 W before its steps took the stage test after a gate edge whose first probe moves
 the states). ll13's switches stay 4.6 % (`esdirk43` 4.9 %) below the energy balance: the
 backward-Euler step after each edge (0.15–0.3 tau) dissipates 1/2 L di^2 of its own; over
@@ -767,27 +778,18 @@ hundreds of states. With `output_rtol=0`, `dsed` stores only its steps (3 rows
 here) in about 10 s. The perf-counter cell `ladder500_rc / dsed` stays skipped
 (a strict xfail in `test_benchmark_harness.py`).
 
-A smaller point about the same engine's jump records. The `states` of a
-projection record lists only the states that moved by more than 1e-3 of the
-circuit's current scale, but its `dW` counts every state's energy. On
-`forward_converter.yaml`, two `cut_set` records list `['T1.p']`, yet 7–9 % of
-their `dW` is the secondary winding's collapse. To see which states moved,
-read the event's two stored rows (`with_event_limits`).
-
 ## Non-default configurations: `enable_newton_lm=True`
 
 Requested Levenberg-Marquardt is not a more robust default on these circuits (measured
 2026-12-12 on the 113 benchmark references, default tolerances):
 
-* `engine='pwl'`: `ll08_buck_mosfet` and `ll12_pfc_boost_continuous` read wrong states after
-  some commutations. On ll08 the inductor current is 3.2 mA off right after its first MOSFET
-  turn-off (4.6 µs) and stays off, and one row reads the switch node at 22.8 V with the gate
-  off (0 V without LM); on ll12, 500 of 20001 rows are more than 1 % of range off. Without
-  LM both agree with a tight Newton run to 8e-9. These are not LM floor accepts (those are
-  now retaken as plain solves, and their count is 0 here).
-* `engine='trbdf2'`: 8 references abort with "Newton failed ... with h already at h_min"
-  (`ll08`, `ll11`, `ll12`, `ll13`, `ll14`, `ll15`, `ll16`, `buck_mosfet_nonlinear`); without
-  LM only `ll11` does.
+* `engine='pwl'`: `ll12_pfc_boost_continuous` reads one row more than 1 % of range off: at
+  3769.25 µs it reads 329.3 V where the run without LM reads 13.7 V (it was 500 of 20001 rows
+  before). `ll08_buck_mosfet` now agrees with the run without LM to 3.5e-10 of range.
+* `engine='trbdf2'`: only `ll11` aborts ("Newton failed ... with h already at h_min"), as it
+  does without LM; the other 7 references that used to abort now finish.
+
+Measured 2026-12-29.
 
 Workaround: leave `enable_newton_lm` off (the default); the plain solve promotes LM by itself
 where it is needed. `update-3.0-follow-ups` 13.28.
@@ -1041,7 +1043,6 @@ event where the signal jumps.
 | **`engine='trbdf2'`: a floating capacitor island the rule refuses keeps its common mode only to round-off.** Every solve sets the island's voltage to ground at round-off of `C/(h·g_hold)`, so its rows read the common mode off, most on the shortest steps (the voltages across its devices and every current are right). The fixed engine's correction now runs after every stored row of the variable-step engine too (2 mF on 1 MΩ per node: the 2.8 fs step at a nearby edge read 78 V off, now 3.6e-15 V), on the same islands: held by resistors alone, inductors that move with the island allowed, a diode or switch with both ends inside it allowed (since [Unreleased]: tutorial 03's flyback secondary read `sec_gnd` up to 1.35e9 V before), and no `b_extra_fn`, device losses, or device that reads a node besides its two terminals in the run. The islands the rule refuses keep the uncorrected rows, and the run warns once per such island, naming its nodes and why (`res.floating_island_notes`; an island a switch or diode joins to another node, or a transistor, transformer or machine touches, is not named: a switch's or diode's island is the floating-bridge path's). The exact correction for them needs the joining inductor's stage conductance and a second history commit, inside the step (DECISIONS); the first row (the initial condition as given) and parameter sensitivities are not shifted. An island with a node only its winding brings in and a resistor ties (the two-tie flyback's `sec_pos`) is corrected at every solve, not only on its rows (since [Unreleased]); left: the landing step that ends on a gate edge can read that winding's voltage off by up to 9.5 mV (1 of 120 two-tie draws with ulp-perturbed values; median 1.4e-7 V, three ties at most 7.9e-6 V), `integrator='esdirk43'` corrects only the stored rows (as the first version did): rows from 0.1 µs on are within 6.4e-4 V of `dsed` far from events, but on 8 of 61 two-tie ulp draws the 20 ns row reads 0.051 V off: Q1 turning on at t = 0 starts the island's common mode on its ~2e-11 s leakage-and-tie mode, the start takes the initial step t_end·1e-5 (2e-8 s) straight after that edge, and ESDIRK43's stability function leaves about 4.5e-3 of the 11.3 V jump in that row (its error estimate sees the mode as µA on the secondary current, below `atol`; correcting every ESDIRK stage made the start take that step on every draw). An island tied to ground only from such a node (the flyback tied from `sec_pos` alone) is corrected since [Unreleased] (it was refused: `sec_gnd` 4.8e7 V near t = 0); `v(sec_pos)` stays at round-off and rows far from events are within 1.6e-5 V of `dsed` (0 of 801 ulp draws diverge); in DCM (R_L 2 kΩ, D 0.2) a `Dout` turn-off whose zero fell within 1e-4·h of a step's start stored a spike (5 of 120 ulp draws: 659 to 9.85e4 V; tied from `sec_pos` and `vout` too, 3 of 120: 42.9 to 101 V); since [Unreleased] it is located there (default integrator; `integrator='esdirk43'` keeps the flip at the step's start), and no row on 120 draws of either layout leaves the circuit's range (`dsed`'s peak 31.43 / 15.71 V) by more than 2.7 % (an ordinary step at a Q1 turn-on, the same before). | 3 ps edge before 2 µs, against `engine='dsed'`: two capacitor islands joined by a 1 mH inductor 105 V off at the edge row (7.45e5 V at `rtol=1e-6, atol=1e-9`, the only one that warns), an island tied to a node a 1 mH inductor holds to ground 24.4 V at the last 3 ps step (2.71 V at the tight tolerances), an inductor island with 1 MΩ from its untied node to ground 66 V (corrected since [Unreleased]: such a node follows its island by its own current law, its winding's dt/(2L) one of its links; 0.016 V now). v(p) − v(n) within 2.4e-8 V in all of them. | Measure across the island (v(p) − v(n)), or tie the island to ground with a capacitor or a lower-valued resistor. |
 | **A node group joined by ON switches (`g_on`) and tied to the rest only by OFF switches or weak resistors (`g_off`) has its potential to about `eps·g_on/g_b` of the tie voltages on every engine, `g_b` being the sum of its ties.** Each solve forms the group's common potential as a difference of `g_on`-sized terms. The run warns (`node group {…} is joined inside by up to … S but tied … by … S`) when `eps·g_on/g_b` exceeds the default relative tolerance (1e-6 exact, 1e-5 `pwl` / `trbdf2`; ratio above 4.5e9 / 4.5e10), and refuses when it reaches 1 (ratio 4.5e15). The exact engine refuses earlier, from the ratio where its reduction's rank cut takes the group's common mode (1e13 with one tie in the measurement). The group is measured on each switch mask the run recorded; a circuit with a controlled source, transformer, MOSFET / IGBT or Newton device is not measured. At ratios of 1e17 and up `pwl` and `trbdf2` abort on their own first (a factor singular, a step at `h_min`); the abort names the group. | Group x–y–z (two ON switches) tied by OFF switches to a 1 µF node fed from 10 V through 1 Ω, 20 µs (2026-12-04 on a989ceda + this fix). `pwl` / `trbdf2` error of v(x), relative, by each switch's g_on/g_off: 1e12 7.6e-6…1e-4, 1e13 4.4e-4…2.3e-3, 1e14 1.2e-3…4e-3, 1e15 4.6e-2…1.4e-1 (warned), 1e16 refused. Before: the exact engine returned v(x) = −1e10 V with the capacitor frozen at 0 V (ratio 1e13, one tie) or −9e8 V with v(c) = 9.09 V (ratio ≥ 1e14, two capacitor ties); `pwl` returned 1e104 V (ratio 1e16). | Raise `g_off` or lower `g_on`, or tie the group to ground through a resistor. |
 | **The exact engine's LCP (`mode_selection='lcp'`, and `'auto'` which resolves to it) does not pose a mode with a gauge island.** The island's KCL on the port currents is not built. Under `'auto'` such a decision is the settle's (counted: `diagnostics['mode_selection']['gauge_settled']`, with the reason); an explicit `'lcp'` refuses by name. | Every circuit of `test_gauge_islands.py` under `'auto'`: bit-identical to `mode_selection='legacy'`, no decision by the LCP. | `mode_selection='auto'` or `'legacy'`; or `R_on > 0` with one `g_off > 0`. |
-| **`dsed` can settle a zero-band diode into the wrong mode; two guards stop it being returned.** The complementarity guard (default) judges each settled mode and repairs the wrong ones with the LCP; the stored-sample guard raises `DiodeModeInconsistentError` for what the kernel guard misses. | Boost 12 V, 100 µH, 47 µF, 100 kHz, D = 0.5, V_th = 0 at 20 / 50 / 500 Ω: repaired (7 / 16 / 23 events), ends on trbdf2 rtol 1e-10. LC tank into a series diode with V_th = 0 (a double crossing inside one step): the kernel guard returns v = -5.18 V at 10 µs (trbdf2 9.50 V); the stored-sample guard raises. | `V_th = 1e-3` for the double crossing, or `pwl` / `trbdf2`. |
 | **`dsed` refuses an ideal diode bridge (branch form, `R_on = 0`) with capacitors across its switches and rectifier diodes when the bridge commutates with all four diodes able to conduct.** The stored-sample guard raises `DiodeModeInconsistentError`, so no wrong result is returned. At a gate edge, an OFF rectifier diode whose voltage is held at zero by the three ON ideal diodes around it (its capacitor pinned) is re-decided by the sign of its rounding-level voltage, which the decision's significance bound, scaled by the signal itself, counts as real. It is turned ON; that closes a loop of ideal diodes, and the LCP that then decides picks a mode whose ON diode carries a negative current. It stops the run under every `mode_selection` since a second cause was fixed on 2026-12-04 (the event locator stepped over a dip through zero and back inside one step in a Padé-tier mode; it stopped `'auto'` / `'lcp'` at 167.4 µs). That fix reads inside a step only where the slope at an end of the scan interval (state and sources) points at the threshold and the cubic through both ends dips past it: in a Padé-tier mode a dip whose ends both slope away from the threshold, or that the cubic does not show (two or more swings inside one interval), is still stepped over. Diagnosed 2026-12-04, not fixed. | `examples/phase_shift_full_bridge.yaml`, ideal form, 300 pF across each switch and 100 pF across each rectifier diode, 2 ms: at the 869.9 µs gate edge D1's OFF voltage is +1.54e-12 V and moves 7.7e-14 V over the 50 ns decision horizon on a 100 V circuit (zero band 1e-10 V); the first rung (5e-20 s) reads it against a bound of 3e-27 V; after the LCP D1 carries −0.0274 A. A zero-band floor on that decision clears this edge, but the run is then refused at 499.9 µs (a re-settle reaches a mode that cannot be posed; measured before the locator fix). Same under `'auto'` / `'lcp'` (−0.0275 A). With capacitors across the rectifier diodes only, it is refused differently (default: D_LS_A chattering at 9.9 µs; `'auto'`: D1 at −0.0963 A at 1.45 ms). `V_th = 1e-2` (the error message's advice) is refused too (D4 ON at −0.099 A at 270.0 µs by default, at 1.40 ms under `'auto'`; not diagnosed); `R_on = 1e-6` has no exact step. `R_on = 1e-3` and the conductance form (`g_on = 1e3`) with the same capacitances run: 24.07155 V over the last 10 %. | `R_on = 1e-3` or the conductance form, or `engine='pwl'` / `'trbdf2'`. |
 | **Under `mode_selection='lcp'` (and `'auto'` where it decides), a diode whose only drive is a CCCS (or an external device) is refused when its port's companion impedance is small; a VCCS or gyrator drive runs since 2026-12-04.** The selection's current scale (`iscale`, both walks: `dsed`'s `branch_scale_walk_`, the stepping engines' `pwl/mode_ports.hpp` `scale_of_branches_`) counts independent current sources, branch currents of the state, and vscale·G of resistors, VCCS (`g_m`) and gyrators (`\|g\|`); not a CCCS. A CCCS copies a current the parameters do not bound: when that current is a state that starts at zero (an inductor's), iscale is still the 1e-12 A floor at the start, and Lemke's method ends on a "secondary ray" (trbdf2) or pwl's floor misreads the port as an ideal loop. | VCCS (`g_m` = 1 S) or gyrator (`g` = −1 S) fed by 1 + 1.001 sin(2π·100 kHz·t) V into a branch-form ideal diode (`R_on = 0`, `g_off = 1e-9`) ‖ 10 nF, 50 µs: `dsed` `'lcp'` / `'auto'` and trbdf2 `'lcp'` refused at t = 0, pwl (`dt` = 1e-8, restart) `'lcp'` / `'auto'` at 2.9e-9 s, before; now all run, rows bit-identical to the default's (10 transitions on `dsed`, 11 on pwl / trbdf2). Still refused: a CCCS (β = −1) copying the current of a 1 V sine across 1/(2π·100 kHz) H into the same diode: pwl `'lcp'` / `'auto'` at 2.9e-9 s, trbdf2 `'lcp'` at 5e-10 s; `dsed` and the defaults run (`dsed` `'lcp'` / `'auto'` take 8 transitions where its default takes 1: the copied current 1 − cos touches zero five times in 50 µs). | The default `mode_selection`; or any resistor, or a DC current source, at the current's scale. |
 | **Fixed-step controller ticks land on the `dt` grid.** Source j ticks at `t_start + k*T_j` on both engines; `trbdf2` lands each instant, `pwl` delivers it at the first grid point at or after it. | `T = 2.5*dt` over 100 µs at `dt` = 1 µs: 40 ticks, each late by less than `dt` (`result.control_tick_jitter_max`), with a warning; `T < dt` raises. | `dt = T/n`, or omit `dt` (`trbdf2`). |
@@ -1068,7 +1069,6 @@ event where the signal jumps.
 | **The fixed engine's cut row at a turn-off that cuts a leakage inductance can still hold the inductor currents: it then reads `v = i·R_off` on the cut node.** The row after the collapse is published only where the collapse is faster than the row's step, turns on a plain diode that was OFF (a flyback's output diode, with or without ties; within 7.7e-5 V of `engine='dsed'`) or, since [Unreleased], books an inductor cut that commutes nothing (an inductor, a resistor and a MOSFET without body diode: 12 V as `dsed`, 2.36e8 V before; `flyback_converter`'s turn-offs, whose record removes the whole stored energy: 24 V with the currents at the leak, 1.92e7 V before), and lands where the step's first stage does. Elsewhere the row is the model's own instant after the edge, as in 3.0.1 (re-measured 2026-12-27: a transformer with a 10 Ω secondary reads 29.33 V and a flyback with its dot reversed 24 V, both as `dsed`; they read 1.43e9 V and 2.5e9 V in 3.0.1); the row is the state BEFORE the cut's collapse, the cut current through the OFF device, where `dsed` stores the state after it: a four-winding push-pull (k = 0.97, 500 µH) up to 3.9e9 V for 24 V without body diodes (the collapse's jump does not resolve it: the row after it read 20.08 / 35.88 V and is withheld; since [Unreleased] `with_event_limits(result, collapse=True)` adds the row after the record's collapse, 24.00002377 V for `dsed`'s 24.0000238 V), and 1.9e9 V for 32.15 V with them, its 20 turn-off rows also counted in `n_right_limit_fallbacks` (the body diodes are not taken as the commutation). The stored samples, the loss summary and `res.avg` are not affected. | Read the peak of a node a switch cuts from the stored samples (`res.v`, `res.minmax`), not from the cut rows; or give the switch node the capacitance or snubber the real circuit has; or use `engine='dsed'`. |
 | **The fixed engine can leave an event's right-limit row out, decided by round-off.** The row is counted in `res.n_right_limit_fallbacks` and no value is published for it. | (1) Beside a floating island whose two windings' currents meet their shared node's KCL only to about 1e-6 (a chain whose core reaches ground only through its two windings): the row pins both currents, which the node cannot hold, and its solve diverges; 6 of 61 value draws at a few ulps (4 of 61 beside the singular island of the same test). (2) A diode at a node only a winding reaches: the row's mode re-decision can cycle past its 4 rounds (9 of 61 draws on `test_a_diode_the_shift_turns_on_is_on_in_the_cut_row[on_1mH]`). Fixed: a pin whose residual stalls inside the solve's own forward error (the refinement step's correction) counts as converged; it was tested to 1e-9 of its kind's largest state only, which left out the edge row beside such an island on 16 of 61 draws (now 6, the case above) and a flyback's first turn-off row, whose output capacitor starts at round-off. 3.0.1 behaves as before the fix. | Read `n_right_limit_fallbacks`. Where the row matters, give the island a tie to ground. |
 | **TR-BDF2 can miss PWL-diode commutations.** Guide trap 13. The two measured cases below no longer reproduce (re-measured 2026-12-02); the row stays for the warnings, which still fire on other circuits (the floating-rectifier row below). | 230 V rms bridge (source between the two AC nodes, DC− grounded), 0.1 Ω, 470 µF, 1 kΩ, `V_th = 0`, 80-100 ms: 322.057 V and 6.375 V pp without `dt`, against 322.058 V and 6.376 V pp with `dt=1e-6` (it ran half-wave before: 318.79 V and 12.91 V pp). Snubbed boost (24 V, 220 µH, 50 kHz, D = 0.5, 1 nF across D1, 100 µF, 30 Ω), V_out over 2-3 ms without `dt`: 54.878 V with `V_th = 0` and 54.886 V with `V_th = 0.7`, against 54.886 V and 54.893 V with `dt = 1e-8` (before: 24.64 V and 56.18 V). Both boost runs warn of 127 and 150 steps forced-accepted at the step floor. | Pass `dt`. Rerun with `dt` whenever `simulate` warns that a diode "rode its conduction boundary", or `res.i` warns that one was held "in a state its commutation rule forbids". |
-| **TR-BDF2 does not converge on a converter with no capacitance at its switch / rectifier nodes and a leakage inductance in series with a winding.** Each OFF device in series with an inductance leaves a femtosecond mode, and the node between the leakage inductance and the winding carries only inductors, so its voltage is solved to round-off at the smallest steps. It shows as many forced-accept warnings and a result that does not settle as `rtol` tightens. Every forced accept is blamed on a current of the primary's inductor cut-set (`L_leak`, `T1.p`, `T1.s`), at a gate edge (h = 2e-14 s) or inside the 100 ns dead time that follows it (h = 2e-10 s, the body diodes' zero-current commutation), with the estimate 20 to 3000 times its tolerance: the femtosecond mode makes that current change within any step, so the error estimate is right and cannot be fixed there. Record: DECISIONS #21 of `update-trbdf2-post-event-restart`, DECISIONS 11 of `update-trbdf2-error-control`. | `examples/phase_shift_full_bridge.yaml`, V_out averaged over 1.8-2.0 ms (2026-11-19): 23.975, 23.991 and 23.964 V at `rtol` 1e-5, 1e-6 and 1e-8, with 2.3 k to 6.6 k forced accepts; `integrator='esdirk43'` gives 23.964, 23.966 and 23.961 V. `engine='exact'` gives 24.0661693 V. | Model the devices' output / junction capacitance and the winding capacitance (with both, the run settles as `rtol` tightens), or use `engine='exact'`, which handles the capacitance-free circuit. |
 | **TR-BDF2 allocates on a step whose Newton solve is retried.** Accepted and rejected steps do not allocate; the retry builds the failure's error message (DECISIONS 27 of `refactor-unified-transient-stepper`). | About 10 to 16 allocations per retried step, held by a test as a bound. | None needed for results; it costs time only on runs with many Newton retries. |
 | **`trbdf2` and `auto` refuse the saturable-primary PSFB of the floating-subnet row at t = 0.** Newton does not converge on the first step even at h_min. Measured: the same floating-output potential as that row (the iterate bounces by 1-50 V at vout / rect_neg with the residual at 1e-8 A); this engine does not take the fixed engine's direct-form or tie retry (tried in that solve, the direct form cycled by 1.08 V; tied, it converged but left 6.5e-7 A on the original equations against a scale-relative bound of 1.1e-7 A, so both were left out). A linear primary runs. At `t_end = 10 µs` a Newton failure at the chatter guard's step floor used to be retaken at that floor until `max_steps`; it now retakes shorter and reaches the refusal. | Every `t_end` tried, without `dt`: `SimulationAborted` ("Newton failed ... with h already at h_min") within about a second. | Pass `dt` (the floating-subnet row: 5 ns and above runs), or the 1 kOhm tie of that row (`trbdf2` then reads 6.9472 V). |
 | **A rectifier whose DC side floats starts on `engine='auto'` but warns.** Guide trap 8. The abort this row recorded (`factorize failed (numerically singular) ... node dcn`) does not reproduce (re-measured 2026-12-02). | 100 V / 50 Hz bridge, 1 Ω, 100 µF, 100 Ω, DC rails not connected to ground, 80-100 ms: 77.765 V without `dt`, against 77.768 V on `dsed` and with `dt = 1e-6`. It warns that a diode rode its conduction boundary on 6 steps, that the zero-time probe could not factor the floating rails' common mode, and that D3 was held in a forbidden state on 3 samples by up to 0.044 V. | Ground one DC rail, or pass `dt`. |
@@ -1201,7 +1201,6 @@ and the moving `branch_var_id_for_*` index are contracts, documented in
 | Limitation | Measured | Workaround |
 |---|---|---|
 | **`device_loss_summary` on `engine='trbdf2'`: the stored-charge kinds' step after a gate edge is the trapezoid from the pre-edge row.** TR-BDF2's step after a gate edge starts at the edge under the post-edge mask; switches, PWL diodes, resistors (since 2026-12-02), Shockley diodes, the static Newton kinds (level-1 MOSFET / IGBT) and branch-form ideal elements (2026-12-03) read it from its end values. The kinds read through `res.i` (Lauritzen diode, an IGBT with a tail, the f/q power MOSFET, nonlinear capacitor) still take the trapezoid from the pre-edge row there. Owner: `python/pulsim/losses.py`. | Buck 48 V → 12 V, the device in series with the switch, 1–2 ms, `dt = 5e-8`, against the fixed engine with the restart rule: Lauritzen `i_rms` within 5e-8 (TR-BDF2 takes tiny steps at its edges); the other stored-charge kinds not measured. Shockley `i_rms` −1.35e-4 → +2.3e-5 with the end values (the switch's own +2.3e-5). | `engine='pwl'` with `discontinuity_restart=True`. |
-| **Tightly coupled half bridge: `trbdf2` aborted and a coarse fixed step read low without warning** (audit report). Owner: `core/include/pulsim/solver/trbdf2_transient.hpp`. Probe: `probes/half_bridge_tight_coupling.py`. | Audit: `refactorize failed (numerically singular)` at h ≈ 5e-14 s for k = 0.999 / 0.99999; at k = 0.99999 `dt` = 2e-8 gave 4.17 V against 4.99 V at 1e-8. NOT reproduced on this tree with the project's half bridge (3 ms, mean over 2–3 ms): k = 0.99999 reads 4.869 / 4.870 V at `dt` = 2e-8 / 1e-8 and `trbdf2` runs (4.924 V); k = 0.999: 4.685 / 4.688 / 4.695 V. The configuration behind the audit's numbers was not recorded. | `engine='pwl'`; halve `dt` and compare. |
 
 ## Older entries
 
@@ -1232,8 +1231,9 @@ carries them. Measured 2026-12-18 and 2026-12-19.
 ## esdirk43 light-load bridge: a missed early recharge (1 mV droop)
 
 Cured in [Unreleased]: at R 1e6 / 1 mF every recharge is taken on 61 of 61 round-off
-draws, and the window's charge and loss are within 4e-4 of `dsed`. At 3 mF and above
-recharges are still missed (see "On default options: light-load diode-bridge recharges
+draws, and the window's charge and loss are within 4e-4 of `dsed`. Measured 2026-12-29, the
+grounded bridge takes every recharge at 1 mF and 10 mF; a bridge whose source floats, tied to
+ground by 1 MOhm, still misses recharges (see "On default options: light-load diode-bridge recharges
 on `trbdf2`").
 
 ## Forward converter without a reset path: pwl device losses
@@ -1381,9 +1381,9 @@ What stays open on `dsed`:
   against 0.070 A).
 - Losses on a run with a step cap `dt`: a mode that decays within one step is sampled
   after each event, so the flyback reference at `dt=1e-9` reads 1.444102 W in the diode
-  (1.443956 W without `dt`; it read 1.645 W). Not covered: a circuit with no diode at all
-  (a switch charging 30 nF through 1 Ohm, 30 ns, at `dt=1e-7` reads its resistor loss
-  +11.8 %; with one diode in the circuit +1.2 %), and `dt_out` grids, which still draw
+  (1.443956 W without `dt`; it read 1.645 W). A circuit with no diode at all
+  (a switch charging 30 nF through 1 Ohm at `dt=1e-7`) now reads its resistor loss within
+  7e-8 (it read +11.8 %; measured 2026-12-29). Not covered: `dt_out` grids, which still draw
   such a tail as one chord. Read losses from a run without `dt`, or with a `dt` well below
   the fastest time constant that carries loss.
 - A negative share (a correction of the sampled conduction) is a negative heat deposit at
@@ -1556,12 +1556,12 @@ flybacks now step at most 3.1e-6 V against `dsed` after a gate edge over 61 one-
 
 Use `engine="dsed"` when per-step island waveforms matter. Measured 2026-12-21.
 
-## trbdf2: a half-bridge LLC with a small switch-node capacitor aborts at tight tolerance
+## trbdf2: a half-bridge LLC with a small switch-node capacitor is costly at tight tolerance
 
 A half-bridge LLC with 200 pF at the switch node and 1 mOhm switches runs on `trbdf2` at the
-default `rtol` (21 of 21 one-ulp draws since [Unreleased]). At `rtol=1e-6` it still stops with
-"max_steps exhausted" about 4 us in, and on `integrator='esdirk43'` at both tolerances; the build
-before this change does the same. A diode re-initialisation step that a gate-edge landing stretches can loop the
+default `rtol` (21 of 21 one-ulp draws since [Unreleased]). At `rtol=1e-6` it now finishes (avg v(o)
+24.94819 V against 24.94809 V at the default `rtol`; measured 2026-12-29) but takes 1.4 million
+steps and about 1 GB; on `integrator='esdirk43'` it stopped at both tolerances (not re-measured). A diode re-initialisation step that a gate-edge landing stretches can loop the
 same way (not seen in a run). Workaround: the default `rtol`, or `engine='pwl'` with an
 explicit `dt`. Measured 2026-12-20.
 
@@ -1587,3 +1587,44 @@ the ten-bridge output-rule grind (at most 10 839 rows for the 20 ms run over 60 
 difference of two ~100 V node voltages carry about 3e-3 A of round-off per sample
 (`psfb_full_bridge_zvs` D5 and D6); read the series diode across a low node instead (D8 and
 D7 agree with the exact solution to 1e-7 A). Measured 2026-12-19.
+
+## Found on 2026-12-29
+
+Wrong readings found while re-measuring this page on the release candidate. None warns in a way
+that names the reading.
+
+- **`pwl`, closed-loop boost reference:** `ll15_boost_closed_loop.yaml` at its own `dt` (5e-7)
+  stores two rows of v(sw) at -279.3 V (119 and 120 us; the node swings 0 to 424 V and `trbdf2`
+  never goes below 0 V). The only warning is "1 event right limit(s) could not be computed".
+  Workaround: `trbdf2`, or leave those rows out of peaks.
+- **`pwl`, split DC link charged at start-up:** a half bridge with 400 V onto two 100 uF
+  capacitors at 0 V books 4.000 J (2000 W over 2 ms) on switch S1, which is outside the
+  charging loop; `dsed` books 0. Same on 3.1.0. Workaround: declare the capacitors' initial
+  voltages.
+- **`trbdf2`, plain flyback losses:** a flyback with k 0.99, no snubber, 100 kHz books 1.69 W in
+  switch plus diode against about 17.3 W from the energy balance (`dsed` 17.27 W); 3.1.0 booked
+  3.72 W. The run warns only about a node at 6.5e8 V. Workaround: `dsed`, or the snubber the
+  hardware has.
+- **`trbdf2`, two interleaved flybacks:** 31 switch-node samples read below -0.5 V, down to
+  -14.85 V (each a ~1e-13 s row at a turn-off; `dsed` never below 0 V), while the held-diode
+  warning reports one sample at 0.52 V. Workaround: leave sub-picosecond rows out of peaks.
+- **`trbdf2`, narrow pulses from a Python `switch_fn`:** with 100 ns pulses every 30 us and then
+  every 10 us and no marker source, up to 18 consecutive pulses are skipped depending on the
+  pulse train's phase (61 of 79 edges seen), not only the first. It warns about the narrow
+  pulse. Workaround: `next_edge_after`, or `dt` at most 4 times the pulse width.
+- **`trbdf2`, cost on `ll13_active_clamp_forward.yaml`:** 698 steps below 1e-11 s in 50 us (up to
+  70 per turn-off), where 3.1.0 takes 406.
+- **`integrator='esdirk43'`, nonlinear gate capacitance:** a 48 V level-1 MOSFET buck with a 10 ms
+  period and the gate capacitance as a 1 nF nonlinear capacitor reads its turn-off energy
+  +18.8 % (0.99476 against 0.83741 uJ); the default integrator reads -4.7 %, and -0.4 % with a
+  linear gate capacitance. Workaround: the default integrator, or `dt`.
+- **`dsed`, ideal LLC:** a 400 V, 120 kHz half-bridge LLC (Cr 24 nF, Lr 60 uH, k 0.999, ideal
+  rectifier bridge, 100 uF with 5 Ohm, 200 pF at the midpoint) reads an average output of
+  6277.6 V where `trbdf2` reads 28.55 V, and its 5 Ohm resistor 7.94 MW from 3.10 W of input,
+  silently. Workaround: `trbdf2`.
+- **`dsed`, LLC with capacitive rectifiers:** the same kind of LLC with 200 pF at the switch node
+  and 1 nF across each rectifier diode is refused (`DiodeModeInconsistentError` at 145.8 us);
+  `trbdf2` runs it.
+- **Inputs not checked:** `R=0` (infinite current), a negative or NaN resistance, `C=0`, `dt`
+  larger than `t_end` (a one-row result at t = 0), and a PWM with negative frequency or duty
+  above 1 are accepted without a word (same on 3.1.0).
