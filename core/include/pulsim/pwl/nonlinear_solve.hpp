@@ -86,6 +86,15 @@ struct NewtonWorkspace {
     // Opt-in (the transient engines' run workspaces): after a failed line search, later
     // searches of that solve may take 32 halvings instead of 8. See the backtrack in solve_with_newton_in_place.
     bool deep_backtrack = false;
+    // Opt-in (the fixed engine's run workspace, add-variable-nominal-and-units 5.2): one
+    // max(1, nu_k) per unknown from declared nominals; the step test then also passes when
+    // every |dx_k| < tol_dx * min(dx_scale_k, 10 * max(1, max |x_j| over the j of k's kind)).
+    // Empty (nothing declared, every other caller): the absolute ||dx||_inf < tol_dx alone.
+    Vector dx_scale;
+    std::vector<std::uint8_t> dx_kind;   // per unknown, with dx_scale: its kind (ids < dx_kind_now.size())
+    std::vector<Real> dx_kind_now;       // per kind: max |x_j| of the iterate under test
+    std::vector<Real> dx_kind_peak;      // per kind: max |x_j| over the run's converged solves
+    bool dx_scale_evaluated = false;     // the nominal test ran at least once
 
     // Counters, monotonic over the workspace's life.
     std::uint64_t solves         = 0;   // solve_with_newton_b_extra calls
@@ -522,6 +531,40 @@ inline bool newton_direct_form_iterate(
     }
     x = x_in;
     return false;
+}
+
+/// The declared-nominal step test (NewtonWorkspace::dx_scale): every unknown within
+/// tol_dx * max(1, nu_k), nu_k capped at 10x the largest magnitude of the iterate's unknowns
+/// of the same kind (voltages by voltages, currents by currents), so a nominal declared far
+/// too large loosens the test to 1e-8 of its kind's own scale at most. Out of line and called
+/// only when dx_scale is set: the undeclared path runs none of it.
+PULSIM_HOOKS_NOINLINE inline bool newton_nominal_dx_ok(
+    NewtonWorkspace& w, const Vector& x, const Vector& dx, Real alpha, Real tol_dx) {
+    const Index n = dx.size();
+    if (w.dx_scale.size() != n || n == 0 || x.size() != n
+        || w.dx_kind.size() != static_cast<std::size_t>(n)) return false;
+    std::ranges::fill(w.dx_kind_now, Real{0});
+    for (Index k = 0; k < n; ++k) {
+        auto& m = w.dx_kind_now[w.dx_kind[static_cast<std::size_t>(k)]];
+        m = std::max(m, std::abs(x[k]));
+    }
+    w.dx_scale_evaluated = true;
+    for (Index k = 0; k < n; ++k) {
+        const Real cap = Real{10} * std::max(Real{1}, w.dx_kind_now[w.dx_kind[static_cast<std::size_t>(k)]]);
+        if (!(std::abs(alpha * dx[k]) < tol_dx * std::min(w.dx_scale[k], cap))) return false;
+    }
+    return true;
+}
+
+/// With declared nominals: the largest |x_k| per kind over the run's converged solves
+/// (NewtonWorkspace::dx_kind_peak, what the cap warning compares a nominal with; a wild
+/// intermediate iterate does not count).
+PULSIM_HOOKS_NOINLINE inline void newton_nominal_record_peak(NewtonWorkspace& w, const Vector& x) {
+    if (w.dx_kind.size() != static_cast<std::size_t>(x.size())) return;
+    for (Index k = 0; k < x.size(); ++k) {
+        auto& m = w.dx_kind_peak[w.dx_kind[static_cast<std::size_t>(k)]];
+        m = std::max(m, std::abs(x[k]));
+    }
 }
 
 /// newton_direct_form_iterate, out of line; with `tie`, a second try tied
@@ -1184,8 +1227,12 @@ inline void solve_with_newton_in_place(
                 }
             }
         }
-        if (last_dx_norm < tol_dx && last_res_norm < tol_res) {
+        // The absolute step test, or the declared-nominal one (newton_nominal_dx_ok).
+        const bool dx_ok = last_dx_norm < tol_dx
+            || (w.dx_scale.size() != 0 && newton_nominal_dx_ok(w, x, dx, alpha, tol_dx));
+        if (dx_ok && last_res_norm < tol_res) {
             if (roundoff != nullptr) roundoff->consecutive = 0;
+            if (w.dx_scale.size() != 0) newton_nominal_record_peak(w, x);
             return;
         }
         // SCALE-RELATIVE residual acceptance. `tol_res` is
@@ -1206,8 +1253,9 @@ inline void solve_with_newton_in_place(
         // assembled RHS terms, which is what the residual is a
         // difference OF. This can only make runs that used to abort succeed;
         // it never loosens the dx criterion, which is the one that
-        // says the ANSWER stopped moving.
-        if (last_dx_norm < tol_dx) {
+        // says the ANSWER stopped moving (dx_ok: the absolute test, or the
+        // declared-nominal one above).
+        if (dx_ok) {
             const Real scale = std::max({
                 Real{1},
                 x.size() == 0 ? Real{0} : x.cwiseAbs().maxCoeff(),

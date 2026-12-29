@@ -114,8 +114,11 @@ def loss_units(entry: dict, across: str = "V", through: str = "A") -> "dict[str,
     thermal one: ``degC`` and ``W``, so its "power" is ``degC*W``)."""
     tab = _domain_table(across, through)
     return {k: _KEY_UNITS.get(k) or tab.get(k.partition("_")[0], UNKNOWN)
-            for k, v in entry.items()
-            if isinstance(v, (int, float)) and not isinstance(v, bool) and k != "branch_id"}
+            for k, v in entry.items() if _numeric(v) and k != "branch_id"}
+
+
+def _numeric(v) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
 
 
 def add_loss_units(summary: list, builder) -> None:
@@ -124,9 +127,7 @@ def add_loss_units(summary: list, builder) -> None:
     resistor's ``i_avg`` is a heat flow in W, a magnetic resistance's
     ``R_m`` is A/V). An excess-loss element's summary reads MMF [A] and flux
     rate [V] under electrical names, so it keeps them. The map is computed
-    once per (kind, units, keys) and copied: a key's value type is fixed by
-    the code that writes it (a later entry whose value is not a number keeps
-    the unit, one whose None became a number has none: never a wrong one)."""
+    once per (kind, units, numeric keys) and copied."""
     bu = None
     cache = _LOSS_CACHE
     for e in summary:
@@ -138,7 +139,9 @@ def add_loss_units(summary: list, builder) -> None:
                 bu = _pulsim.branch_units(builder)
             bid = e.get("branch_id", -1)
             pair = bu[bid] if type(bid) is int and 0 <= bid < len(bu) else _NO_PAIR
-        key = (kind, pair, tuple(e))
+        # keyed on the NUMERIC keys: a key whose value is None in one call
+        # and a number in the next must not share a map (review N3)
+        key = (kind, pair, tuple(k for k, v in e.items() if _numeric(v) and k != "branch_id"))
         units = cache.get(key)
         if units is None:
             if len(cache) > 1024:
@@ -157,14 +160,16 @@ def _commutation_units(self) -> "dict[str, str]":
 
 
 def _reinit_units(self) -> "dict[str, str]":
-    """Units of the members that hold a physical value. The record does not
-    see its circuit: ``charges``, ``areas``, ``dW``, ``energies`` and
-    ``lambda_`` (a flux on a cut set, a charge on a capacitor loop) read
-    ``"?"`` here, since on a machine shaft they are N·m·s, rad, ...;
+    """Units of the members that hold a physical value: ``t`` s, ``dW`` and
+    ``energies`` J (electrical, magnetic and mechanical impulses; in a
+    thermal network the product reads degC*J, which
+    ``res.record_units(rec)`` names). The record does not see its circuit,
+    so ``charges``, ``areas`` and ``lambda_`` (a flux on a cut set, a charge
+    on a capacitor loop) read ``"?"`` here: their unit is their devices'
+    domain (C / V*s electrical, N·m·s / rad on a machine shaft);
     ``res.record_units(rec)`` names them from the circuit's domains
     (``projection_gap`` mixes constraint rows: no one unit)."""
-    out = {"t": "s", "dW": UNKNOWN, "charges": UNKNOWN, "areas": UNKNOWN,
-           "energies": UNKNOWN}
+    out = {"t": "s", "dW": "J", "charges": UNKNOWN, "areas": UNKNOWN, "energies": "J"}
     if self.kind in ("cut_set", "capacitor_loop"):
         out["lambda_"] = UNKNOWN
     return out
@@ -187,22 +192,51 @@ def result_record_units(self, rec) -> "dict[str, str]":
     from the domains of its devices and nodes: a capacitor loop's
     ``charges`` / ``lambda_`` are its devices' through unit times s (C;
     N·m·s on a machine shaft), a cut set's ``lambda_`` and ``areas`` the
-    across unit times s (V*s; rad on a speed node), ``dW`` / ``energies``
-    J where the devices' power is W. ``"?"`` where the circuit does not
-    establish one unit (devices of two domains, a clutch whose far side
-    reads electrical)."""
+    across unit times s (V*s; rad on a speed node); ``dW`` / ``energies``
+    are J (``degC*J`` in a thermal network, whose "power" is degC*W).
+    ``"?"`` where the circuit does not establish one unit (devices of two
+    domains, a clutch whose far side reads electrical).
+    :class:`NetlistError` for a record whose devices or nodes this run's
+    circuit does not hold (another run's record)."""
     out = _reinit_units(rec)
     builder = _builder_of(self)
     bu = _pulsim.branch_units(builder)
-    pairs = []
-    for name in rec.devices:
+    pairs, foreign, nodes_named = [], [], list(rec.area_nodes)
+    for label in rec.devices:
+        # dsed names a constraint row "node b" (a node row) or "C1, C2" (its devices)
+        if label.startswith("node "):
+            nodes_named.append(label[5:])
+            pairs.append(None)
+            continue
+        for name in label.split(", "):
+            if not name:   # an internal (unnamed) branch: no unit to name, nothing to check
+                pairs.append(None)
+                continue
+            try:
+                pairs.append(bu[builder.branch_id_of(name)])
+            except (LookupError, ValueError):   # a name the circuit does not hold
+                foreign.append(name)
+    for n in nodes_named:
         try:
-            pairs.append(bu[builder.branch_id_of(name)])
-        except (LookupError, ValueError):   # a name the circuit does not hold: no unit
-            pairs.append((UNKNOWN, UNKNOWN))
+            builder.node_id_of(n)
+        except (LookupError, ValueError):
+            foreign.append(n)
+    if foreign:
+        from .errors import netlist_error
+        raise netlist_error(
+            f"res.record_units(rec): the record names {foreign}, which this result's "
+            "circuit does not hold; pass a record of this run (res.reinit_records)",
+            device=foreign[0])
+    # dW / energies: J only when every device's power is W (V*A, rad/s*N*m);
+    # a thermal network's "energy" is degC*J (its power is degC*W); a mix of
+    # domains or a device of unknown unit: "?"
+    energies = {UNKNOWN if UNKNOWN in (a, t) else "J" if (a, t) in _POWER
+                else f"{a}*J" if t == "W" else f"{a}*{t}*s"
+                for a, t in filter(None, pairs)}
+    if energies:
+        out["dW"] = out["energies"] = _one(energies)
     if pairs:
-        power = _one(_power_unit(a, t) for a, t in pairs)
-        out["dW"] = out["energies"] = _times_s(power) if power == "W" else UNKNOWN
+        pairs = [pr or _NO_PAIR for pr in pairs]   # a row that is not a device: no one unit
         through = _one(t for _, t in pairs)
         across = _one(a for a, _ in pairs)
         out["charges"] = _times_s(through)
@@ -214,12 +248,6 @@ def result_record_units(self, rec) -> "dict[str, str]":
     if nodes:
         out["areas"] = _times_s(_one(result_unit(self, f"v({n})") for n in nodes))
     return out
-
-
-def _power_unit(across: str, through: str) -> str:
-    if UNKNOWN in (across, through):
-        return UNKNOWN
-    return "W" if (across, through) in _POWER else f"{across}*{through}"
 
 
 def install(result_cls) -> None:

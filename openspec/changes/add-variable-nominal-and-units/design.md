@@ -337,6 +337,62 @@ how far off that inference can be. ρ is therefore taken, in order, from:
 
 `set_nominal(node, v, through=i)` overrides it.
 
+**Phase 2 decisions (2026-12-28, where the text above is silent).**
+- Storage: `CircuitBuilder` keeps the declarations by canonical name (node or device),
+  so a renumbering (winding, saturable core) carries them; `ir::Circuit` lowers them once,
+  lazily, with its other tables. Spellings: `"out"`, `"L1"`, `"v(out)"`, `"i(L1)"`; a bare
+  name that is both a node and a device is refused (spell it), ground is refused,
+  `through=` on a device is refused.
+- YAML: not on node / device entries (netlist nodes are implicit and a nominal may be
+  spelled `v()` / `i()`). The IR document takes a top-level `nominals:` list of
+  `{node | device, value, through}`; the netlist format takes `circuit.nominals:`, a map
+  name -> magnitude (no `through`).
+- ρ of a branch's own row (a voltage equation; the rule above covers KCL rows only): the
+  larger ν_v of its two pins, 1 if both are ground. Revisit when phase 4/5 consumes it.
+- `NominalView` is a member of `SimulationOptions`, `TrBdf2Options` and the dsed adapter,
+  but `simulate()` does not fill it in phase 2 (nothing reads it; filling it would be work
+  per run for no effect). The phase that first consumes it fills it from
+  `Circuit::nominal()` / `row_nominal()`.
+- `suggest_nominals`: a "network" is the nodes joined by branches other than through
+  ground; the node rule takes the largest voltage-like source level (thermal and mechanical
+  sources in their own unit) or a larger capacitor IC; the branch rule takes that level over
+  the summed resistance of the network (N4: the smallest one put ESR-limited currents
+  185x-4000x high), or the largest current source; none in a network where a diode or
+  switch charges a capacitor (no static estimate: a rectifier read 0.12 A for a 4.8 kA
+  peak); a node with no across source takes I x the summed resistance. No device rating
+  is read (no kind carries one), so the thermal "ambient plus rating" rule reduces to the
+  ambient source. Keys are spelled `v()` / `i()`, so applying them is never ambiguous.
+- Battery (§4) as built: halfwave, bridge 1e4 Ω, a buck with a level-1 MOSFET, a thermal
+  RC; 120 cells. The flyback with a nA clamp is not built (the 244-reject clamp case is
+  phase 3's own pinning test). The MOSFET has no body diode (its fixed 1e3 S does not
+  scale) and the buck is graded against pwl (dsed refuses level-1 MOSFETs). The thermal RC
+  is driven by a VCCS from a PWM source (a loss port's electrical side does not scale).
+  pwl runs at dt 1e-6 / 1e-5 / 1e-7 (its invariance does not depend on dt). Counts pass
+  within max(5 %, 2). A "forbids" warning at a level is a failure.
+- Measured on today's build (63 of 120 cells fail, pinned as `xfail(strict=False)`; a 64th,
+  thermal RC on trbdf2 at kz = 1e6 / kv = 1e4, takes 0 or 52 rejects by round-off on the fuzz
+  seeds and is pinned too):
+  refusals at kz = 1e6 on the bridge, all four engines; trbdf2 halfwave 1081..2647 steps
+  and 46..188 rejects (base 2045 / 112); esdirk43 20..140 rejects (base 62); dsed rows
+  10 062..10 422 (halfwave), 3 900..9 898 (bridge), 441 vs 2 668 (thermal RC at
+  kv = 1e-6); per-unit value drift: pwl up to 5.6e-4, trbdf2 2.0e-5, esdirk43 1.1e-3, all
+  on the level-1 MOSFET buck; trbdf2 / esdirk43 warn
+  "held diode ... forbids" on the bridge at kz = 1e-3 and kv = 1e4. The halfwave µV loss
+  shift (+1.4e-4 absolute on trbdf2) is inside the §4 band (2x its 1.0e-4 distance to dsed),
+  so that cell fails on its counts only. The pwl 10 MV warning of §3.1 does not appear at
+  the battery's kv = 1e4.
+- Correction (N4, review of 6844e6f66): the pwl buck drift is NOT Newton (with
+  `tol_newton_dx=1e-13` it grows, +3.4e-4 -> +6.0e-4). Measured at kz = 1, kv = 1 vs 1e4
+  (`.scratch/n4/buck4-6.py`): same time grid, same switch rows, every stored state and the
+  `p(D)` samples equal per unit to 1e-9, and the plain trapezoid of `p(D)` equal
+  (0.3034919485 both); the drift is in the reading. `res.avg` / the loss summary read the
+  stored right limits, and the run stores 100 of them at kv = 1 but 94 at kv = 1e4: the
+  gate-edge right limits at t = 160, 420, 620, 720, 940, 960 us (the MOSFET turn-on, V(sw)
+  -0.70 -> 7.87 V per unit) are not taken at kv = 1e4. Whether a right limit is taken is
+  decided by a band that does not scale with the voltage level, so the cell belongs to
+  phase 6.3 (restart floors R1-R7, right-limit tests E18-E22), not phase 5. The exact line
+  that decides it is not located yet (phase 6.3's first item).
+
 ### 5.2 Where the scale vector lives
 
 `ir::Circuit` stores two vectors in the lowered tables, beside `unit`: `nominal` (one per MNA
@@ -371,6 +427,13 @@ Otherwise use (b) with the per-variable branch out of line (`PULSIM_STEP_DRIVER`
   **excluded**. It keeps its absolute 1e-9 test even with nominals declared. A floor keeps a
   tightened test reachable: `tol·ν_k` is never below `4·eps·max(|x_k|, ν_k)` (the existing
   round-off acceptance N4/N5, applied per unknown).
+  N5 (2026-12-29, first slice, fixed engine only): the test is `|dx_k| < tol_dx·min(max(1, ν_k),
+  10·max(1, ‖x‖∞))`, an alternative to the absolute test (never tighter, so the floor is moot),
+  `rel = tol_dx` as above. The accepted error is at most `|dx|·q/(1−q)` for a contraction rate
+  q: N4 measured q ≈ 0.54 (16 iterations from 2.7e-5 to 1.44e-9 V) on the six-step drive, so
+  ≤ 1.2·tol·ν = 4.7e-7 V on a 400 V node (1.2e-9 of it). The 10·‖x‖∞ cap is the answer to a
+  nominal declared far too large: the residual tests alone did not hold a floating island's
+  common mode (4e8 on 400 V nodes moved its peak 515 → 409 V without the cap).
 - **Bands (E*, R*, D4–D11).** The literal `1` in `1e-8·(1 + |s|)` becomes ν_k of that state.
   The `1` in `g_off/g_on·(1 + …)` becomes ν_v of the device's anode. `CircuitScale` gains
   per-port vectors `vscale_p`, `iscale_p`, used in place of the global pair when given. The

@@ -107,6 +107,16 @@ py::dict trbdf2_dict(const solver::TrBdf2Options& o) {
     return d;
 }
 
+// add-variable-nominal-and-units 5.2: a declared nominal the pwl step test's cap overrode at
+// every solve (SimulationResult::newton.nominal_cap_note) is said once, with the GIL held.
+solver::SimulationResult warn_nominal_cap(solver::SimulationResult r) {
+    if (!r.newton.nominal_cap_note.empty()
+        && PyErr_WarnEx(PyExc_UserWarning, r.newton.nominal_cap_note.c_str(), 1) != 0) {
+        throw py::error_already_set();
+    }
+    return r;
+}
+
 }  // namespace
 
 void init_module(py::module_& m) {
@@ -682,11 +692,11 @@ void init_module(py::module_& m) {
              py::arg("x"))
         .def("run",
             [](sim::Simulation& s) {
-                py::gil_scoped_release rel;
-                return s.run();
+                return warn_nominal_cap([&] { py::gil_scoped_release rel; return s.run(); }());
             })
         .def("run_until",
             [](sim::Simulation& s, Real t) {
+                // no nominal-cap warning: a segment's peaks are not the run's (the note stays)
                 py::gil_scoped_release rel;
                 return s.run_until(t);
             },
@@ -734,8 +744,7 @@ void init_module(py::module_& m) {
     // one C call, as they see run_transient.
     m.def("_run_simulation",
           [](sim::Simulation& s) {
-              py::gil_scoped_release rel;
-              return s.run();
+              return warn_nominal_cap([&] { py::gil_scoped_release rel; return s.run(); }());
           },
           py::arg("simulation"),
           "Simulation.run() without the result handles: simulate()'s call.");

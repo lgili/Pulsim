@@ -23,6 +23,7 @@
 #include "pulsim/device/device_path.hpp"
 #include "pulsim/numeric/types.hpp"
 #include "pulsim/sim/defaults.hpp"
+#include "pulsim/solver/nominal_view.hpp"
 
 #include <cmath>
 #include <string>
@@ -376,6 +377,10 @@ struct SimulationOptions {
         }
         return (n + store_every - 1) / store_every;
     }
+
+    /// add-variable-nominal-and-units 2.2: declared nominals (empty: the
+    /// undeclared path). Read by run_transient's Newton step test (5.2).
+    NominalView nominal{};
 };
 
 }  // namespace pulsim::solver

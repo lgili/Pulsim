@@ -227,7 +227,7 @@ r_cs = p.simulate(b_cs, t_end=5.3e-3, dt=5e-5, engine="pwl",
                   switch_fn=open_at_5ms, discontinuity_restart=True)
 rec = r_cs.reinit_records[0]
 print(f"cut_set: t={rec.t*1e3:.2f} ms, |lambda|={abs(rec.lambda_)*1e3:.3f} mV*s, "
-      f"dW={rec.dW*1e3:.3f} mJ, i_L_after={r_cs.i('L')[-1]:.1f} A")
+      f"dW={rec.dW*1e3:.3f} mJ, i_L_after={abs(r_cs.i('L')[-1]):.1f} A")
 
 # 2) Capacitor loop: 1 uF at 10 V closed onto 3 uF at 2 V -> 4 V, 6 uC, 24 uJ
 b_cl = p.CircuitBuilder()

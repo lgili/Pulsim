@@ -26,7 +26,12 @@ package (`pulsim.add_c_block`, `pulsim.wire_c_blocks_from_yaml`,
 
 ## Quick start
 
-A proportional gain that reads `V(vout)` and drives a control node:
+A proportional gain that reads `V(vout)` and drives a control node. The
+inline C is compiled when `add_c_block` runs, so this needs a C compiler on
+the `PATH` (`$CC`, `cc`, `gcc` or `clang`); without one `add_c_block` raises
+`RuntimeError: c_block: no C/C++ compiler found for inline source`. Pass a
+precompiled library with `lib=`, or a Python step with `fn=` (slower, see
+[Python](#python)), instead:
 
 ```python
 import pulsim as p
@@ -36,15 +41,12 @@ b.add_voltage_source("Vin", "vout", "gnd", 2.0)   # stand-in source
 b.add_resistor("Rin", "vout", "gnd", 1e3)
 b.add_resistor("Rout", "ctrl", "gnd", 1e3)
 
-def step(t, dt, inp, out, state):
-    out[0] = 3.0 * inp[0]            # control law
-
 p.add_c_block(
     b,
     inputs =[("v", "vout")],          # read the vout node voltage
     outputs=[("v", "ctrl", "gnd")],   # drive a controlled voltage source
     dt=1e-4,                          # block sample time (100 µs)
-    fn=step,
+    lang="c", code="out[0] = 3.0 * in[0];",   # control law (inline C)
 )
 
 res = p.simulate(b, t_end=2e-3, dt=2e-6)
@@ -97,6 +99,10 @@ step(t, dt, in[N], out[M], state)
 
 The step is a plain callable. Write `out` in place, or `return` a
 length-`M` sequence.
+
+`fn=` runs one Python call per block step and warns with a
+`DeprecationWarning` saying so (the block still runs): prefer `code=` (inline C, as in the quick
+start) or `lib=` for a step the kernel runs without Python.
 
 ```python
 def step(t, dt, inp, out, state):

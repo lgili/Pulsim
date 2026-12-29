@@ -103,9 +103,38 @@ and fractions; a resistor in a thermal network reads `W` for its "current" and
 `degC*W` for its "power"; a magnetic resistance `A/V`, `W`, `J`; a DC
 machine's friction resistor `N·m`, `W`), and `commutation_events` / `reinit_records` members a
 `units` map. A reinit record does not see its circuit: its `units` give
-`?` for `charges`, `areas`, `lambda_`, `dW` and `energies`, and
+`J` for `dW` and `energies` (`record_units` reads `degC*J` in a thermal
+network) and `?` for
+`charges`, `areas` and `lambda_`, and
 `res.record_units(rec)` names them from the domains of its devices and
 nodes (`C` and `V*s` on an electrical loop or cut, `N·m·s` and `rad` on a
 machine shaft, `?` where its devices read two units, as a clutch's two
 sides do). Units are computed on the first query and cached with the run;
 `simulate()` computes none. Reading a unit changes no number.
+
+## Declaring nominal values
+
+`builder.set_nominal(name, value)` declares the magnitude of one unknown, in
+its unit: a node (`"out"` or `"v(out)"`: V, degC, rad/s, A on a magnetic
+node) or a device's state current (`"L1"` or `"i(L1)"`; a device without a
+state, such as a resistor, is refused: set its nodes). `through=` sets a
+node's current scale. `pulsim.suggest_nominals(builder)` proposes values
+with their reasons and applies nothing. They are static starting points:
+check each against the peak of a run before declaring it. A current that
+no static estimate bounds (a capacitor charged through a diode or switch)
+gets no suggestion:
+
+```python
+for name, (value, _reason) in pulsim.suggest_nominals(b).items():
+    b.set_nominal(name, value)
+```
+
+In this release one engine reads them: `engine='pwl'` widens its Newton step
+test per unknown to `tol_newton_dx * max(1, nominal)` (capped at 10x the
+largest value of its kind in the iterate: voltages by voltages, currents by
+currents; a nominal above 10x the largest value its kind reached in the run's
+solutions warns, naming it), so a 400 V node accepts a 4e-7 V step where the
+absolute test asks for 1e-9 V. A nominal at or below 1 changes nothing; the DC
+operating point keeps its absolute test. The other engines read nothing yet
+(`nominal_of`, YAML `nominals:` and the `value_hash` carry them); a later
+release scales their tolerances too.

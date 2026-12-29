@@ -47,6 +47,7 @@
 #include "pulsim/pwl/reinit.hpp"
 #include "pulsim/solver/step/source_accumulator.hpp"
 #include "pulsim/solver/step/stepper.hpp"
+#include "pulsim/solver/nominal_view.hpp"
 #include "pulsim/solver/unsupported.hpp"
 #include "pulsim/sources/pulse_b_extra.hpp"
 #include "pulsim/sources/current_waveform_b_extra.hpp"
@@ -2127,6 +2128,10 @@ public:
         const auto next = static_cast<int>(mode_ids_.size());
         return mode_ids_.try_emplace(m, next).first->second;
     }
+
+    /// add-variable-nominal-and-units 2.2: declared nominals (empty: the
+    /// undeclared path). No consumer yet.
+    solver::NominalView nominal{};
 
 private:
     // -----------------------------------------------------------------

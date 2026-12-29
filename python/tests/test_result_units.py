@@ -215,9 +215,10 @@ def test_event_records_name_their_units():
               on_impulse="record", discontinuity_restart=True)
     (rec,) = rr.reinit_records
     assert rec.kind == "capacitor_loop"
-    # the record alone does not see its circuit: domain-bound members "?"
-    assert rec.units == {"t": "s", "dW": "?", "charges": "?", "areas": "?",
-                         "energies": "?", "lambda_": "?"}
+    # the record alone does not see its circuit: domain-bound members "?";
+    # an energy is J in every domain
+    assert rec.units == {"t": "s", "dW": "J", "charges": "?", "areas": "?",
+                         "energies": "J", "lambda_": "?"}
     assert rr.record_units(rec) == {"t": "s", "dW": "J", "charges": "C", "areas": "?",
                                     "energies": "J", "lambda_": "C"}
 
@@ -391,6 +392,8 @@ def test_every_reference_loss_key_has_a_sound_unit(cfg):
         except Exception:   # a reference this engine refuses: nothing to read
             continue
         ran += 1
+        for rec in res.reinit_records:   # its own records are never refused as foreign
+            res.record_units(rec)
         for e in summary:
             kinds.add(e.get("kind"))
             num = {k for k, v in e.items() if isinstance(v, (int, float))
@@ -440,6 +443,21 @@ def test_machine_phase_channels_have_units_as_res_reads_them(machine):
         r.unit("Bload.power")   # res[...] refuses this one
 
 
+def test_changelog_names_the_phase_current_spelling_both_readers_accept():
+    """The CHANGELOG promised ``M_a.i(from)``, which neither ``res.unit`` nor
+    ``res[...]`` reads; the spelling it names must be one both accept."""
+    import pathlib
+    log = (pathlib.Path(__file__).resolve().parents[2] / "CHANGELOG.md").read_text()
+    unreleased = log.split("## [Unreleased]", 1)[1].split("\n## [", 1)[0]
+    assert "`i(M_a.from)`" in unreleased and "M_a.i(from)" not in unreleased
+    r = _run(_pmsm(), 2e-4, "trbdf2")
+    assert r.unit("i(M_a.from)") == "A"
+    assert np.isfinite(np.asarray(r["i(M_a.from)"])).all()
+    for read in (r.unit, r.__getitem__):
+        with pytest.raises(ValueError):
+            read("M_a.i(from)")
+
+
 def test_unit_answers_are_cached_with_the_run_and_free_it():
     import gc
     import weakref
@@ -483,8 +501,107 @@ def test_a_clutch_record_never_reads_coulomb():
         u = r.record_units(rec)
         assert rec.devices == ["S"], rec.devices
         # S joins w (rad/s) to w2 (behind the switch: V): no one unit, never C
-        assert u["charges"] == u["lambda_"] == u["dW"] == "?", u
+        assert u["charges"] == u["lambda_"] == "?", u
+        # S's own unit is "?": the circuit does not establish the energy's unit either
+        assert u["dW"] == u["energies"] == "?", u
+        assert rec.units["dW"] == "J"   # the bare record cannot see the domain
         assert "C" not in rec.units.values()
     with pytest.raises(p.NetlistError, match='"S": pin to'):   # the far side cannot be declared
         b.node("w2", "mechanical")
         _run(b, 1e-5, "trbdf2", switch_fn=gate)
+
+
+# --- review 2026-12-28 N3 leftovers
+
+
+@pytest.mark.parametrize("order", ["none_first", "number_first"])
+def test_loss_unit_cache_keys_on_which_values_are_numbers(order, monkeypatch):
+    """The loss-unit cache is shared across calls: an entry seen once with
+    ``P_avg=None`` must not leave a later numeric ``P_avg`` without a unit
+    (nor the reverse give a ``None`` key a unit)."""
+    from pulsim import _units
+    monkeypatch.setattr(_units, "_LOSS_CACHE", {})
+    b, _ = _buck()
+    bid = b.branch_id_of("D")
+    shapes = [{"kind": "diode", "branch_id": bid, "P_avg": None, "E_total": 1.0},
+              {"kind": "diode", "branch_id": bid, "P_avg": 2.0, "E_total": 1.0}]
+    if order == "number_first":
+        shapes.reverse()
+    for e in shapes:
+        _units.add_loss_units([e], b)
+        numeric = {k for k in ("P_avg", "E_total") if e[k] is not None}
+        assert set(e["units"]) == numeric, e
+        assert all(e["units"][k] == {"P_avg": "W", "E_total": "J"}[k] for k in numeric)
+
+
+def test_record_units_refuses_a_record_of_another_circuit():
+    """A record from another run's circuit was answered by device name only
+    (or raised an unknown-node NetlistError): it is refused, naming what
+    this circuit does not hold."""
+    b, gate = _clutch()
+    r = _run(b, 4e-4, "pwl", dt=1e-6, switch_fn=gate, auto_regularize=False,
+             on_impulse="record", discontinuity_restart=True)
+    (rec, *_) = [x for x in r.reinit_records if x.kind == "capacitor_loop"]
+    assert r.record_units(rec)["dW"] == "?"   # its own run reads it (S: no one unit)
+    other = _run(_thermal(), 1e-4, "pwl")
+    with pytest.raises(p.NetlistError, match=r"names \['S'\], which this result's circuit "
+                                             r"does not hold") as ei:
+        other.record_units(rec)
+    assert ei.value.device == "S"
+
+
+def test_record_units_reads_a_dsed_node_row_record_of_its_own_run():
+    """dsed names a constraint row "node b" (not a device): its own run's
+    record is never refused as another circuit's."""
+    b = p.CircuitBuilder()
+    b.add_resistor("R1", "a", "gnd", 1.0)
+    b.add_inductor("L1", "a", "b", 1e-3, 1.0)
+    b.add_inductor("L2", "b", "gnd", 1e-3, 0.0)
+    r = _run(b, 1e-4, "dsed")
+    (rec,) = r.reinit_records
+    assert rec.devices == ["node b"]
+    assert r.record_units(rec)["dW"] == "J"
+    other = _run(_thermal(), 1e-4, "pwl")
+    with pytest.raises(p.NetlistError, match=r"names \['b'\]"):
+        other.record_units(rec)
+
+
+def test_a_thermal_impulse_energy_reads_degc_joule():
+    """In a thermal network the record's dW is (1/2) C dT^2 in J/degC x degC^2:
+    record_units names it degC*J; the bare record says J (it cannot see the
+    domain) and its docs say so."""
+    b = p.CircuitBuilder()
+    b.node("t1", "thermal")
+    b.node("t2", "thermal")
+    b.add_resistor("Rth", "t1", "t2", 1.0)
+    b.add_capacitor("Cth", "t2", "gnd", 1.0, 0.0)
+    b.add_voltage_source("Tamb", "t2", "gnd", 25.0)
+    r = _run(b, 1e-3, "dsed")
+    (rec,) = r.reinit_records
+    assert rec.dW == pytest.approx(0.5 * 1.0 * 25.0**2, rel=1e-6)
+    u = r.record_units(rec)
+    assert u["dW"] == u["energies"] == "degC*J", u
+    assert "thermal" in type(rec).units.__doc__
+
+
+@pytest.mark.parametrize("devices, unit", [
+    (["Cj"], "degC*J"), (["Cj", "Rjc"], "degC*J"), (["Vp"], "J"),
+    (["Cj", "Vp"], "?"),   # a thermal and an electrical device: no one unit (read degC*J)
+])
+def test_record_energy_unit_needs_one_domain(devices, unit):
+    """Review of 6844e6f66: dW / energies read J only when every device's
+    impulse energy is in joules, degC*J only when all are thermal; a mix of
+    domains (or a device of unknown unit, the clutch above) reads "?"."""
+    import types
+    b = p.CircuitBuilder()   # the battery's thermal RC: heat from Vp's VCCS into degC nodes
+    b.add_voltage_source("Ta", "ta", "gnd", 25.0)
+    b.add_pwm_voltage_source("Vp", "x", "gnd", 10.0, 0.0, 1e3, 0.5)
+    b.add_vccs("P", "x", "gnd", "gnd", "tj", 1.0)
+    b.add_resistor("Rjc", "tj", "ta", 0.5)
+    b.add_capacitor("Cj", "tj", "ta", 1e-3)
+    for n in ("tj", "ta"):
+        b.node(n, "thermal")
+    r = _run(b, 1e-4, "pwl", dt=1e-6)
+    rec = types.SimpleNamespace(kind="start_projection", devices=devices, area_nodes=[])
+    u = r.record_units(rec)
+    assert u["dW"] == u["energies"] == unit, u

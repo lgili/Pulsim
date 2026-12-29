@@ -975,6 +975,23 @@ inline SimulationResult run_transient(
     pwl::PwlSegment retry_seg;                      // off-nominal-dt companion
     pwl::NewtonWorkspace newton_ws;   // one Newton analysis per pattern per run
     newton_ws.deep_backtrack = true;  // buck_igbt's step 2-cycle at 7.8e-6 s (nonlinear_solve.hpp)
+    // add-variable-nominal-and-units 5.2: declared nominals widen each unknown's Newton step
+    // test to tol_dx * max(1, nu_k) (NewtonWorkspace::dx_scale); the DC point keeps its own
+    // absolute test. Out of line: it runs once.
+    [&]() PULSIM_STEP_DRIVER {
+        if (opts.nominal.nu.size() == state_size) {
+            newton_ws.dx_scale = Eigen::Map<const Vector>(opts.nominal.nu.data(),
+                static_cast<Index>(state_size)).cwiseMax(Real{1});
+            // no kinds given (a raw caller): one kind, the whole iterate
+            newton_ws.dx_kind.assign(state_size, 0);
+            if (opts.nominal.kind.size() == state_size) {
+                newton_ws.dx_kind.assign(opts.nominal.kind.begin(), opts.nominal.kind.end());
+            }
+            const std::size_t n_kinds = std::size_t{1} + *std::ranges::max_element(newton_ws.dx_kind);
+            newton_ws.dx_kind_now.assign(n_kinds, Real{0});
+            newton_ws.dx_kind_peak.assign(n_kinds, Real{0});
+        }
+    }();
     const sparse::Matrix* sens_J_lin = nullptr;   // the last Newton solve's J_lin
     // add-parameter-sensitivities group 5: the stage recurrence (step/
     // sensitivity.hpp); off (no params) it is one test per step.
@@ -10414,6 +10431,44 @@ inline SimulationResult run_transient(
     if (lt) result.final_snapshot.loss_state = lt->save();
     if (lines) result.final_snapshot.line_state = lines->save();
     result.newton = newton_ws.take_counters();
+    // add-variable-nominal-and-units 5.2: a declared nominal above 10x its kind's peak over the
+    // run's converged solves was in effect replaced by the cap; say which (simulate() warns
+    // with the note). Out of line: once.
+    [&]() PULSIM_STEP_DRIVER {
+        auto& w = newton_ws;
+        if (w.dx_scale.size() == 0 || !w.dx_scale_evaluated) return;
+        const auto cap_of = [&](Index k) {
+            return Real{10} * std::max(Real{1}, w.dx_kind_peak[w.dx_kind[static_cast<std::size_t>(k)]]);
+        };
+        Index worst = kInvalidIndex;
+        Size n_over = 0;
+        for (Index k = 0; k < w.dx_scale.size(); ++k) {
+            if (w.dx_scale[k] <= cap_of(k)) continue;
+            ++n_over;
+            if (worst == kInvalidIndex || w.dx_scale[k] / cap_of(k) > w.dx_scale[worst] / cap_of(worst)) {
+                worst = k;
+            }
+        }
+        if (worst == kInvalidIndex) return;
+        const auto info = pwl::describe_row(graph, pool, worst);
+        const std::string who = info.kind == pwl::RowKind::NodeVoltage
+            ? std::format("v({})", graph.node(worst).name)
+            : info.kind == pwl::RowKind::SourceCurrent || info.kind == pwl::RowKind::InductorCurrent
+                ? std::format("i({})", std::string{graph.branch_name(info.index)})
+                : info.label;
+        const auto uw = static_cast<std::size_t>(worst);
+        const std::string u = opts.nominal.unit.size() == state_size && !opts.nominal.unit[uw].empty()
+            ? std::format(" {}", opts.nominal.unit[uw]) : std::string{};
+        const Real peak = w.dx_kind_peak[w.dx_kind[uw]];
+        result.newton.nominal_cap_note = std::format(
+            "simulate(engine='pwl'): nominal {:.6g}{} declared for {}, but no unknown of its kind "
+            "exceeded {:.6g}{} in this run's converged Newton solves: its step test is capped at "
+            "10x its kind's magnitude in the iterate, so the declared value was not used; declare "
+            "about {:.0e}{}.{}",
+            w.dx_scale[worst], u, who, peak, u, std::max(Real{1}, peak), u,
+            n_over > 1 ? std::format(" {} more declared nominal(s) were likewise unused.", n_over - 1)
+                       : std::string{});
+    }();
     if (sens.on()) result.sensitivity = sens.take_trace();
     if (lt) lt->write(result);
     result.gate_mask_fn = nullptr;   // it reads this frame's diode state

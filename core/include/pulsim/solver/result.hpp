@@ -454,6 +454,10 @@ struct NewtonCounters {
     std::uint64_t lm_plain_retakes  = 0;
     /// Iterations of each Newton call, in call order (saturates at 65535).
     std::vector<std::uint16_t> iterations_per_solve;
+    /// pwl with declared nominals: non-empty when a nominal exceeded 10x the largest value its
+    /// kind reached in the run's converged solves, so the cap replaced it (simulate() warns with it;
+    /// Simulation.run_until does not: one segment's peaks are not the whole run's).
+    std::string nominal_cap_note;
 };
 
 /// add-parameter-sensitivities group 5: the run's sensitivities, sampled at the start and at every accepted step
