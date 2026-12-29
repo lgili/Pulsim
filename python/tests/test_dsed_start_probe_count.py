@@ -1,11 +1,10 @@
 """dsed: the scan's dip-exit probe runs only at starts that are significantly past a threshold.
 
 The probe (a start past a diode predicate's threshold, read on rungs L*2^-j for where g comes
-back to its admissible side) is for a graze re-start and for a mode decided by look-ahead. Its
-guard re-read the predicate's significance bound at every step start on the event side, which
-with sine sources rebuilds the source vector: a light-load diode bridge ran 43 % slower with
-the same 60052 steps and 6 events, and the probe itself never ran. The counters in
-``res.exact`` (``n_start_probes`` / ``n_start_probe_hits``) show where it runs.
+back to its admissible side) is for a graze re-start and for a mode decided by look-ahead. A
+review blamed it for a light-load diode bridge running 43 % slower (same 60052 steps and 6
+events); the probe never runs there (the cost was the band-start bound's reads). The counters
+in ``res.exact`` (``n_start_probes`` / ``n_start_probe_hits``) show where it runs.
 """
 import warnings
 

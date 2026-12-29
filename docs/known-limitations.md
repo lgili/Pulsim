@@ -1456,6 +1456,12 @@ by its snubber, is still 0.27 mV short of V_f; about 1 ps later D3 carries +0.18
 trajectory is right (with the check off: average output 31.78344 V over 120-147 us,
 `pwl` at dt = 1.25e-10: 31.78372 V); the check reads that one event sample. Use
 `engine='pwl'` or `'trbdf2'`, or give the rectifier diodes a small threshold band.
+Wave 69 (2026-12-29) found the path: the settle keeps D3 OFF; the default mode guard
+(`guard_check_`) judges that mode on its own trajectory, sees D3 forward-biased before its
+first horizon (100 h_e) and lets the complementarity selection turn D3 ON at the event.
+On the settled mode D3 crosses V_f by itself 1.064 ps later, a crossing the scan locates
+(a run with the guard off takes it there; average output 31.78344479 V vs 31.78344494 V
+with the repair). The repair is premature; its cure in the guard's horizon rule is open.
 
 ## `dsed` losses on an output grid
 
