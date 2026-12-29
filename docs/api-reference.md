@@ -740,6 +740,8 @@ capacitor or inductor. Settle with a transient run and use its
 
 ## Periodic steady state — `periodic_steady_state(b, *, period, switch_fn=None, start_from=None)`
 
+Full keyword set and defaults: `max_period_runs=60`, `n_relax=5`, `rtol=None`, `sensitivities=None`, `engine='exact'`, `dt=None`, `options=None`, `closed_loops=None`, `step_observer=None`, `controller_period=None`, `control=None` (see `help(pulsim.periodic_steady_state)`).
+
 Newton shooting on the **true state** `x0` (capacitor voltages and
 inductor currents, the dsed reduced state, labels in
 `r.state_labels`) at the section `t = 0` — the rising edge of the
@@ -854,7 +856,9 @@ sm.response([0.0])                   # H(z=1): d v_out / d D = 23.09 V
   fixed-engine companion-history solve, which raises "no periodic
   orbit found" in DCM.
 
-## SPICE import — `spice_to_builder(text_or_path, *, strict=False)`
+## SPICE import — `spice_to_builder(text_or_path, *, strict=False, charge='keep')`
+
+`charge='keep'` (default) maps a VDMOS card's CGS / CGDMAX / CGDMIN / A / CJO / TT / RG to `add_power_mosfet`; `charge='drop'` keeps the ideal-gate Level-1 device of 2.0 and lists those parameters as dropped.
 
 `.MODEL` cards are applied: `D(IS N RS BV IBV)` → `add_shockley_diode`
 with RS as a series resistor (BV mapped to the kernel's knee at IBV),
