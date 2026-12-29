@@ -128,6 +128,10 @@ public:
         // signal's error is relative to its forced amplitude |c·R·Z_ω| too, not
         // to the instantaneous state alone (node_pair_voltage_scale).
         Eigen::MatrixXcd forced_z;
+        // node_pair_scale_ceiling's row sums per node pair (forced_cols: forced_z's size
+        // when `forced` was read; it is filled when the mode's propagator is built)
+        struct PairCeil { Index from, to, forced_cols; Real a1, r, b1, forced; };
+        mutable std::vector<PairCeil> pair_ceil;
         bool exact_built = false;       // lazy — see item 4 note
         mutable Eigen::MatrixXcd quad_P;   // [R, R_osc]·V (exact_modal_flow), on first use
         std::vector<Real> state_mass;   // C or L per state (energy scale)
@@ -548,6 +552,45 @@ public:
             return v;
         };
         return node_s(from) + node_s(to);
+    }
+
+    /// |b_extra(t)|∞ from the memo (0 without time-varying sources; +inf with a user
+    /// b_extra_fn, which is never memoised: no cheap ceiling).
+    [[nodiscard]] Real source_abs_max(Real t) const {
+        if (!has_dynamic_sources_) return Real{0};
+        if (b_extra_fn_) return std::numeric_limits<Real>::infinity();
+        (void)build_time_varying_b_extra_(t, Real{0});
+        return bx_absmax_[bx_last_];
+    }
+
+    /// Ceilings of node_pair_voltage_scale and node_pair_voltage_forced in the current
+    /// mode, for any state with |x|∞ <= xinf at a time with |b_extra|∞ <= binf:
+    ///   S <= (Σ_j |R_from,j| + |R_to,j|)·xinf + |r_from| + |r_to| + (Σ_k |Rb_from,k| + |Rb_to,k|)·binf
+    /// (Hölder), the row sums cached per node pair and mode. {+inf, +inf} where the scale
+    /// has a term these do not bound (a continuous graph's time ramp, a gauge island).
+    /// The scheduler's pre-test of a diode predicate's significance bound: a value far
+    /// above the ceiling is significant without the bound's own reads.
+    [[nodiscard]] std::pair<Real, Real> node_pair_scale_ceiling(Index from, Index to, Real xinf,
+                                                                Real binf) const {
+        ensure_current_resolved_();
+        const LTIEntry& e = *current_entry_;
+        constexpr Real inf = std::numeric_limits<Real>::infinity();
+        // (a continuous graph re-augments its entries as its regions change: no cached sums)
+        if (has_continuous() || e.has_cont_time_ramp || !e.gauges.empty()) return {inf, inf};
+        const Index kf = e.forced_z.cols();
+        for (const auto& c : e.pair_ceil)
+            if (c.from == from && c.to == to && c.forced_cols == kf)
+                return {c.a1 * xinf + c.r + (has_dynamic_sources_ ? c.b1 * binf : Real{0}), c.forced};
+        typename LTIEntry::PairCeil c{from, to, kf, Real{0}, Real{0}, Real{0},
+                                      node_pair_voltage_forced(from, to)};
+        for (const Index n : {from, to}) {
+            if (n < 0) continue;
+            c.a1 += e.recover_from_state.row(n).cwiseAbs().sum();
+            c.r += std::abs(e.recover_const[n]);
+            c.b1 += e.recover_from_b.row(n).cwiseAbs().sum();
+        }
+        e.pair_ceil.push_back(c);
+        return {c.a1 * xinf + c.r + (has_dynamic_sources_ ? c.b1 * binf : Real{0}), c.forced};
     }
 
     /// Σ_ω |c·R·Z_ω|: the forced (sinusoidal steady-state) amplitude of a node
@@ -1350,8 +1393,12 @@ public:
     /// rec.charges of a capacitor-loop record whose states jumped by `dx`: the charge
     /// KCL puts through each device (pwl::loop_charges, the implicit engines' rule),
     /// from the node voltages' jumps the recovery map gives (NaN: not a branch).
-    void loop_charges_(ReinitRecord& rec, const LTIEntry& e, const Vector& dx) const {
-        if (e.recover_from_state.cols() != dx.size()) return;
+    /// Returns the work the voltage sources did on that charge, −Σ v_s·q_s [J] with
+    /// v_s read from the node voltages `y` at the instant (no `y`, or an undecided
+    /// charge: 0): a source in the loop delivers C·Δv in zero time at its own voltage.
+    Real loop_charges_(ReinitRecord& rec, const LTIEntry& e, const Vector& dx,
+                       const Vector* y = nullptr) const {
+        if (e.recover_from_state.cols() != dx.size()) return Real{0};
         const Vector dv = e.recover_from_state * dx;
         auto vn = [&](Index n) { return n >= 0 && n < dv.size() ? dv[n] : Real{0}; };
         const auto q = pwl::loop_charges(graph_, pool_, current_mask(), [&](Index n) {
@@ -1373,6 +1420,15 @@ public:
                                                             : std::numeric_limits<Real>::quiet_NaN());
         }
         pwl::list_source_charges(&rec, &rec + 1, graph_, pool_, q);
+        Real work = 0;
+        for (Index b = 0; y != nullptr && b < graph_.num_branches(); ++b) {
+            const Real c = q[static_cast<Size>(b)];
+            if (!pool_.is_voltage_source(b) || !std::isfinite(c)) continue;
+            const auto& br = graph_.branch(b);
+            const auto at = [&](Index n) { return n >= 0 && n < y->size() ? (*y)[n] : Real{0}; };
+            work -= (at(br.from) - at(br.to)) * c;
+        }
+        return work;
     }
 
     /// The start's projection, reported (F-S-4's leftover): a given state x0 that
@@ -1389,7 +1445,18 @@ public:
     /// start already wrote dependent-state records (`mark`: the jump is reported).
     /// W: the mode's energy weight (every mode with coupled windings has one, mutual
     /// terms included), else diag(C, L), exact without coupling.
-    void record_start_projection(Real t, const Vector& x0, const Vector& x, std::size_t mark) {
+    /// A start whose jump is capacitor energy (inductors: under 1e-9 of dW) is a capacitor-loop closure at t like any
+    /// other (a declared C_oss of 400 V across a switch that is ON at t = 0): the record
+    /// names the ON switches / diodes the loop's charge went through and the sources
+    /// (`devices`, `charges`, pwl::loop_charges) and, with `fast_threshold` (the
+    /// projection's cut), each one's share of the energy (`energies`, split_collapse_),
+    /// so the loss and charge readings from t = 0 hold the start transient as pwl's and
+    /// trbdf2's do (S_hi of llc_half_bridge_zvs: 0.002 W -> 1.60 W). shortcut: the split
+    /// is taken in the start's final mode, as if the whole move were one collapse there
+    /// (a start whose settle changed the mask between projections keeps the right dW and
+    /// charges, the shares are then approximate); upgrade with such a start.
+    void record_start_projection(Real t, const Vector& x0, const Vector& x, std::size_t mark,
+                                 Real fast_threshold = Real{0}) {
         if (reinit_log_.size() > mark || x0.size() != x.size()) return;
         ensure_current_resolved_();
         const LTIEntry& e = *current_entry_;
@@ -1416,6 +1483,41 @@ public:
                 rec.dW += Real{0.5} * e.state_mass[static_cast<Size>(i)] * d[i] * d[i];
         }
         rec.projection_gap = d.cwiseAbs().maxCoeff();
+        // the inductor states' part of the jump's energy (the LLC reference's start also
+        // gives L_r its 2.7 µA of leakage: 3.5e-16 J of 3.2e-5 J)
+        Vector dl = d;
+        for (Index i = 0; i < n; ++i)
+            if (static_cast<Size>(i) < e.state_is_cap.size() && e.state_is_cap[static_cast<Size>(i)]) dl[i] = Real{0};
+        Real dW_l = Real{0};
+        if (e.energy_weight.rows() == n && e.energy_weight.cols() == n) {
+            dW_l = Real{0.5} * dl.dot(e.energy_weight * dl);
+        } else {
+            for (Index i = 0; i < n && static_cast<Size>(i) < e.state_mass.size(); ++i)
+                dW_l += Real{0.5} * e.state_mass[static_cast<Size>(i)] * dl[i] * dl[i];
+        }
+        if (dW_l <= Real{1e-9} * rec.dW) {   // a capacitor-loop closure
+            Size k = 0;
+            for (Index b = 0; b < graph_.num_branches(); ++b) {
+                if (graph_.branch(b).kind != topology::BranchKind::Switch) continue;
+                if (k < current_mask().size() && current_mask().get(k))
+                    rec.devices.emplace_back(graph_.branch_name(b));
+                ++k;
+            }
+            Size n_sw = rec.devices.size();
+            loop_charges_(rec, e, x - x0);
+            // the ON devices the charge did not go through are not part of the closure
+            for (Size q = n_sw; q-- > 0 && rec.charges.size() == rec.devices.size();)
+                if (rec.charges[q] == Real{0}) {
+                    rec.devices.erase(rec.devices.begin() + static_cast<std::ptrdiff_t>(q));
+                    rec.charges.erase(rec.charges.begin() + static_cast<std::ptrdiff_t>(q));
+                    --n_sw;
+                }
+            if (n_sw == 0 || rec.charges.size() != rec.devices.size()) {
+                rec.devices.clear();   // no switch carried it (a resistor did): caused by no device
+                rec.charges.clear();
+            } else if (fast_threshold > Real{0})
+                split_collapse_(rec, e, t, x0, x, fast_threshold, std::numeric_limits<Real>::infinity());
+        }
         reinit_log_.push_back(std::move(rec));
     }
 
@@ -1444,7 +1546,7 @@ public:
             if (proj_rec_open_) {
                 const bool restart = proj_rec_idx_ + 1 == proj_log_.size() && proj_log_.back().t == t
                                      && !(x0 == proj_rec_xout_);
-                if (restart) proj_log_.pop_back();
+                if (restart) { proj_log_.pop_back(); proj_rec_src_work_ = Real{0}; }
                 proj_rec_open_ = !restart && proj_log_.size() && proj_log_.back().t == t;
             }
             return;
@@ -1526,9 +1628,21 @@ public:
         };
         // a capacitor loop's charge through each device (pwl::loop_charges), over the whole
         // event: from the first round's x0 to this round's x (a multi-round event is one record)
+        // ... and the work the loop's voltage sources did on it, which W(x0) − W(x) leaves
+        // out: a half bridge's C_oss pair closed by its switch keeps its stored energy
+        // (400 V moves from one 200 pF to the other) while the 400 V source pushes 80 nC
+        // through the switch: 32 µJ dissipated, of which dW held 3.2e-11 J (and the switch's
+        // loss summary with it; trbdf2 31.9993 µJ). shortcut: a "mixed" record (capacitors
+        // and inductors moved) has no charges and keeps W(x0) − W(x); upgrade with a case.
         const auto set_charges = [&](ReinitRecord& r) {
             r.charges.clear();
-            if (r.kind == "capacitor_loop") loop_charges_(r, e, x - proj_rec_x0_);
+            r.dW -= std::exchange(proj_rec_src_work_, Real{0});
+            if (r.kind == "capacitor_loop") {
+                Vector y(e.recover_from_state.rows());
+                recover_full_into(t, x, y);
+                proj_rec_src_work_ = loop_charges_(r, e, x - proj_rec_x0_, &y);
+                r.dW += proj_rec_src_work_;
+            }
         };
         const auto merge_split = [&](ReinitRecord& last) {
             if (!(fast_threshold > Real{0}) || !(rec.states.size() || chain)) return;
@@ -1556,7 +1670,7 @@ public:
                 merge_areas(proj_log_.back());
                 set_charges(proj_log_.back());
             }
-            if (restart) proj_log_.pop_back();   // a round restarted from the held state moved nothing
+            if (restart) { proj_log_.pop_back(); proj_rec_src_work_ = Real{0}; }   // a round restarted from the held state moved nothing
             proj_rec_open_ = chain && !restart;
             if (proj_rec_open_) proj_rec_xout_ = x;
             return;
@@ -1590,10 +1704,12 @@ public:
             } else {
                 merge_split(rec);
                 last = std::move(rec);
+                proj_rec_src_work_ = Real{0};   // a new record: no source work in its dW yet
             }
         } else {
             merge_split(rec);
             proj_log_.push_back(std::move(rec));
+            proj_rec_src_work_ = Real{0};
         }
         set_charges(proj_log_.back());
         proj_rec_open_ = true;
@@ -1722,6 +1838,7 @@ public:
         // the projection records apart (their own log: the settle reads reinit_log_'s
         // size as "this round wrote a dependent-state jump"), merged by time
         proj_rec_open_ = false;
+        proj_rec_src_work_ = Real{0};
         std::vector<ReinitRecord> out = std::exchange(reinit_log_, {});
         if (!proj_log_.empty()) {
             const auto mid = static_cast<std::ptrdiff_t>(out.size());
@@ -2074,7 +2191,110 @@ private:
         }
         const auto t0 = std::chrono::steady_clock::now();
         ensure_exact_built_impl_(entry);
+        if (passive_guard_()) {
+            if (auto why = passive_mode_violation(entry, horizon_); !why.first.empty())
+                throw UnsupportedError(
+                    "dsed", "extraction", why.first, "",
+                    "dsed: the reduced state equation of switch mask " + current_mask_.to_string()
+                        + " creates energy in a circuit that has no element able to: " + why.second
+                        + ". The mode's reduction lost its accuracy (an ill-conditioned algebraic "
+                        "block: a node group joined by a large g_on and tied to the rest by a far "
+                        "smaller conductance, with an inductor cut-set or a floating group in the "
+                        "same mode); the run is refused rather than integrated with it. Lower g_on "
+                        "or raise the tie's conductance, or use engine='pwl' or 'trbdf2'.");
+        }
         build_seconds_ += std::chrono::duration<Real>(std::chrono::steady_clock::now() - t0).count();
+    }
+
+    /// Second line of defence behind the reduction's refinement (pwl/cache.hpp, the general
+    /// path): a mode of R, L, C, ideal switches / diodes, independent sources and ideal
+    /// transformers cannot create energy, so xᵀ·W·A·x <= 0 for every x on its constraint
+    /// (K·x = 0; W: the energy weight). Two readings of that, at mode build only:
+    ///  - a state i outside every constraint (K's column i is zero) has (W·A)_ii <= 0: a
+    ///    capacitor's driving-point conductance is not negative (O(n) per state);
+    ///  - an eigenvector v of A with Re λ > 0 has Re(vᴴ·W·A·v) <= 0 (read only for such an
+    ///    eigenvalue: none in a healthy mode, so the scan of λ is the whole cost).
+    /// Judged beyond the reduction's round-off (1e-9 of the row scales it is accurate to)
+    /// and only when the growth over the run's horizon is above 1e-6 (a rate that cannot
+    /// show in the run is not refused). An unrefined rank-deficient reduction gave an ideal
+    /// LLC's 100 µF output capacitor +116 S for −0.2 S: 6277 V for 28.5 V, silently.
+    /// Blind spot: a wrong NEGATIVE draw (−111 S for −0.2 S: the capacitor empties 555×
+    /// too fast, also silent) passes both; only the reduction's own accuracy covers it.
+    /// Returns {state label, sentence}, empty when the mode is clean.
+public:
+    [[nodiscard]] static std::pair<std::string, std::string> passive_mode_violation(
+        const LTIEntry& e, Real horizon) {
+        const auto n = e.A.rows();
+        if (n == 0 || e.A.cols() != n) return {};
+        const Real T = horizon > Real{0} ? horizon : std::numeric_limits<Real>::infinity();
+        DenseMatrix W = e.energy_weight;
+        if (W.rows() != n || W.cols() != n) {
+            if (static_cast<Index>(e.state_mass.size()) != n) return {};
+            W = DenseMatrix::Zero(n, n);
+            for (Index i = 0; i < n; ++i) W(i, i) = std::abs(e.state_mass[static_cast<Size>(i)]);
+        }
+        const auto label = [&](Index i) {
+            return static_cast<Size>(i) < e.state_labels.size() ? e.state_labels[static_cast<Size>(i)]
+                                                                : "x" + std::to_string(i);
+        };
+        const bool has_k = e.constraint_K.rows() > 0 && e.constraint_K.cols() == n;
+        const Vector rmax = e.A.cwiseAbs().rowwise().maxCoeff();
+        const Vector wr = W.cwiseAbs() * rmax;   // Σ_k |W_ik|·max_j |A_kj|
+        for (Index i = 0; i < n; ++i) {
+            if (!(W(i, i) > Real{0}) || (has_k && !e.constraint_K.col(i).isZero(Real{0}))) continue;
+            const Real wa = W.row(i).dot(e.A.col(i));
+            if (wa > Real{1e-9} * wr[i] && wa / W(i, i) * T > Real{1e-6})
+                return {label(i), std::format(
+                    "the state of {} alone grows at {:.6g} /s (its own conductance reads {:.6g} "
+                    "where it cannot be negative)", label(i), wa / W(i, i), -wa)};
+        }
+        const auto& ex = e.exact;
+        if (ex.lambda.size() != n || ex.V_re.rows() != n || ex.V_re.cols() != n
+            || ex.V_im.rows() != n || ex.V_im.cols() != n) return {};
+        for (Index k = 0; k < n; ++k) {
+            const Real re = ex.lambda[k].real();
+            if (!(re > Real{0}) || !(re * T > Real{1e-6})) continue;
+            Real num = 0, den = 0, bound = 0;
+            bool on_k = true;
+            Index lead = 0;
+            Real lead_w = Real{-1};
+            for (const DenseMatrix* part : {&ex.V_re, &ex.V_im}) {
+                const Vector a = part->col(k);
+                if (has_k && (e.constraint_K * a).cwiseAbs().maxCoeff()
+                                 > Real{1e-9} * (e.constraint_K.cwiseAbs() * a.cwiseAbs()).maxCoeff())
+                    on_k = false;
+                num += a.dot(W * (e.A * a));
+                den += a.dot(W * a);
+                bound += (W.cwiseAbs() * a.cwiseAbs()).dot(rmax) * a.cwiseAbs().sum();
+                for (Index i = 0; i < n; ++i)
+                    if (W(i, i) * a[i] * a[i] > lead_w) { lead_w = W(i, i) * a[i] * a[i]; lead = i; }
+            }
+            if (on_k && den > Real{0} && num > Real{1e-9} * bound && num / den * T > Real{1e-6})
+                return {label(lead), std::format(
+                    "its natural mode with eigenvalue {:.6g}{:+.6g}j /s gains energy at {:.6g} /s "
+                    "(largest share: {})", re, ex.lambda[k].imag(), Real{2} * num / den, label(lead))};
+        }
+        return {};
+    }
+
+private:
+    /// passive_mode_violation applies: structurally passive (passivity()), no controlled
+    /// source, nonlinear device or control graph (whitelist: anything else is not judged).
+    [[nodiscard]] bool passive_guard_() const {
+        if (passive_guard_cached_ >= 0) return passive_guard_cached_ == 1;
+        using K = pwl::DevicePool::StoredKind;
+        bool ok = !has_continuous() && passivity().passive();
+        for (Index b = 0; ok && b < graph_.num_branches(); ++b) {
+            if (!pool_.is_registered(b)) continue;
+            const K k = pool_.kind_of(b);
+            ok = k == K::Resistor || k == K::VoltageSource || k == K::Switch || k == K::Capacitor
+                 || k == K::Inductor || k == K::Diode || k == K::CurrentSource
+                 || k == K::PWMVoltageSource || k == K::SineVoltageSource
+                 || k == K::PulseVoltageSource || k == K::IdealTransformer
+                 || sources::is_current_waveform(k);
+        }
+        passive_guard_cached_ = ok ? 1 : 0;
+        return ok;
     }
 
     void ensure_exact_built_impl_(LTIEntry& entry) const {
@@ -2976,11 +3196,18 @@ private:
     /// Memoised on (t, left_by): the locator and the judges read it once per
     /// diode at the same instant (boost_pfc: 443022 predicate evaluations,
     /// each walking the device pool). A user b_extra_fn is never memoised.
-    /// The reference is to ONE buffer: copy it before a second call (f(t1) −
-    /// f(t2) through two references reads 0).
+    /// The reference is to a memo buffer (two of them, the older one reused): copy it
+    /// before a second call (f(t1) − f(t2) through two references can read 0).
     [[nodiscard]] const Vector& build_time_varying_b_extra_(Real t, Real left_by = Real{0}) const {
-        if (bx_valid_ && t == bx_t_ && left_by == bx_left_) return bx_;
-        Vector& b = bx_;
+        // two slots (a step's start and its end are read in turn by every diode predicate
+        // and by the bound's ceiling: one slot rebuilt the vector at each change of time)
+        for (int k = 0; k < 2; ++k)
+            if (bx_valid_[k] && t == bx_t_[k] && left_by == bx_left_[k]) {
+                bx_last_ = k;
+                return bx_buf_[k];
+            }
+        const int slot = 1 - bx_last_;   // the older one
+        Vector& b = bx_buf_[slot];
         // step::SourceAccumulator (refactor-unified-transient-stepper
         // group 1): the per-kind dense passes' sums bit for bit on a zeroed
         // buffer (DECISIONS 21); b_extra_fn last, as before.
@@ -2989,14 +3216,18 @@ private:
         if (b_extra_fn_) {
             b += b_extra_fn_(t);
         }
-        bx_t_ = t;
-        bx_left_ = left_by;
-        bx_valid_ = !b_extra_fn_;
+        bx_t_[slot] = t;
+        bx_left_[slot] = left_by;
+        bx_valid_[slot] = !b_extra_fn_;
+        bx_absmax_[slot] = b.size() ? b.cwiseAbs().maxCoeff() : Real{0};
+        bx_last_ = slot;
         return b;
     }
-    mutable Vector bx_;
-    mutable Real bx_t_ = Real{0}, bx_left_ = Real{0};
-    mutable bool bx_valid_ = false;
+    mutable Vector bx_buf_[2];
+    mutable Real bx_t_[2] = {Real{0}, Real{0}}, bx_left_[2] = {Real{0}, Real{0}};
+    mutable Real bx_absmax_[2] = {Real{0}, Real{0}};
+    mutable bool bx_valid_[2] = {false, false};
+    mutable int bx_last_ = 0;
 
     void invalidate_continuous_() const noexcept {
         current_entry_ = nullptr;
@@ -3332,6 +3563,7 @@ private:
     std::size_t proj_rec_idx_ = 0;
     Vector proj_rec_xout_;
     Vector proj_rec_x0_;                // its first round's x0 (the event's charges)
+    Real proj_rec_src_work_ = Real{0};  // the sources' work already inside the open record's dW
     std::function<Vector(Real)> b_extra_fn_;
     bool refuse_implicit_ = false;     // 13.2: refuse a tier-3 segment
     bool                       has_dynamic_sources_;
@@ -3360,6 +3592,7 @@ private:
     mutable const LTIEntry* plain_entry_ = nullptr;
     Real h_max_ = Real{1e-5};
     Real horizon_ = Real{0};
+    mutable int passive_guard_cached_ = -1;   // passive_guard_(): -1 not asked yet
     mutable std::size_t n_eig_ = 0;
     mutable Real build_seconds_ = 0;
     mutable Vector aug_in_, aug_out_;

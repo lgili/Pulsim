@@ -52,11 +52,11 @@ def _forward():
     return b, Gate()
 
 
-def _run(**kw):
+def _run(t_end=2e-5, **kw):
     b, g = _forward()
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        return p.simulate(b, t_end=2e-5, engine="dsed", switch_fn=g, **kw)
+        return p.simulate(b, t_end=t_end, engine="dsed", switch_fn=g, **kw)
 
 
 def _first(res):
@@ -78,3 +78,20 @@ def test_the_first_ring_half_wave_after_a_start_past_the_threshold_is_found():
     for e in ("v(vo)-v(sg)", "i(Lo)"):
         a, b = r.avg(e, 1e-5, 2e-5), o.avg(e, 1e-5, 2e-5)
         assert abs(a - b) <= 1e-6 * abs(b), (e, a, b)
+
+
+def test_the_events_after_the_gate_edge_do_not_depend_on_the_run_length():
+    """At Dc's turn-on (4.0010219 us) D3 is still 0.155 V under its threshold and crosses
+    4.7 ps later. Runs shorter than 9 us (and those with dt = 1e-9) had the mode guard turn
+    D3 ON with Dc: five events before 4.9 us instead of six, and 3.6e-13 J booked to D3 for
+    closing onto its 30 pF. The repair is now left to D3's own crossing."""
+    ref = np.asarray(_run().event_times)
+    ref = ref[ref < 4.9e-6]
+    # D3's own turn-on (4.0010266 us in the dt = 1e-9 run); bounds: two resolutions (0.82 ps)
+    assert len(ref) == 6 and np.min(np.abs(ref - 4.0010266e-6)) < 2e-12, ref
+    for t_end in (5e-6, 8e-6):
+        for kw in ({}, {"dt": 1e-9}):
+            r = _run(t_end, **kw)
+            e = np.asarray(r.event_times)
+            e = e[e < 4.9e-6]
+            assert len(e) == 6 and np.max(np.abs(e - ref)) <= 2e-12, (t_end, kw, e)

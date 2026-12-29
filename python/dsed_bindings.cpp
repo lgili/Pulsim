@@ -2836,6 +2836,7 @@ void init_module(py::module_& m) {
                 gd["repairs"] = g.repairs;
                 gd["settle_caps"] = g.settle_caps;
                 gd["confirmed"] = g.confirmed;
+                gd["deferred"] = g.deferred;
                 gd["repair_times"] = g.repair_times;
                 gd["repair_diodes"] = g.repair_diodes;
                 gd["repair_violations"] = g.repair_violations;

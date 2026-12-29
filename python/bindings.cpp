@@ -3631,7 +3631,9 @@ void init_module(py::module_& m) {
         "D4): kind 'cut_set' (lambda = flux, V*s) or 'capacitor_loop' "
         "(lambda = charge, C), or on the exact engine 'start_projection' "
         "(a given initial state the start mode cannot keep, moved at t0; "
-        "projection_gap the largest move); dW the energy removed [J]; sample the "
+        "projection_gap the largest move; devices / charges / energies as a "
+        "capacitor_loop when only capacitor voltages moved through an ON switch); "
+        "dW the energy removed [J]; sample the "
         "stored sample of the step that carried the pulse (-1: not "
         "stored).")
         .def_readonly("t", &ReinitRecord::t)

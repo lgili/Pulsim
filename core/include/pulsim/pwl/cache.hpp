@@ -1174,9 +1174,10 @@ public:
                 // d > 0, a 1e6 S ON diode in a group tied by 1 MΩ put ±100 S on the row of
                 // a 100 µF ‖ 5 Ω capacitor (−0.2 S): the mode had an eigenvalue of
                 // +1.16e6 /s and an ideal LLC (L_r in series with the primary) read 6277 V
-                // for 28.5 V. The iteration x += P·(r − G_aa·x) contracts by eps·cond per
-                // pass on the row space P spans (the left-null part of r is P's kernel), and
-                // a column that does not contract keeps its plain value, as before.
+                // for 28.5 V. The iteration x += P·(r − G_aa·x) has P·r as its fixed point
+                // (r − G_aa·P·r lies in P's kernel); in floating point that residual part is
+                // of the size of r and adds eps·|P|·|r| per pass, so a column whose
+                // corrections stop shrinking keeps its plain value, as before.
                 if (na > 0) {
                     Vector xb = Vector::Zero(na), Sb = Vector::Zero(ns);
                     refine_schur_(Gaa.sparseView(), Gas.sparseView(), Gsa.sparseView(),
