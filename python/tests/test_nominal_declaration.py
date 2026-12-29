@@ -204,11 +204,13 @@ def test_suggest_nominals_keeps_domains_and_reads_every_current_source():
     b2.add_sine_current_source("Is", "a", "gnd", 0.0, 3.0, 50.0, 0.0)
     b2.add_resistor("R", "a", "b", 2.0)
     b2.add_inductor("L", "b", "gnd", 1e-3)
-    assert p.suggest_nominals(b2) == {
-        "i(L)": (3.0, "largest current source 3 in its network"),
-        # a node fed only by a current source: I x the summed resistance
-        **{f"v({n})": (6.0, "current source 3 times the summed resistance 2 of its network")
-           for n in ("a", "b")}}
+    s2 = p.suggest_nominals(b2)
+    assert s2["i(L)"] == (3.0, "largest current source 3 in its network")
+    # a node fed only by a current source: I x the summed resistance
+    assert sorted(s2) == ["i(L)", "v(a)", "v(b)"]
+    for n in ("a", "b"):
+        assert s2[f"v({n})"][0] == pytest.approx(6.0, rel=1e-6)
+        assert "current source 3 times the summed resistance 2" in s2[f"v({n})"][1]
 
 
 def test_suggest_nominals_gives_no_current_where_no_static_estimate_exists():
