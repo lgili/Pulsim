@@ -14,9 +14,12 @@ The heuristic is deliberately plain, offline and visible:
 - a node no across source reaches takes the largest current source of its
   network times the network's summed resistance;
 - a state branch (an inductor or source current) takes that
-  magnitude over the SUMMED resistance of its network (a series bound: the
-  smallest one, an ESR or a source resistance, overstated currents 185x to
-  4000x), or the largest current source there, whichever is larger.
+  magnitude over the SUMMED resistance of its network, or the largest
+  current source there, whichever is larger. Where the network's
+  resistances span more than 100x it takes no resistance estimate: series
+  and parallel cannot be told apart statically (the smallest one, an ESR,
+  overstated currents 185x to 4000x; the sum, with a 20 kOhm bleeder
+  beside a 1 Ohm load, understated one 20 000x).
 
 A network with a diode or switch beside a capacitor gets no current
 suggestion: its peak is the charging current through the switched path,
@@ -31,6 +34,8 @@ from __future__ import annotations
 __all__ = ["suggest_nominals"]
 
 # device kinds whose conduction switches (a charging path no static estimate bounds)
+# resistances spanning more than this in one network: no current estimate
+_R_SPAN = 100.0
 _SWITCHED = ("diode", "switch", "mosfet", "igbt", "thyristor", "triac", "bjt")
 
 
@@ -71,7 +76,7 @@ def suggest_nominals(builder) -> "dict[str, tuple[float, str]]":
             pins = [q for q in g if q >= 0]
             for q in pins[1:]:
                 parent[find(q)] = find(pins[0])
-    v_max, r_sum, i_max, switched, has_c = {}, {}, {}, set(), set()
+    v_max, r_sum, r_min, i_max, switched, has_c = {}, {}, {}, {}, set(), set()
     for d in devs:
         pins = [q for q in d["pins"][:2] if q >= 0]
         if not pins:
@@ -80,6 +85,7 @@ def suggest_nominals(builder) -> "dict[str, tuple[float, str]]":
         v_max[g] = max(v_max.get(g, 0.0), _across_magnitude(d))
         if d["kind"] == "Resistor" and d["fields"].get("R", 0.0) > 0:
             r_sum[g] = r_sum.get(g, 0.0) + d["fields"]["R"]
+            r_min[g] = min(r_min.get(g, float("inf")), d["fields"]["R"])
         if any(w in d["kind"].lower() for w in _SWITCHED):
             switched.add(g)
         if d["kind"] == "Capacitor":
@@ -116,6 +122,8 @@ def suggest_nominals(builder) -> "dict[str, tuple[float, str]]":
         g = find(pins[0])
         if g in switched and g in has_c:
             continue   # a capacitor charged through a switched path: no static estimate
+        if g in r_sum and r_sum[g] > _R_SPAN * r_min[g]:
+            continue   # series and parallel cannot be told apart statically: no estimate
         by_r = v_max.get(g, 0.0) / r_sum[g] if g in r_sum else 0.0
         by_i = i_max.get(g, 0.0)
         if by_r >= by_i and by_r > 0:

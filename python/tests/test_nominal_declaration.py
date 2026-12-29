@@ -216,7 +216,7 @@ def test_suggest_nominals_gives_no_current_where_no_static_estimate_exists():
     V / R_load (0.12 A against a 4.8 kA charging peak) and an ESR-limited
     one at V / ESR (185x to 4000x high). A capacitor charged through a
     diode has no static estimate: no suggestion; an ESR is summed with the
-    load, not taken alone."""
+    load, not taken alone; resistances spanning > 100x give no estimate."""
     b = p.CircuitBuilder()
     b.add_sine_voltage_source("Va", "a", "gnd", 0.0, 24.0, 50.0, 0.0)
     b.add_inductor("La", "a", "x", 1e-5)
@@ -232,7 +232,16 @@ def test_suggest_nominals_gives_no_current_where_no_static_estimate_exists():
     e.add_resistor("Resr", "o", "m", 0.02)
     e.add_capacitor("C", "m", "gnd", 1e-4)
     e.add_resistor("R", "o", "gnd", 5.0)
-    assert p.suggest_nominals(e)["i(L)"][0] == pytest.approx(35.0 / 5.02)
+    # 0.02 Ohm ESR beside a 5 Ohm load: the span says series or parallel is
+    # unknown statically, so no resistance estimate (V / ESR was 1750 A)
+    assert "i(L)" not in p.suggest_nominals(e)
+    k = p.CircuitBuilder()   # a 1 Ohm load beside a 10k + 10k bleeder (peak 12 A)
+    k.add_voltage_source("V", "in", "gnd", 12.0)
+    k.add_inductor("L", "in", "o", 1e-4)
+    k.add_resistor("R", "o", "gnd", 1.0)
+    k.add_resistor("B1", "o", "m", 1e4)
+    k.add_resistor("B2", "m", "gnd", 1e4)
+    assert "i(L)" not in p.suggest_nominals(k)
 
 
 def test_nominal_of_names_itself_in_its_refusal():

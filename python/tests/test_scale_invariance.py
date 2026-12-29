@@ -23,6 +23,7 @@ own (phase 3: the trbdf2 count spread and the uV loss shift; phase 4: the
 from __future__ import annotations
 
 import functools
+import re
 import warnings
 
 import numpy as np
@@ -287,11 +288,14 @@ _COUNTS = ("steps", "rejects", "edges")
 
 def _kind(item):
     """(kind, number, base) of one grade() failure: a refusal or a warning is
-    its own text (60 chars: the exception type and the message head);
+    its own text (the exception type and the message head up to its first
+    digit, 60 chars at most);
     ``"P_D +5.61e-04 rel"`` -> ("drift", 5.61e-4, None);
     ``"steps 1326 vs 2045"`` -> ("count", 1326, 2045)."""
     if item.startswith(("refused:", "warns:")):
-        return item[:60], None, None
+        # the head before any number: an event time printed in the message
+        # differs at round-off across platforms
+        return re.split(r"\d", item[:60], maxsplit=1)[0], None, None
     key, num, *rest = item.split()
     if key in _COUNTS:
         return "count", float(num), float(rest[1])
@@ -349,6 +353,9 @@ def test_failure_kind_check_catches_a_crash_and_a_moved_drift():
     assert failure_kind_problems(["warns: held in a state its commutation rule forbids"], pinned)
     assert failure_kind_problems(["refused: ValueError: x"],
                                  "refused: SingularError: run_transient: the step ending at t ")
+    # an event time in the message is not part of the kind
+    assert not failure_kind_problems(["refused: UnsupportedError: dsed at t = 4.456483992e-05 s"],
+                                     "refused: UnsupportedError: dsed at t = 4.456483993e-05 s: th")
 
 
 @pytest.mark.parametrize("circuit,engine", [(c, e) for c in CIRCUITS for e in _engines(c)])

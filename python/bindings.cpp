@@ -947,7 +947,7 @@ void init_module(py::module_& m) {
               "Declare the magnitude of one unknown: a node's across value "
               "(\"out\" or \"v(out)\": V, degC, rad/s, A on a magnetic node) or "
               "a device's state (\"L1\" or \"i(L1)\": an inductor or source "
-              "current; a winding carries no state: set its nodes). through= sets a node's KCL-row scale (default: "
+              "current; an add_winding winding carries no state: set its nodes). through= sets a node's KCL-row scale (default: "
               "the largest declared current nominal incident on it, else "
               "value x 1 S). Stored only in this release: no number changes. "
               "ValueError for a value that is not finite and > 0, ground, or a "
