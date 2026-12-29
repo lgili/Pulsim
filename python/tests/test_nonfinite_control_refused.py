@@ -218,3 +218,108 @@ def test_a_duty_read_by_a_python_switch_function_is_a_consumer(engine, kw):
     with pytest.raises(p.NonFiniteControlError, match=r"sink_value\('duty'\)") as e:
         p.simulate(b, 1e-3, engine=engine, switch_fn=sw, step_observer=obs, **kw)
     assert 3e-4 <= e.value.t <= 4.1e-4
+
+
+# ---- review 2026-12-29a7 (H1, M5): +-inf is judged where it REACHES a consumer ------------
+
+def _const_duty(g, d=0.4):
+    g.add("cb", PythonBlock(lambda t: d), inputs=dict(t="time"), output="duty")
+
+
+def _src(value):
+    return lambda g: g.add("src", PythonBlock(value), inputs=dict(t="time"), output="a")
+
+
+_CLAMPS = {   # each turns +inf (first) / -inf (second) on channel 'a' into the duty 0.4
+    "limiter": (lambda g: g.add("c", p.control.Limiter(0.05, 0.4), inputs=dict(x="channel:a"), output="duty"),
+                lambda g: g.add("c", p.control.Limiter(0.4, 0.95), inputs=dict(x="channel:a"), output="duty")),
+    "comparator": (lambda g: g.add("c", p.Comparator(threshold=0.5, output_high=0.4, output_low=0.1),
+                                   inputs=dict(input_value="channel:a"), output="duty"),
+                   lambda g: g.add("c", p.Comparator(threshold=0.5, output_high=0.9, output_low=0.4),
+                                   inputs=dict(input_value="channel:a"), output="duty")),
+    "min_max": (lambda g: g.add("c", PythonBlock(lambda x: min(x, 0.4)), inputs=dict(x="channel:a"), output="duty"),
+                lambda g: g.add("c", PythonBlock(lambda x: max(x, 0.4)), inputs=dict(x="channel:a"), output="duty")),
+}
+
+
+def _same_run(r, r0):
+    import numpy as np
+    return (np.asarray(r.states).tobytes() == np.asarray(r0.states).tobytes()
+            and np.asarray(r.times).tobytes() == np.asarray(r0.times).tobytes())
+
+
+@pytest.mark.parametrize("engine, kw", ENGINES, ids=[e for e, _ in ENGINES])
+def test_one_over_t_into_a_limiter_is_the_clamped_duty(engine, kw):
+    """The reviewer's case (c2.py): 1/t is +inf at t = 0 and Limiter(0.05, 0.4) makes it the
+    correct duty 0.4. c3a6a3de3 aborted at t = 0 naming block 'src'; before round 6 the run
+    was byte-equal to the plain 0.4-duty run."""
+    def build(g):
+        _src(lambda t: 1.0 / t if t > 0 else math.inf)(g)
+        _CLAMPS["limiter"][0](g)
+    b, b0 = _buck(), _buck()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)   # no note either: nothing is wrong
+        r = _run(b, _graph_loop(b, build), engine, kw)
+    assert _same_run(r, _run(b0, _graph_loop(b0, _const_duty), engine, kw))
+
+
+@pytest.mark.parametrize("clamp", sorted(_CLAMPS))
+@pytest.mark.parametrize("sign", [0, 1], ids=["+inf", "-inf"])
+@pytest.mark.parametrize("engine, kw", ENGINES, ids=[e for e, _ in ENGINES])
+def test_an_infinity_a_block_turns_into_a_finite_value_runs(engine, kw, sign, clamp):
+    def build(g):
+        _src(lambda t: -math.inf if sign else math.inf)(g)
+        _CLAMPS[clamp][sign](g)
+    b, b0 = _buck(), _buck()
+    r = _run(b, _graph_loop(b, build), engine, kw)
+    assert _same_run(r, _run(b0, _graph_loop(b0, _const_duty), engine, kw))
+
+
+@pytest.mark.parametrize("bad", [math.inf, -math.inf], ids=["+inf", "-inf"])
+@pytest.mark.parametrize("engine, kw", ENGINES, ids=[e for e, _ in ENGINES])
+def test_an_infinity_that_reaches_the_duty_is_refused_naming_its_producer(engine, kw, bad):
+    """Through a gain it is still infinite where the PWM reads it: refused there (channel
+    'duty', what it drives), naming the block that produced it ('src', not the gain)."""
+    def build(g):
+        _src(lambda t: 0.3 if t < T_BAD else bad)(g)
+        g.add("k", p.control.Gain(0.5), inputs=dict(x="channel:a"), output="duty")
+    b = _buck()
+    with pytest.raises(p.NonFiniteControlError) as ei:
+        _run(b, _graph_loop(b, build), engine, kw)
+    e = ei.value
+    assert e.block == "src" and e.channel == "duty" and "PWM duty" in e.drives
+    assert e.t == pytest.approx(T_BAD, abs=2 * T)   # two control periods: the tick lands on the engine's grid
+
+
+@pytest.mark.parametrize("engine, kw", ENGINES, ids=[e for e, _ in ENGINES])
+def test_a_nan_an_fmin_like_block_swallows_is_refused_at_its_source(engine, kw):
+    """min(0.4, nan) is 0.4: the block hides it. NaN is never a value: refused where it is
+    produced."""
+    def build(g):
+        _src(lambda t: 0.3 if t < T_BAD else math.nan)(g)
+        g.add("c", PythonBlock(lambda x: min(0.4, x)), inputs=dict(x="channel:a"), output="duty")
+    b = _buck()
+    with pytest.raises(p.NonFiniteControlError) as ei:
+        _run(b, _graph_loop(b, build), engine, kw)
+    assert ei.value.block == "src" and ei.value.channel == "a"
+
+
+@pytest.mark.parametrize("engine, kw", ENGINES, ids=[e for e, _ in ENGINES])
+def test_a_channel_a_python_switch_function_reads_with_get_is_used(engine, kw):
+    """Review M5 (c2.py): a switch function reading g.get('gs') was no consumer: the NaN
+    held the switch OFF (v(out) 3.35 V for 10.5 V) under a note saying it drives no switch."""
+    b = _buck()
+    g = MixedDomainBlockChain(rate=Rate(T), label_time=True)
+    g.add("cb", PythonBlock(lambda t: 1.0 if t < T_BAD else math.nan), inputs=dict(t="time"), output="gs")
+    obs = g.make_step_observer(b)
+    n, i = b.graph.num_switches, b.switch_index_of("Q")
+
+    def sw(t):
+        m = p.SwitchStateMask(n)
+        m.set(i, g.get("gs") > 0.5)
+        return m
+
+    loop = ClosedLoop(switch_fn=sw, step_observer=obs, duty_history=[], error_history=[], period=T)
+    with pytest.raises(p.NonFiniteControlError, match=r"get\('gs'\)") as ei:
+        _run(b, loop, engine, kw)
+    assert ei.value.block == "cb" and ei.value.t == pytest.approx(T_BAD, abs=2 * T)

@@ -970,6 +970,17 @@ public:
         for (const auto& c : consumers_) if (c.slot == s && c.what == what) return;
         consumers_.push_back({s, std::move(what)});
     }
+    /// A Python function read slot `s` (the binding's `get`): a switch or gate function
+    /// may act on it, so the channel counts as used until reset().
+    void note_read(Index s) {
+        if (s < 0) return;
+        const auto k = static_cast<Size>(s);
+        if (py_read_.size() <= k) py_read_.resize(k + 1, 0);
+        if (!py_read_[k]) {
+            py_read_[k] = 1;
+            ++n_py_read_;
+        }
+    }
     /// Called once per run with the note of the first non-finite value on a channel
     /// that reaches no circuit consumer (the binding warns); the note stays readable.
     void set_note_handler(std::function<void(const std::string&)> f) { note_fn_ = std::move(f); }
@@ -1195,6 +1206,8 @@ public:
         for (auto& b : blocks_) if (b.reset) b.reset();
         std::fill(ctx_.sig.begin(), ctx_.sig.end(), Real{0});
         nonfinite_note_.clear();
+        py_read_.clear();
+        n_py_read_ = 0;
         b_extra_map_.clear();
         clear_recordings();
         n_evals_ = 0;
@@ -1669,12 +1682,13 @@ private:
     /// Per slot, 1 + the index in live_what_ of a circuit consumer it reaches (0: none).
     /// Rebuilt when the graph or its consumers changed; only a non-finite value asks.
     void live_slots_() {
-        const std::array<Size, 5> sig{blocks_.size(), duties_.size(), sinks_.size(),
-                                      consumers_.size(), slot_names_.size()};
+        const std::array<Size, 6> sig{blocks_.size(), duties_.size(), sinks_.size(),
+                                      consumers_.size(), slot_names_.size(), n_py_read_};
         if (sig == live_sig_ && live_.size() == slot_names_.size()) return;
         live_sig_ = sig;
         live_.assign(slot_names_.size(), Size{0});
         live_what_.clear();
+        inf_from_.assign(slot_names_.size(), Size{0});
         const auto mark = [&](Index s, const std::string& what) {
             if (s < 0 || static_cast<Size>(s) >= live_.size() || live_[static_cast<Size>(s)]) return;
             live_what_.push_back(what);
@@ -1683,12 +1697,17 @@ private:
         for (const auto& c : consumers_) mark(c.slot, c.what);
         for (const auto& d : duties_) mark(d.first, "a PWM duty");
         for (const auto& k : sinks_) mark(k.slot, "a controlled source");
+        for (Size k = 0; k < py_read_.size(); ++k) {
+            if (py_read_[k]) mark(static_cast<Index>(k), "a Python function that reads it (get('" + slot_names_[k] + "'))");
+        }
         // a block with no declared output acts by a side effect (it writes b_extra, it
         // calls Python): what it reads is used
         for (const auto& b : blocks_) {
             if (!b.writes.empty()) continue;
             for (const Read& r : b.reads) mark(r.slot, "block '" + b.name + "'");
         }
+        direct_.assign(live_.size(), 0);   // read by a consumer itself, not only upstream of one
+        for (Size k = 0; k < live_.size(); ++k) direct_[k] = live_[k] != 0;
         for (bool changed = true; changed;) {
             changed = false;
             for (const auto& b : blocks_) {
@@ -1715,15 +1734,30 @@ private:
                 if (o >= 0 && live_[static_cast<Size>(o)]) w = live_[static_cast<Size>(o)];
         }
         const std::string ch = s >= 0 ? slot_names_[static_cast<Size>(s)] : std::string{};
+        // +-inf is a value a limiter, a saturation, a comparator or a min / max downstream
+        // turns into a correct finite one (1/t at t = 0 into a clamp): judged where it
+        // REACHES a consumer, naming the block that produced it. NaN is never a value and
+        // some blocks swallow it (fmin / fmax, comparisons): refused where it is produced.
+        Size src = i;
+        if (w && s >= 0 && std::isinf(v)) {
+            for (const Read& r : blk.reads) {
+                if (r.slot < 0) continue;
+                const Size k = static_cast<Size>(r.slot);
+                if (inf_from_[k] && std::isinf(ctx_.sig[k])) { src = inf_from_[k] - 1; break; }
+            }
+            inf_from_[static_cast<Size>(s)] = src + 1;
+            if (!direct_[static_cast<Size>(s)]) return;
+        }
         if (w || (s < 0 && blk.writes.empty())) {
-            throw events::NonFiniteControlError(ch, blk.name, ctx_.t, v, detail,
+            throw events::NonFiniteControlError(ch, blocks_[src].name, ctx_.t, v, detail,
                                                 w ? live_what_[w - 1] : std::string{});
         }
         if (!nonfinite_note_.empty()) return;
         nonfinite_note_ = std::format(
-            "control: the {} of block '{}'{} is {} at t = {:.12g} s. It reaches no switch gate, "
-            "PWM duty or controlled source, so the run goes on; told once per run (later "
-            "non-finite values on unused channels are not listed).",
+            "control: the {} of block '{}'{} is {} at t = {:.12g} s. No switch gate, PWM duty or "
+            "controlled source built on the graph reads it and no Python function has read it "
+            "(get) so far, so the run goes on; told once per run (later non-finite values on "
+            "unused channels are not listed).",
             detail, blk.name, ch.empty() ? std::string{} : " on channel '" + ch + "'", v, ctx_.t);
         if (note_fn_) note_fn_(nonfinite_note_);
     }
@@ -2056,7 +2090,11 @@ private:
     std::vector<Consumer> consumers_;        // gates built on the chain's signals
     std::vector<Size> live_;                 // live_slots_
     std::vector<std::string> live_what_;
-    std::array<Size, 5> live_sig_{};
+    std::vector<char> direct_;               // live_slots_: a consumer reads the slot itself
+    std::vector<Size> inf_from_;             // 1 + the block that produced the +-inf a slot holds
+    std::array<Size, 6> live_sig_{};
+    std::vector<char> py_read_;              // note_read: slots a Python function read
+    Size n_py_read_ = 0;
     std::function<void(const std::string&)> note_fn_;
     std::string nonfinite_note_;             // the run's first unused non-finite value
     std::uint64_t n_calls_ = 0;

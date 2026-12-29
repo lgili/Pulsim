@@ -7196,7 +7196,11 @@ void init_module(py::module_& m) {
             "marks it due for the graph's next fixed-step pass.")
         .def_property_readonly("n_evals", &BlockChain::n_evals)
         .def_property_readonly("n_block_evals", &BlockChain::n_block_evals)
-        .def("get_channel", &BlockChain::get_channel, py::arg("name"))
+        .def("get_channel", [](BlockChain& self, const std::string& name) {
+            // a Python switch / gate function may act on what it reads here
+            self.note_read(self.find_slot(name));
+            return self.get_channel(name);
+        }, py::arg("name"))
         .def("sink_value", [](BlockChain& self, const std::string& name) {
             // what a Python switch function / duty callable reads drives the circuit:
             // a non-finite value on its way here is refused, not only noted

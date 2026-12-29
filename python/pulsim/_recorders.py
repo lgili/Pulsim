@@ -1789,6 +1789,10 @@ def _stat(res, probe: str, field: str, t0, t1) -> float:
     return v
 
 
+_V_SOURCE_KINDS = frozenset({"voltage_source", "sine_voltage_source", "pulse_voltage_source",
+                             "pwm_voltage_source"})
+
+
 def _source_power_impulse(res, probe: str, a: float, b: float) -> float:
     """``p(V)`` of a voltage source: the charge a re-initialisation puts through it in
     zero time, at the source's (held) voltage. ``i(V)`` and ``v(a)*i(V)`` read it;
@@ -1799,7 +1803,7 @@ def _source_power_impulse(res, probe: str, a: float, b: float) -> float:
         return 0.0
     name = m.group(1)
     d = _descriptor(builder, name) or {}
-    if d.get("kind") != "voltage_source":
+    if d.get("kind") not in _V_SOURCE_KINDS:   # a sine source read -1.29e-5 J for -1.566e-4 J
         return 0.0
     n1, n2 = next(x.terminals for x in builder.devices() if x.name == name)
     g1, g2 = (k < 0 for k in d["nodes"][:2])
@@ -1808,11 +1812,16 @@ def _source_power_impulse(res, probe: str, a: float, b: float) -> float:
         return _impulse_term(res, f"{v}*i({name})", a, b)
     # off ground both nodes jump with the charge; the voltage across the source does not
     dv = np.asarray(res.v(n1)) - np.asarray(res.v(n2))
-    if np.ptp(dv) > 1e-9 * np.max(np.abs(dv)):
-        # shortcut: a time-varying source off ground keeps the regular part only (as before);
-        # sample dv at the record instants when one is needed
-        return 0.0
-    return float(dv[0]) * _impulse_term(res, f"i({name})", a, b)
+    if np.ptp(dv) <= 1e-9 * np.max(np.abs(dv)):
+        return float(dv[0]) * _impulse_term(res, f"i({name})", a, b)
+    # a time-varying source off ground: each instant's charge at the source's voltage there.
+    # shortcut: the voltage is read on the line of the stored rows, so a source that itself
+    # steps AT the instant reads the mean of its two sides; take its right limit when needed
+    t = np.asarray(res.times, dtype=float)
+    at = sorted({float(r.t) for r in res.reinit_records
+                 if _in_window(float(r.t), a, b) and name in r.devices})
+    return float(sum(np.interp(tk, t, dv) * impulse_charge(res, name, tk, np.nextafter(tk, np.inf))
+                     for tk in at))
 
 
 def _warn_excluded_impulse(res, probe: str, field: str, e_read: float, a: float, b: float) -> None:

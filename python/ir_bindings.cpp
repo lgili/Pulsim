@@ -130,7 +130,8 @@ void check_device_values(const CircuitBuilder& self) {
             const bool r = kind == K::Resistor;   // stored as G = 1/R
             if (r && std::isinf(x)) {
                 throw pulsim::NetlistError(name, "", std::format(
-                    "device '{}': R = 0 is no resistor (its current is not defined). Join the "
+                    "device '{}': R = 0 is no resistor (its current is not defined; a value so small "
+                    "that 1/R overflows, like 5e-324, reads the same). Join the "
                     "two nodes (use one node name), or use an ideal switch: "
                     "add_switch(..., form='branch', R_on=0).", name));
             }
@@ -141,11 +142,42 @@ void check_device_values(const CircuitBuilder& self) {
                     "device '{}': {} = {} is not a finite number.", name,
                     r ? std::string_view{"R"} : f.key(), r ? Real{1} / x : x));
             }
+            // the PWM source: the PWM factories' rule (it gave a flat 0 V without a word)
+            if (kind == K::PWMVoltageSource &&
+                ((f.name == "frequency" && !(x > Real{0})) ||
+                 (f.name == "duty" && (x < Real{0} || x > Real{1})))) {
+                throw pulsim::NetlistError(name, "", std::format(
+                    "device '{}': {} = {} is outside {}.", name, f.key(), x,
+                    f.name == "duty" ? "[0, 1]" : "the frequencies a PWM source can have (> 0 Hz)"));
+            }
             const bool cl = kind == K::Capacitor || kind == K::Inductor;
             if ((r && x < Real{0}) || (cl && x <= Real{0})) {
                 odd += std::format("{}{} ({} = {:.6g})", odd.empty() ? "" : ", ", name,
                                    r ? std::string_view{"R"} : f.name, r ? Real{1} / x : x);
             }
+        }
+    }
+    // the values the field rows do not hold: initial conditions and winding couplings
+    for (const auto& [bid, value] : self.initial_conditions()) {
+        if (std::isfinite(value)) continue;
+        const std::string name{self.name_of(bid)};
+        throw pulsim::NetlistError(name, "", std::format(
+            "device '{}': its initial value (a capacitor's voltage, an inductor's current) "
+            "= {} is not a finite number.", name, value));
+    }
+    for (const auto& c : pool.transformer_couplings()) {
+        const std::string name{self.name_of(c.primary_branch_id)};
+        for (const auto& [key, x] : {std::pair{"L_p", c.params.L_p}, std::pair{"L_s", c.params.L_s},
+                                     std::pair{"k", c.params.k}}) {
+            if (!std::isfinite(x)) {
+                throw pulsim::NetlistError(name, "", std::format(
+                    "device '{}': {} = {} is not a finite number.", name, key, x));
+            }
+        }
+        if (std::abs(c.params.k) > Real{1}) {
+            throw pulsim::NetlistError(name, "", std::format(
+                "device '{}': coupling k = {} is outside [-1, 1] (M = k*sqrt(L_p*L_s) would "
+                "exceed the windings' own inductance).", name, c.params.k));
         }
     }
     if (!odd.empty()) {

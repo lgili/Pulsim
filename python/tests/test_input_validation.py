@@ -94,3 +94,150 @@ def test_pwm_frequency_and_duty_are_checked(make):
         warnings.simplefilter("error")
         for d in (0.0, 0.4, 1.0):
             make(1e3, d)
+
+
+# ---- review 2026-12-29a7 (M1, M2): every numeric field of every device ------------------
+
+_WALK_SKIP = {   # kinds add_<kind> cannot give a bad scalar: why
+    "nonlinear_diode": "retired: add_nonlinear_diode raises RetiredDeviceError",
+    "pwl_current_source": "no scalar field (its tables are checked by add_pwl_current_source)",
+    "external_device": "no scalar field (the model library's own contract check)",
+}
+_WALK_EXTRA = {"pmsm_mna": dict(J=1e-3), "induction_machine_mna": dict(J=1e-3)}   # required, not a field
+_WALK_BASE = {("igbt_level1", "k_tail"): 0.5}   # the table's 0 default made usable is 1: outside [0, 1)
+
+
+def _walk_signature(kind):
+    import re
+    doc = getattr(p.CircuitBuilder, "add_" + kind).__doc__ or ""
+    line = next(ln for ln in doc.split("\n") if f"add_{kind}(self" in ln)   # overload 1 where overloaded
+    nodes = [n for n in re.findall(r"(\w+): str(?! =)", line) if n != "name"]
+    return nodes, set(re.findall(r"(\w+): typing.SupportsFloat", line))
+
+
+def _walk_build(kind, fields, bad_key=None, bad=math.nan):
+    b = p.CircuitBuilder()
+    b.add_voltage_source("Vs", "n0", "gnd", 1.0)
+    b.add_resistor("Rs", "n0", "gnd", 1.0)
+    if kind == "transmission_line":   # a Python-level add_ with keyword-only values
+        kw = {f["key"]: (bad if f["key"] == bad_key else 1.0) for f in fields}
+        b.add_transmission_line("X", "n0", "gnd", "n1", "gnd", model="bergeron", **kw)
+        return b, set(kw)
+    nodes, sig = _walk_signature(kind)
+    plain = sig & {f["key"] for f in fields if not f["derived"]}
+    kw = {}
+    for f in fields:
+        if f["key"] not in sig or (f["derived"] and plain):
+            continue   # R_on beside g_on: one of the two spellings
+        d = f["default"]
+        kw[f["key"]] = bad if f["key"] == bad_key else _WALK_BASE.get(
+            (kind, f["key"]), d if math.isfinite(d) and d != 0.0 else 1.0)
+    args = ["Vs" if n == "control" else f"n{i}" for i, n in enumerate(nodes)]
+    getattr(b, "add_" + kind)("X", *args, **kw, **_WALK_EXTRA.get(kind, {}))
+    return b, set(kw)
+
+
+def test_every_device_kind_refuses_a_value_that_is_no_number():
+    """Walks pulsim's own field table (ir::kKindFields): a new device kind, or a new field,
+    is in the walk without a line here, and fails it if add_<kind> + build() accept NaN or
+    inf. R = +-inf is the one accepted value: stored as G = 0, an open branch (finite)."""
+    from pulsim import _pulsim as k
+    rows = {r["kind"]: r["fields"] for r in k.device_field_table()}
+    assert set(_WALK_SKIP) <= set(rows)
+    accepted, walked = [], 0
+    for kind, fields in rows.items():
+        if kind in _WALK_SKIP:
+            continue
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            b, keys = _walk_build(kind, fields)
+            b.build()   # the base circuit is usable: a refusal below is the bad value's
+            assert keys, f"{kind}: add_{kind} takes none of its fields"
+            for key in sorted(keys):
+                for bad in (math.nan, math.inf, -math.inf):
+                    if (kind, key) == ("resistor", "R_ohms") and math.isinf(bad):
+                        continue
+                    walked += 1
+                    try:
+                        _walk_build(kind, fields, key, bad)[0].build()
+                    except (p.NetlistError, ValueError):
+                        continue
+                    accepted.append((kind, key, bad))
+    assert not accepted, accepted
+    assert walked > 250   # 28 kinds, ~100 fields, three bad values each
+
+
+@pytest.mark.parametrize("bad", [math.nan, math.inf, -math.inf], ids=["nan", "+inf", "-inf"])
+@pytest.mark.parametrize("which", ["c0", "i0", "set_ic"])
+def test_an_initial_condition_that_is_no_number_is_refused(which, bad):
+    """Review v3c.py / v3d.py: it passed build() and pwl / dsed finished with every row NaN
+    under a warning."""
+    b = p.CircuitBuilder()
+    b.add_voltage_source("V1", "a", "gnd", 10.0)
+    b.add_resistor("R1", "a", "k", 1e3)
+    b.add_capacitor("C1", "k", "gnd", 1e-6, bad if which == "c0" else 0.0)
+    b.add_inductor("L1", "k", "m", 1e-3, bad if which == "i0" else 0.0)
+    b.add_resistor("R2", "m", "gnd", 1.0)
+    if which == "set_ic":
+        b.set_initial("C1", bad)
+    with pytest.raises(p.NetlistError, match="initial value") as e:
+        p.simulate(b, 1e-4, engine="pwl", dt=1e-6)
+    assert e.value.device == ("L1" if which == "i0" else "C1")
+
+
+def _xfmr(k):
+    b = p.CircuitBuilder()
+    b.add_sine_voltage_source("V", "a", "gnd", 0.0, 10.0, 5e3)
+    b.add_resistor("Rs", "a", "p", 1.0)
+    b.add_transformer("T", "p", "gnd", "s", "gnd", 1e-3, 1e-3, k)
+    b.add_resistor("RL", "s", "gnd", 10.0)
+    return b
+
+
+@pytest.mark.parametrize("engine, kw", ENGINES, ids=[e for e, _ in ENGINES])
+@pytest.mark.parametrize("k, text", [(math.nan, "k = nan"), (math.inf, "k = inf"), (1.5, r"outside \[-1, 1\]"),
+                                     (-1.5, r"outside \[-1, 1\]")], ids=["nan", "inf", "1.5", "-1.5"])
+def test_a_coupling_outside_minus_one_to_one_is_refused(engine, kw, k, text):
+    """Review v3b.py: k = inf and k = 1.5 ran silently on pwl and trbdf2."""
+    with pytest.raises((p.NetlistError, ValueError), match=text):
+        p.simulate(_xfmr(k), 2e-4, engine=engine, **kw)
+
+
+@pytest.mark.parametrize("k", [math.nan, math.inf, 1.5, -1.5])
+def test_coupling_two_inductors_by_name_refuses_the_same_values(k):
+    b = p.CircuitBuilder()
+    b.add_inductor("La", "a", "gnd", 1e-3)
+    b.add_inductor("Lb", "b", "gnd", 1e-3)
+    with pytest.raises(ValueError, match="k must be in"):
+        b.add_inductor_coupling("La", "Lb", k)
+
+
+@pytest.mark.parametrize("k", [0.0, -0.5, 0.98, 1.0, -1.0])
+def test_a_coupling_inside_the_band_builds_as_before(k):
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        _xfmr(k).build()
+
+
+@pytest.mark.parametrize("f, d, text", [(0.0, 0.5, "frequency = 0"), (-1e4, 0.5, "frequency = -10000"),
+                                        (1e4, 1.5, r"duty = 1.5 is outside \[0, 1\]"),
+                                        (1e4, -0.5, r"duty = -0.5 is outside \[0, 1\]"),
+                                        (math.nan, 0.5, "frequency = nan"), (1e4, math.nan, "duty = nan")])
+def test_the_pwm_source_device_is_checked_like_the_pwm_factories(f, d, text):
+    """Review v3b.py: frequency <= 0 and a duty outside [0, 1] gave a flat 0 V without a word.
+    The device refuses both (the factories clamp a duty outside [0, 1] under a warning: a
+    switch held ON / OFF is a schedule; a source has no such reading)."""
+    b = p.CircuitBuilder()
+    b.add_pwm_voltage_source("V", "a", "gnd", 10.0, 0.0, f, d)
+    b.add_resistor("R", "a", "k", 10.0)
+    b.add_capacitor("C", "k", "gnd", 1e-6)
+    with pytest.raises(p.NetlistError, match=text) as e:
+        b.build()
+    assert e.value.device == "V"
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        for dd in (0.0, 0.4, 1.0):
+            b2 = p.CircuitBuilder()
+            b2.add_pwm_voltage_source("V", "a", "gnd", 10.0, 0.0, 1e4, dd)
+            b2.add_resistor("R", "a", "gnd", 10.0)
+            b2.build()

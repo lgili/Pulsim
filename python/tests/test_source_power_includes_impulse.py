@@ -67,3 +67,41 @@ def test_a_source_off_ground_reads_the_same_charge(flip):
         # dsed (the conductance-form switch is a 1 mOhm resistor there): -1.005e-4 J
         assert got == pytest.approx(ref.integral("p(V)"), rel=2e-3)
         assert got == pytest.approx(-1.005e-4, rel=5e-3)
+
+
+# ---- review 2026-12-29a7 (M3): every voltage-source kind --------------------------------
+
+def _sine_onto_c(rail):
+    """10 V + 2 V sin(2 pi 1 kHz t) switched onto an uncharged 1 uF at 230 us (pv6.py)."""
+    b = p.CircuitBuilder()
+    b.add_sine_voltage_source("V", "a", rail, 10.0, 2.0, 1e3)
+    b.add_switch("S", "a", "b", 1e2, 1e-9)
+    b.add_capacitor("C", "b", rail, 1e-6)
+    b.add_resistor("R", "b", rail, 1e3)
+    if rail != "gnd":
+        b.add_resistor("Rg", rail, "gnd", 1e6)
+    return b, p.make_pwm_switch_fn(1e3, 0.5, 0, 1, 2.3e-4)
+
+
+def _energy(rail, engine, kw, probe="p(V)"):
+    b, fn = _sine_onto_c(rail)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        return p.simulate(b, 5e-4, engine=engine, switch_fn=fn, **kw).integral(probe)
+
+
+def test_a_sine_source_reads_the_zero_time_charge_at_its_voltage_there():
+    """pwl read -1.29e-5 J (the regular part) against dsed's -1.566e-4 J: the fix of round 7
+    covered the DC source only. Oracle: engine='dsed' (exact) on the same circuit; the
+    1 % band is pwl's own step error at dt 1 us on the 0.1 ms R*C that follows."""
+    exact = _energy("gnd", "dsed", {})
+    assert exact == pytest.approx(-1.566e-4, rel=5e-3)
+    e = _energy("gnd", "pwl", dict(dt=1e-6))
+    assert e == pytest.approx(exact, rel=1e-2)
+    assert e == pytest.approx(_energy("gnd", "pwl", dict(dt=1e-6), "v(a)*i(V)"), rel=1e-9)
+
+
+def test_a_sine_source_off_ground_reads_it_too():
+    """Both nodes jump with the charge; the voltage across the source at the instant does
+    not. It kept the regular part only (round 7's shortcut)."""
+    assert _energy("m", "pwl", dict(dt=1e-6)) == pytest.approx(_energy("gnd", "dsed", {}), rel=1e-2)

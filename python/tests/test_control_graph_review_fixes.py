@@ -72,7 +72,7 @@ def test_a_nan_into_a_pi_is_refused_by_kernel_and_python_alike():
             obs(k * 1e-6, np.zeros(1))
     assert e.value.block == "blk" and e.value.detail == "integrator state"
     # ... and tells it once where nothing reads the output
-    with pytest.warns(RuntimeWarning, match="integrator state of block 'blk'.*reaches no switch gate"):
+    with pytest.warns(RuntimeWarning, match="integrator state of block 'blk'.*No switch gate"):
         _kernel(make(), ("setpoint", "measured", "dt"), seq)
 
 
