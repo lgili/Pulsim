@@ -105,3 +105,33 @@ def test_a_sine_source_off_ground_reads_it_too():
     """Both nodes jump with the charge; the voltage across the source at the instant does
     not. It kept the regular part only (round 7's shortcut)."""
     assert _energy("m", "pwl", dict(dt=1e-6)) == pytest.approx(_energy("gnd", "dsed", {}), rel=1e-2)
+
+
+def _stepped_onto_c(kind, rail):
+    """A pulse / PWM source at its 10 V level when the switch closes at 230 us."""
+    b = p.CircuitBuilder()
+    if kind == "pulse":
+        b.add_pulse_voltage_source("V", "a", rail, 0.0, 10.0, 1e-5, 1.0)
+    else:
+        b.add_pwm_voltage_source("V", "a", rail, 10.0, 0.0, 1e3, 0.9)
+    b.add_switch("S", "a", "b", 1e2, 1e-9)
+    b.add_capacitor("C", "b", rail, 1e-6)
+    b.add_resistor("R", "b", rail, 1e3)
+    if rail != "gnd":
+        b.add_resistor("Rg", rail, "gnd", 1e6)
+    return b, p.make_pwm_switch_fn(1e3, 0.5, 0, 1, 2.3e-4)
+
+
+@pytest.mark.parametrize("kind", ["pulse", "pwm"])
+@pytest.mark.parametrize("rail", ["gnd", "m"])
+def test_a_pulse_or_pwm_source_reads_the_zero_time_charge(kind, rail):
+    """Oracle: engine='dsed' on the grounded circuit (pulse: -1.26998e-4 J; pwl read the
+    regular part only before). 1 %: pwl's step error at dt 1 us, as for the sine source."""
+    def energy(rl, engine, kw):
+        b, fn = _stepped_onto_c(kind, rl)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            return p.simulate(b, 5e-4, engine=engine, switch_fn=fn, **kw).integral("p(V)")
+    exact = energy("gnd", "dsed", {})
+    assert exact < -1.0e-4   # the charge is in it: 1 uF to 10 V at 10 V is 1.0e-4 J alone
+    assert energy(rail, "pwl", dict(dt=1e-6)) == pytest.approx(exact, rel=1e-2)

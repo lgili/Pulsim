@@ -1573,7 +1573,8 @@ def impulse_area(res, node: str, a: float, b: float) -> float:
 
 # sources whose value law is continuous at every instant: a pulse / PWM source's own edge jumps
 # its node inside the record (the energy of a zero-rise edge is not v_right * q)
-_V_SOURCE_KINDS = frozenset({"voltage_source", "sine_voltage_source"})
+_V_SOURCE_KINDS = frozenset({"voltage_source", "sine_voltage_source", "pulse_voltage_source",
+                             "pwm_voltage_source"})
 
 
 def _sine_drift(builder, srcs, t0: float, t1: float) -> dict:
@@ -1609,7 +1610,7 @@ def _held_factor_term(res, probe: str, atoms, k: int, name: str, a: float, b: fl
     probe is linear in ``i(name)`` once every other atom is fixed at its value at the
     record's instant (``v(a)*i(V)`` with v(a) held by a source), c_r its slope there.
     An atom holds its value only when it is v() of nodes each grounded or held by a
-    chain of DC or sine voltage sources to ground, or v(a, c) across such a floating
+    chain of DC, sine, pulse or PWM voltage sources to ground, or v(a, c) across such a floating
     source, read from the first stored row after the instant plus what the sine sources
     on its chain moved between the instant and that row (their value AT the instant).
     None when any record's instant does not hold every other atom (impulse 3.1)."""
@@ -1620,7 +1621,7 @@ def _held_factor_term(res, probe: str, atoms, k: int, name: str, a: float, b: fl
         nm = {d["id"]: d["name"] for d in builder.graph.nodes}
         srcs = [(*(nm.get(n, "0") for n in c["nodes"][:2]),
                  builder.pool.branch_var_id_for_source(c["branch_id"], builder.graph)
-                 if c["kind"] == "sine_voltage_source" else None)
+                 if c["kind"] != "voltage_source" else None)
                 for c in builder.components() if c["kind"] in _V_SOURCE_KINDS]
         held_pairs = {(pos, neg) for pos, neg, _ in srcs}
         grew = True   # a node a chain of sources holds to ground (V2 on top of V1)
@@ -1661,7 +1662,12 @@ def _held_factor_term(res, probe: str, atoms, k: int, name: str, a: float, b: fl
                             or mv.groups() in held_pairs or mv.groups()[::-1] in held_pairs)):
                 return None
             if dp is None:
-                dp = _sine_drift(builder, srcs, float(r.t), float(t[js[-1] + 1]))
+                # a pulse / PWM source that steps AT the instant has no one value there
+                tr, eps = float(r.t), 1e-9 * max(abs(a), abs(b), 1e-300)
+                if any(abs(d) > 1e-6 * (1.0 + abs(d)) for d in
+                       _sine_drift(builder, srcs, tr - eps, tr + eps).values()):
+                    return None
+                dp = _sine_drift(builder, srcs, tr, float(t[js[-1] + 1]))
             n1, n2 = mv.groups()
             row[i] = v[0] + dp.get(n1, 0.0) - (dp.get(n2, 0.0) if n2 is not None else 0.0)
         pts = np.vstack([row, row, row])
@@ -1789,10 +1795,6 @@ def _stat(res, probe: str, field: str, t0, t1) -> float:
     return v
 
 
-_V_SOURCE_KINDS = frozenset({"voltage_source", "sine_voltage_source", "pulse_voltage_source",
-                             "pwm_voltage_source"})
-
-
 def _source_power_impulse(res, probe: str, a: float, b: float) -> float:
     """``p(V)`` of a voltage source: the charge a re-initialisation puts through it in
     zero time, at the source's (held) voltage. ``i(V)`` and ``v(a)*i(V)`` read it;
@@ -1817,11 +1819,12 @@ def _source_power_impulse(res, probe: str, a: float, b: float) -> float:
     # a time-varying source off ground: each instant's charge at the source's voltage there.
     # shortcut: the voltage is read on the line of the stored rows, so a source that itself
     # steps AT the instant reads the mean of its two sides; take its right limit when needed
+    # (a charge KCL does not decide, NaN, is left out: i(V) warns of it by name)
     t = np.asarray(res.times, dtype=float)
-    at = sorted({float(r.t) for r in res.reinit_records
-                 if _in_window(float(r.t), a, b) and name in r.devices})
-    return float(sum(np.interp(tk, t, dv) * impulse_charge(res, name, tk, np.nextafter(tk, np.inf))
-                     for tk in at))
+    return float(sum(np.interp(float(r.t), t, dv) * float(c)
+                     for r in res.reinit_records if _in_window(float(r.t), a, b)
+                     for dev, c in zip(r.devices, list(getattr(r, "charges", None) or ()))
+                     if dev == name and np.isfinite(c)))
 
 
 def _warn_excluded_impulse(res, probe: str, field: str, e_read: float, a: float, b: float) -> None:

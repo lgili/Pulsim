@@ -72,8 +72,16 @@ def test_a_nan_into_a_pi_is_refused_by_kernel_and_python_alike():
             obs(k * 1e-6, np.zeros(1))
     assert e.value.block == "blk" and e.value.detail == "integrator state"
     # ... and tells it once where nothing reads the output
+    # (driven here without reading the output back: a get() makes the reader its user, M5)
+    ch = p.MixedDomainBlockChain()
+    ch.add("blk", make(), inputs={n: f"channel:in_{n}" for n in ("setpoint", "measured", "dt")},
+           output="y")
+    obs = ch.make_step_observer(b, dt=1e-6)
     with pytest.warns(RuntimeWarning, match="integrator state of block 'blk'.*No switch gate"):
-        _kernel(make(), ("setpoint", "measured", "dt"), seq)
+        for k, kw in enumerate(seq):
+            for n, v in kw.items():
+                ch._cxx_chain.set_channel(f"in_{n}", v)
+            obs(k * 1e-6, np.zeros(1))
 
 
 @pytest.mark.parametrize("block", [
