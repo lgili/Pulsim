@@ -3899,6 +3899,7 @@ void init_module(py::module_& m) {
                 d["restart_monotone_pieces"] = r.restart_monotone_pieces;
                 d["right_limit_late"] = r.n_right_limit_late;
                 d["right_limit_late_failed"] = r.n_right_limit_late_failed;
+                d["right_limit_solved"] = r.n_right_limit_solved;
                 d["restart_substeps"] = r.restart_substeps;
                 d["split_piece_min_dt"] = r.split_piece_min_dt;
                 d["restart_gate_ramp_caps"] = r.restart_gate_ramp_caps;

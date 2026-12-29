@@ -165,6 +165,51 @@ void list_source_charges(It first, It last, const topology::Graph& graph, const 
     }
 }
 
+/// A capacitor loop that closes through no switching device (a source onto a capacitor
+/// divider at the start, an ON switch beside it feeding a load): a listed switch / diode
+/// that KCL (`q`, loop_charges) gives exactly no charge is a bystander at a capacitor
+/// terminal when the voltage sources' charges alone balance every node's capacitor jump
+/// (`cap_out`, within the 5 % of list_loop_shares). Such devices are taken off the record:
+/// the energy is no device's (dsed / trbdf2 name the source only; a half bridge on a split
+/// link booked the link's 4 J to S1). true: some were removed. A device that is in the
+/// loop behind a series resistor also reads 0, but then a capacitor node does not balance.
+template <class CapOut>
+bool drop_loop_bystanders(solver::ReinitRecord& rec, const topology::Graph& graph,
+                          const DevicePool& pool, const std::vector<Real>& q, CapOut&& cap_out) {
+    if (rec.kind != "capacitor_loop" || rec.devices.empty() ||
+        rec.charges.size() != rec.devices.size())
+        return false;
+    for (Index n = 0; n < graph.num_nodes(); ++n) {
+        if (!stamping::node_is_active(n)) continue;
+        Real s = cap_out(n), mag = std::abs(s);
+        for (Index b = 0; b < graph.num_branches(); ++b) {
+            const auto& br = graph.branch(b);
+            if (!pool.is_voltage_source(b) || br.from == br.to || (br.from != n && br.to != n)) continue;
+            const Real c = q[static_cast<Size>(b)];
+            s += br.from == n ? c : -c;
+            mag = std::max(mag, std::abs(c));
+        }
+        if (!(std::abs(s) <= Real{0.05} * mag)) return false;   // NaN: undecided
+    }
+    std::vector<std::string> dev;
+    std::vector<Real> chg;
+    bool source = false;
+    for (Size k = 0; k < rec.devices.size(); ++k) {
+        bool vs = false;
+        for (Index b = 0; b < graph.num_branches() && !vs; ++b)
+            vs = pool.is_voltage_source(b) && graph.branch_name(b) == rec.devices[k];
+        if (!vs && rec.charges[k] != Real{0}) return false;   // a device carries one (or NaN)
+        if (!vs) continue;
+        source = source || rec.charges[k] != Real{0};
+        dev.push_back(rec.devices[k]);
+        chg.push_back(rec.charges[k]);
+    }
+    if (!source || dev.size() == rec.devices.size()) return false;
+    rec.devices = std::move(dev);
+    rec.charges = std::move(chg);
+    return true;
+}
+
 /// A capacitor loop's dissipation split (pwl): every switch / diode carrying a charge in
 /// `q` (loop_charges) is named on `rec` (devices / charges where missing) and in
 /// `energy_devices`. When they all carry the same charge (one series path: one current

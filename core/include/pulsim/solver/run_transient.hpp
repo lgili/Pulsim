@@ -4281,6 +4281,7 @@ inline SimulationResult run_transient(
                         dev0 = on0;
                     }
                     pwl::list_source_charges(&rec, &rec + 1, graph, pool, q_kcl);
+                    pwl::drop_loop_bystanders(rec, graph, pool, q_kcl, cap_out);
                     pwl::list_loop_shares(rec, graph, pool, q_kcl, stamped_s);
                 }
                 rec.cause = rec.devices.empty() ? std::string{} : rec.devices.front();
@@ -5637,7 +5638,10 @@ inline SimulationResult run_transient(
             // a start row is due only when it differs from the start the
             // integration took (the stored row 0 is solved from it), unknown
             // when its solve failed: not counted as a fallback
-            if (((ok && count) || unheld) && !at_start) ++result.n_right_limit_fallbacks;
+            if (((ok && count) || unheld) && !at_start) {
+                ++result.n_right_limit_fallbacks;
+                if (!unheld) ++result.n_right_limit_solved;
+            }
             if (unheld) ok = 0;
             if (ok == 1 && cm_rl_on != 0) rl_island_cm(out, rl_b, m_out);   // (above: an island's common mode)
             // a turn-off taken late with its leftover kept: the solved row reads that current
@@ -7927,6 +7931,7 @@ inline SimulationResult run_transient(
             const auto mask0 = stamped_mask;
             const Size ip0 = impulse_pending.size(), fb0 = result.n_right_limit_fallbacks;
             const Size lt0 = result.n_right_limit_late, ltf0 = result.n_right_limit_late_failed;
+            const Size rls0 = result.n_right_limit_solved;
             const Size cu0 = result.restart_crossings_unmoved;
             const Real cut0 = result.restart_crossing_unmoved_t;
             const Size ij0 = ideal_pending.size();
@@ -7984,6 +7989,7 @@ inline SimulationResult run_transient(
                 result.n_right_limit_fallbacks = fb0;
                 result.n_right_limit_late = lt0;
                 result.n_right_limit_late_failed = ltf0;
+                result.n_right_limit_solved = rls0;
                 result.restart_crossings_unmoved = cu0;
                 result.restart_crossing_unmoved_t = cut0;
                 event_rl_t = erl0;
@@ -9718,12 +9724,14 @@ inline SimulationResult run_transient(
             rl_src_at = sj ? tj : std::numeric_limits<Real>::quiet_NaN();
             const Size nfb = result.n_right_limit_fallbacks;
             const Size nlt = result.n_right_limit_late, nltf = result.n_right_limit_late_failed;
+            const Size nrls = result.n_right_limit_solved;
             auto no_rei = [](Real, Real, bool, bool) {};
             const int ok = event_right_limit(no_rei, t_prev, t - t_prev, Real{0}, true,
                                              rlf_x, rlf_m, rlf_c);
             result.n_right_limit_fallbacks = nfb;
             result.n_right_limit_late = nlt;
             result.n_right_limit_late_failed = nltf;
+            result.n_right_limit_solved = nrls;
             rl_src_at = std::numeric_limits<Real>::quiet_NaN();
             history.restore(rlf_hist);
             if (has_diodes) rs_bits = rlf_bits;

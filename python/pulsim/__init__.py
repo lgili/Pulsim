@@ -5642,9 +5642,10 @@ def _warn_right_limit_fallbacks(res) -> None:
     (res.n_right_limit_fallbacks; DIAG 2026-12-18c rows 14, 21). The counter
     also counts located turn-offs solved through g_off, whose row IS stored
     (every diode half-wave rectifier has them): silent when every switch change
-    has a row. store_every > 1 stores no event rows: there it warns only on more
-    fallbacks than split steps (a half-wave rectifier with V_f = 0.7, both rows
-    computed, stays silent; the island below, 1 fallback and no split step, warns).
+    has a row. store_every > 1 stores no event rows: there it warns on the counted
+    rows the kernel did not store (counters["right_limit_solved"] are the stored
+    ones: a half-wave rectifier with V_f = 0.7 and a plain RC charged by its source
+    at the start stay silent; the island below, 1 fallback and none stored, warns).
     An inner event (a source edge or corner inside a step) whose right limit
     failed keeps a NaN row in res.inner_events: named too (review 2026-12-18,
     a pulse edge beside a floating capacitor island, no switch in the circuit)."""
@@ -5652,12 +5653,12 @@ def _warn_right_limit_fallbacks(res) -> None:
     import numpy as _np
     miss, nan_ie = None, []
     if res.store_every != 1:
-        # No event rows to check. A counted row that IS solved is a located diode
-        # turn-off, one per split step (the V_f = 0.7 rectifier: 1 fallback, 2 split
-        # steps); more fallbacks than split steps are failed solves (the island: 1, 0).
-        # shortcut: a failed solve on a run with at least as many split steps as
-        # fallbacks is not named; upgrade with a kernel counter of failed solves alone.
-        if n <= res.n_split_steps:
+        # No event rows to check: the kernel counts the counted rows that ARE stored
+        # (a located diode turn-off: the V_f = 0.7 rectifier, 1 of 1; the row of a
+        # source closing onto an uncharged capacitor: a plain RC, 1 of 1); the rest
+        # are due rows that are missing (the island: 1 fallback, 0 stored).
+        n -= getattr(res, "counters", {}).get("right_limit_solved", 0)
+        if n <= 0:
             return
     else:
         try:   # missing rows: switch changes with neither a stored right limit nor an inner event
