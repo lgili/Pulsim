@@ -597,7 +597,7 @@ private:
         std::vector<char> claimed(n, 0);
         for (std::size_t k = 0; k < std::min(n, n_nodes); ++k) {
             t.nominal_kind[k] = id(false, static_cast<int>(doms.domain[k]), doms.unit[k]);
-            t.nominal_unit[k] = doms.unit[k];
+            t.nominal_unit[k] = doms.unit[k] == "?" ? std::string_view{} : doms.unit[k];
             claimed[k] = 1;
         }
         for (Index b = 0; b < g.num_branches(); ++b) {
