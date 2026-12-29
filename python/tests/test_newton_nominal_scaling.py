@@ -3,7 +3,7 @@ fixed engine only).
 
 With nominals declared, the fixed engine's transient Newton solve also accepts a step when
 every unknown moved less than ``tol_newton_dx * max(1, nu_k)`` (``nu_k`` capped at 10x the
-iterate's largest magnitude). Nothing declared, or every ``nu_k <= 1``: today's absolute test,
+largest magnitude of its kind in the iterate). Nothing declared, or every ``nu_k <= 1``: today's absolute test,
 bit for bit. The DC operating point keeps its absolute test (its fall-through to gmin stepping
 depends on it).
 
@@ -17,6 +17,7 @@ round-off (measured 2026-12-29, macOS arm64; 243 .. 318 over tie and level varia
 """
 from __future__ import annotations
 
+import re
 import warnings
 
 import numpy as np
@@ -120,7 +121,7 @@ def test_nominals_at_most_one_change_no_number(undeclared):
     assert np.array_equal(np.asarray(r.states), np.asarray(r0.states))
 
 
-def _boost_input(nu=None):
+def _boost_input(nu=None, i_l=None, with_warnings=False):
     """ex22's input stage: a floating 311 V / 60 Hz source into a PWL diode bridge (1e-9 S
     off), 0.1 Ohm + 5 mH, a Shockley boost diode and a level-1 MOSFET at 20 kHz / 10 %, onto
     470 uF || 2 kOhm at 400 V. In DCM the source, bridge and inductor float on the OFF
@@ -140,23 +141,49 @@ def _boost_input(nu=None):
     if nu is not None:
         for n in ("rp", "x", "sw", "n1", "n2", "bus"):
             b.set_nominal(n, nu)
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        return p.simulate(b, 50e-3, engine="pwl", dt=5e-7)
+    if i_l is not None:
+        b.set_nominal("i(L)", i_l)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        r = p.simulate(b, 50e-3, engine="pwl", dt=5e-7)
+    msgs = [str(w.message) for w in caught if "declared for" in str(w.message)]
+    return (r, msgs) if with_warnings else r
 
 
 def test_a_wrongly_large_nominal_is_capped_by_the_circuit_scale():
-    """A nominal 1e6x too large (4e8 on 400 V nodes): nu is capped at 10x the iterate's
-    largest magnitude, so the step test stays within 1e-8 of the circuit's own scale, and any
+    """A nominal 1e6x too large (4e8 on 400 V nodes): nu is capped at 10x the largest voltage
+    of the iterate, so the step test stays within 1e-8 of the circuit's own scale, and any
     nominal above the cap runs the same numbers (4e8 and 4e12 here: 0.4 V and 4 kV steps
     without the cap). Without the cap the floating common mode's peak max v(rp) read 408.6 V
     against 515.0 V undeclared (measured unperturbed; that peak is decided at round-off, 4 %
     apart over value draws, so it is not asserted). The bus voltage and the inductor current
-    stay near the undeclared run's either way: the residual test holds them."""
-    r0, r, r2 = _boost_input(), _boost_input(4e8), _boost_input(4e12)
+    stay near the undeclared run's either way: the residual test holds them. Run without the
+    cap (2026-12-29, a probe build): the 4e8 and 4e12 runs' states differ (the first assert
+    fails), max v(rp) 408.6 V, and the 4e12 run's Newton iterates reach 5e9 V."""
+    (r0, w0), (r, w), (r2, w2) = (_boost_input(nu, with_warnings=True)
+                                  for nu in (None, 4e8, 4e12))
     assert np.array_equal(np.asarray(r.states), np.asarray(r2.states))
+    # the cap acted at every solve: one warning per run names the worst unknown, the declared
+    # value and the largest voltage reached (515 V here), and the other five
+    assert w0 == []
+    for msgs, nu in ((w, "4e+08 V"), (w2, "4e+12 V")):
+        assert len(msgs) == 1, msgs
+        assert f"nominal {nu} declared for v(" in msgs[0]
+        assert re.search(r"the declared value was not used; declare about \de\+0[23] V\.", msgs[0])
+        assert "5 more declared nominal(s) were likewise unused" in msgs[0]
+    assert r.newton.nominal_cap_note == w[0] and r0.newton.nominal_cap_note == ""
     assert r.avg("v(bus)") == pytest.approx(r0.avg("v(bus)"), rel=1e-5)   # measured 1e-9
     assert r.rms("i(L)") == pytest.approx(r0.rms("i(L)"), rel=1e-4)       # measured 6e-7
+
+
+def test_the_cap_compares_currents_with_currents():
+    """A current nominal is capped by the iterate's largest current, never by a voltage: 1e3 A
+    on i(L) (peak about 6 A) is under 10x the 515 V bus but 100x any current, so it warns; a
+    plausible 10 A does not, and neither does 400 V on the voltage nodes."""
+    _, w_big = _boost_input(400.0, i_l=1e3, with_warnings=True)
+    assert len(w_big) == 1 and "nominal 1000 A declared for i(L)" in w_big[0], w_big
+    _, w_ok = _boost_input(400.0, i_l=10.0, with_warnings=True)
+    assert w_ok == []
 
 
 def test_the_dc_operating_point_keeps_its_absolute_step_test():

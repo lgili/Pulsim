@@ -191,7 +191,8 @@ subclasses of `ValueError`, so an `except ValueError` still catches them);
 Declared nominals change one test: with `set_nominal` values on the
 circuit, `engine='pwl'`'s transient Newton step test is per unknown,
 `|dx_k| < tol_newton_dx * max(1, nominal_k)` (the nominal capped at 10x
-the iterate's largest magnitude, warned when the cap acts), OR-ed with
+the largest magnitude of its kind in the iterate, warned when the cap
+overrode it at every solve), OR-ed with
 the 3.1 absolute test, so it is never tighter. A 3.1 program declares
 none and runs bit for bit as before on every engine.
 
