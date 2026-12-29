@@ -4282,7 +4282,7 @@ inline SimulationResult run_transient(
                     }
                     pwl::list_source_charges(&rec, &rec + 1, graph, pool, q_kcl);
                     pwl::drop_loop_bystanders(rec, graph, pool, q_kcl, cap_out);
-                    pwl::list_loop_shares(rec, graph, pool, q_kcl, stamped_s);
+                    pwl::list_loop_shares(rec, graph, pool, q_kcl, stamped_s, cap_out);
                 }
                 rec.cause = rec.devices.empty() ? std::string{} : rec.devices.front();
                 if (cut) {   // the jump's volt-seconds at every node (res.avg of v(node) adds them)
@@ -9450,7 +9450,7 @@ inline SimulationResult run_transient(
             // capacitor a source charges through a switch is in no dependent structure (100 V
             // onto 1 uF through S beside a bare Cs across S), and V's 1e-4 C was booked nowhere
             if (rec.kind == "capacitor_loop") {
-                const auto q_f = pwl::loop_charges(graph, pool, stamped_mask, [&](Index n) {
+                const auto cap_f = [&](Index n) {
                     Real q = 0;
                     for (Size k = 0; k < ne; ++k) {
                         if (ents[k].kind != pwl::DevicePool::StoredKind::Capacitor) continue;
@@ -9459,12 +9459,13 @@ inline SimulationResult run_transient(
                         if (ents[k].to == n) q -= dq;
                     }
                     return q;
-                });
+                };
+                const auto q_f = pwl::loop_charges(graph, pool, stamped_mask, cap_f);
                 for (const auto& nm : rec.devices)
                     for (Index b = 0; b < graph.num_branches(); ++b)
                         if (graph.branch_name(b) == nm) rec.charges.push_back(q_f[static_cast<Size>(b)]);
                 pwl::list_source_charges(&rec, &rec + 1, graph, pool, q_f);
-                pwl::list_loop_shares(rec, graph, pool, q_f, stamped_mask);
+                pwl::list_loop_shares(rec, graph, pool, q_f, stamped_mask, cap_f);
             }
             // A collapse through an ideal diode the step ends OFF in (two diodes into one
             // capacitor: D2 carries C3's 2 uC at the instant, then the step's mode opens it):
@@ -9532,7 +9533,7 @@ inline SimulationResult run_transient(
                         for (Index b = 0; b < graph.num_branches(); ++b)
                             if (graph.branch_name(b) == nm) into->charges.push_back(q_kcl[static_cast<Size>(b)]);
                     pwl::list_source_charges(into, into + 1, graph, pool, q_kcl);
-                    pwl::list_loop_shares(*into, graph, pool, q_kcl, m_imp);
+                    pwl::list_loop_shares(*into, graph, pool, q_kcl, m_imp, cap_out);
                     if (into != &rec) return;
                 }
             }

@@ -223,11 +223,18 @@ bool drop_loop_bystanders(solver::ReinitRecord& rec, const topology::Graph& grap
 /// resistance in the loop, a diode with a forward drop V_f, a path that does not close:
 /// a node without a capacitor where the named charges do not balance) `energies` stays
 /// empty: the share is not derived and dW stays with the cause (dsed's inexact-split
-/// convention). shortcut: the series pass starts from a device loop_charges gave a
+/// convention). A resistor in a capacitor's return leg (capacitor -> Rx -> ground, an
+/// ESR: the node holds capacitors, that one resistor and nothing else that can carry a
+/// charge) takes the capacitors' jump there (`cap_out`, loop_charges' own) and is carried
+/// on like the others (C2's return 5 mOhm: dsed S 0.15695 / D 0.01570 / Rx 0.07843 J; it
+/// was left out and its energy shared by S and D). A capacitor terminal whose jump no
+/// named element carries (two resistors in the return) leaves the path open: not booked.
+/// shortcut: the series pass starts from a device loop_charges gave a
 /// charge; S wired from its capacitor-less node gets 0 there and the loop stays unbooked.
-template <class Mask>
+template <class Mask, class CapOut>
 void list_loop_shares(solver::ReinitRecord& rec, const topology::Graph& graph,
-                      const DevicePool& pool, const std::vector<Real>& q_in, const Mask& m) {
+                      const DevicePool& pool, const std::vector<Real>& q_in, const Mask& m,
+                      CapOut&& cap_out) {
     if (rec.kind != "capacitor_loop" || rec.charges.size() != rec.devices.size()) return;
     rec.energy_devices.clear();
     rec.energies.clear();
@@ -246,8 +253,36 @@ void list_loop_shares(solver::ReinitRecord& rec, const topology::Graph& graph,
                 if (stamping::node_is_active(n) && n < nn) at[static_cast<Size>(n)].push_back(b);
         }
         const auto chain = [&](Index b) { return resistor(b) || imp[static_cast<Size>(b)] != 0; };
+        std::vector<Real> co(static_cast<Size>(nn), Real{0});   // the capacitors' jump out of each node
+        Real qref = 0;
+        for (Index n = 0; n < nn; ++n) {
+            if (!stamping::node_is_active(n)) continue;
+            co[static_cast<Size>(n)] = cap_out(n);
+            qref = std::max(qref, std::abs(co[static_cast<Size>(n)]));
+        }
+        // true: a branch at n that can carry a charge other than `skip` (kInvalidIndex: any
+        // with a nonzero one; else any at all that is not a capacitor / inductor / open)
+        const auto carried = [&](Index n, Index skip) {
+            for (const Index b : at[static_cast<Size>(n)]) {
+                if (b == skip) continue;
+                if (skip == kInvalidIndex ? q[static_cast<Size>(b)] != Real{0} : chain(b)) return true;
+            }
+            return false;
+        };
         for (bool changed = true; changed;) {
             changed = false;
+            for (Index n = 0; n < nn; ++n) {   // a capacitor's return leg: its one resistor
+                const Real s = co[static_cast<Size>(n)];
+                if (!(std::abs(s) > Real{0.05} * qref)) continue;
+                Index r = kInvalidIndex;
+                for (const Index b : at[static_cast<Size>(n)])
+                    if (resistor(b)) r = r == kInvalidIndex ? b : graph.num_branches();
+                if (r == kInvalidIndex || r == graph.num_branches() ||
+                    q[static_cast<Size>(r)] != Real{0} || carried(n, r))
+                    continue;
+                q[static_cast<Size>(r)] = graph.branch(r).from == n ? -s : s;
+                changed = true;
+            }
             for (Index n = 0; n < nn; ++n) {
                 const auto& a = at[static_cast<Size>(n)];
                 if (a.size() != 2 || !chain(a[0]) || !chain(a[1])) continue;
@@ -278,6 +313,9 @@ void list_loop_shares(solver::ReinitRecord& rec, const topology::Graph& graph,
                 mag = std::max(mag, std::abs(c));
             }
             closed = cap || !(std::abs(sum) > Real{0.05} * mag);
+            // a capacitor terminal whose jump nothing named carries: the path is not found
+            if (cap && std::abs(co[static_cast<Size>(n)]) > Real{0.05} * qref && !carried(n, kInvalidIndex))
+                closed = false;
         }
     }
     std::vector<Index> bs;
@@ -703,7 +741,7 @@ private:
     void charges_(solver::ReinitRecord& rec, const std::vector<Index>& els,
                   const std::vector<Index>& st, const std::vector<Real>& dq,
                   const topology::SwitchStateMask& m, bool shares) const {
-        const auto q = loop_charges(graph_, pool_, m, [&](Index n) {
+        const auto cap_out = [&](Index n) {
             Real s = 0;
             for (Size j = 0; j < st.size(); ++j) {
                 const auto& br = graph_.branch(st[j]);
@@ -711,10 +749,11 @@ private:
                 if (br.to == n) s -= dq[j];
             }
             return s;
-        });
+        };
+        const auto q = loop_charges(graph_, pool_, m, cap_out);
         for (const Index el : els) rec.charges.push_back(q[static_cast<Size>(el)]);
         list_source_charges(&rec, &rec + 1, graph_, pool_, q);
-        if (shares) list_loop_shares(rec, graph_, pool_, q, m);
+        if (shares) list_loop_shares(rec, graph_, pool_, q, m, cap_out);
     }
 
     /// The element of `d` whose bit changed since the last committed mode,

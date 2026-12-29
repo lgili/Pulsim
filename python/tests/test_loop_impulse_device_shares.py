@@ -194,3 +194,69 @@ def test_a_loop_the_series_pass_cannot_close_is_not_booked():
     _, _, r = _bank(rx=True, rl=True)
     rec = _closure(r)
     assert list(rec.energies) == []
+
+
+# engine='dsed' at dt 10 ns over [0, 20 us] (review_2026-12-29a6/work/attack_c*.json)
+DSED_RETURN = {
+    "c2_return": {"S": 0.15695098662530715, "D": 0.015695098652230746, "Rx": 0.07843279400959104},
+    "c2_top": {"S": 0.15695098662530715, "D": 0.015695098652230746, "Rx": 0.07843279400959104},
+    "c1_return": {"S": 0.15795377619582235, "D": 0.015795377609282284, "Rx": 0.07696213082241347},
+}
+
+
+def _bank_esr(where, ry=False):
+    b = p.CircuitBuilder()
+    b.add_voltage_source("V", "in", "gnd", 100.0)
+    b.add_resistor("Rc", "in", "a", 1.0)
+    if where == "c1_return":
+        b.add_capacitor("C1", "a", "g1", 100e-6, 100.0)
+        b.add_resistor("Rx", "g1", "gnd", 5e-3)
+    else:
+        b.add_capacitor("C1", "a", "gnd", 100e-6, 100.0)
+    b.add_switch("S", "a", "b", 1e2, 1e-9)
+    b.add_diode("D", "b", "c", 1e3, 1e-9)
+    if where == "c2_return":
+        b.add_capacitor("C2", "c", "g2", 100e-6, 0.0)
+        b.add_resistor("Rx", "g2", "gnd", 5e-3)
+        if ry:   # a second resistor in the return: the leg is no longer one series path
+            b.add_resistor("Ry", "g2", "gnd", 5e-3)
+    elif where == "c2_top":
+        b.add_resistor("Rx", "c", "x", 5e-3)
+        b.add_capacitor("C2", "x", "gnd", 100e-6, 0.0)
+    else:
+        b.add_capacitor("C2", "c", "gnd", 100e-6, 0.0)
+    b.add_resistor("R2", "c", "gnd", 50.0)
+    sw = p.make_pwm_switch_fn(500.0, 0.6, b.switch_index_of("S"), b.graph.num_switches, 10.3e-6)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(b, 1e-3, engine="pwl", dt=10e-6, switch_fn=sw)
+        summ = {e["name"]: e for e in p.device_loss_summary(b, r, switch_fn=sw, t_to=20e-6)}
+    return r, summ
+
+
+@pytest.mark.parametrize("where", sorted(DSED_RETURN))
+def test_a_resistor_in_a_capacitors_own_leg_gets_its_share(where):
+    """Review 2026-12-29a6 (R3): a resistor between a capacitor and ground (an ESR in the
+    return leg), or between the diode and C2, sat at a node the series pass did not walk
+    (a capacitor is there), so S and D shared all of dW as if derived: C2's return S
+    0.2255 / D 0.02255 / Rx 0.00003 J for dsed's 0.15695 / 0.01570 / 0.07843 J. The
+    capacitor's jump at that node is the resistor's charge: S, Rx and D share 10 : 5 : 1."""
+    r, summ = _bank_esr(where)
+    rec = _closure(r)
+    shares = dict(zip(rec.energy_devices, rec.energies))
+    assert set(shares) == {"S", "Rx", "D"}
+    assert sum(shares.values()) == pytest.approx(rec.dW, rel=1e-9)
+    assert shares["Rx"] / shares["D"] == pytest.approx(5.0, rel=1e-9)
+    for name, exact in DSED_RETURN[where].items():
+        # pwl shares dW by resistance; the loop's tau is 1/12 of the step and Rc's recharge
+        # passes C1's leg too (measured -1.4 .. +1.2 %); the defect was +44 % on S
+        assert summ[name]["E_impulse_total"] == pytest.approx(exact, rel=2.5e-2), name
+
+
+def test_a_return_leg_the_walk_cannot_follow_is_not_booked():
+    """Two resistors from C2's return node to ground: its jump is carried by no single
+    named element, so the path is not found and nothing is shared (devices named only)."""
+    r, summ = _bank_esr("c2_return", ry=True)
+    rec = _closure(r)
+    assert list(rec.energies) == []
+    assert not summ["Rx"].get("E_impulse_total") and not summ["Ry"].get("E_impulse_total")
