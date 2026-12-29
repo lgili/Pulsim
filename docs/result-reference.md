@@ -20,8 +20,20 @@ tested the class name; see the CHANGELOG).
 Row 0 of a `pwl` or `trbdf2` run is the start solved at `t_start`: the capacitor voltages and
 inductor currents of the start vector (builder ICs, the zero start or an explicit
 `initial_state=`) are kept, the other node voltages and the source currents are solved under the
-mode row 0 records, as the exact engine's row 0 (in-loop recorders, the live stream and a loss
-port's tracker take it as their start). The integration still starts from the vector as given, and controllers primed
+mode row 0 records (in-loop recorders, the live stream and a loss
+port's tracker take it as their start). The exact engine stores the same row with one exception: a
+declared capacitor voltage or inductor current that sits on a mode faster than its parasitic cut
+(`dt_max / 100`; a capacitor that an ON switch shorts: `llc_half_bridge_zvs` declares C_oss_hi at
+400 V across S_hi, ON at t = 0, 0.4 ps) is moved at `t_start`. Its row 0 is then the state after
+that jump (midpoint 400 V; 0 V on `pwl` / `trbdf2`, which is the declared state), and
+`res.reinit_records[0]` is a `start_projection` at sample 0 with the jump's energy. `trbdf2`
+integrates that transient and `pwl` books it as a `capacitor_loop` record at sample 1, so their
+readings from t = 0 hold its charge, loss and peak (S_hi: 1.6e-7 C, 32 µJ, 4e5 A). The exact
+engine's record names the ON switch the charge went through, with its charge and its energy share,
+like any other capacitor-loop closure, so its charge and loss readings from t = 0 hold them too
+(the peak they do not: the jump has no row), and the run warns once, naming the declared state it
+discarded and the energy (`python/tests/test_row0_convention.py`). A start jump that moves an
+inductor current as well, or that no ON switch carries, keeps a record without devices. The integration still starts from the vector as given, and controllers primed
 at `t_start` and `step_observer`'s calls up to the first step read that vector. Static Newton laws
 (Shockley / Newton diode, level-1 MOSFET, level-1 IGBT without tail) are solved by a Newton
 iteration; a free diode the solved row contradicts is re-decided for row 0 alone (row 0's

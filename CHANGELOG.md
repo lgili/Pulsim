@@ -91,6 +91,116 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the step's quadrature mean was tried and not landed: it broke the charge balance between
   series diodes and made the readers disagree (`docs/known-limitations.md`).
 
+### Fixed (wave 70, exact engine)
+
+- `engine="dsed"`: an ideal LLC (L_r in series with the primary, ON diodes of 1e6 S, the
+  secondary group tied to ground by 1 MOhm) read 6277.6 V and 7.94 MW on a 5 Ohm load fed
+  by 3.1 W, silently. The reduced state matrix was wrong: where the algebraic block is
+  rank-deficient (an inductor cut-set), the reduction's solves were not refined, and the
+  common mode of the tied group (1/g_tie) left +-100 S on the row of a 100 uF capacitor
+  whose true entry is -0.2 S (an eigenvalue of +1.16e6 /s in a passive mode). They are now
+  refined there as everywhere else: 28.5446 V / 163.97 W (`trbdf2` 28.5522 V / 164.06 W),
+  losses equal to the load's power to 6e-6. Across the 114 references and the standing
+  battery, 40 of 569 visited modes change by more than 1e-9 of a row (battery `llc_fb` 14,
+  `psfb_tie` 15, reference `psfb_full_bridge_zvs` 10, `npc_three_level_halfbridge` 1 at
+  1.3e-8); on `psfb_full_bridge_zvs` ten diode readings move by up to 6e-5 (D5 average
+  current 8.17007 -> 8.17053 A; `trbdf2` at rtol 1e-9: 8.17063 A) and its diode KCL
+  residual drops from 3.29e-3 A to 2.11e-3 A.
+  The moved `dsed` readings (11 past the readings gate's 1e-6: ten on
+  `psfb_full_bridge_zvs`, one on `llc_half_bridge_zvs`, the start charge below) against
+  `trbdf2` at rtol 1e-9 (equal to rtol 1e-12 within 1e-7): the averages, RMS values and
+  conduction losses of D5 and D6 move TOWARD it (D6 `i_avg` 8.09061 -> 8.09103 A, witness
+  8.09113 A). **Two peak readings move AWAY from it, by 5e-5 relative:** D5 `i_peak`
+  19.89619 -> 19.89554 A (witness 19.89652 A; `dsed` with `dt=1e-9`: 19.89555 A) and D6
+  `i_peak` 20.33130 -> 20.33251 A (witness 20.33177 A: D6 now reads above the 20.33174 A
+  of the inductor it is fed from). Both sit inside the rectifier pair's current residual,
+  which this change reduced and did not remove: a diode's current is read as g_on times a
+  difference of recovered node voltages, and in a mode with an inductor cut-set those carry
+  about 2e-6 V of rounding (up to 2.11e-3 A at 1 kS; `docs/known-limitations.md`). `max
+  v(s2)` 98.0181 -> 98.0178 V has no witness (`trbdf2` reads 165.8 V at rtol 1e-9 and
+  170.9 V at 1e-11 there). Four more references are no longer bit-identical and stay below
+  the readings gate's threshold (differences of 1e-10 to 1e-8 relative):
+  `half_bridge_transformer_dc` (its event times equal to 1e-15 s), `inductor_chain_step`,
+  `motor_induction_locked_rotor`, `half_bridge_inverter_lc`. The refinement now runs on
+  every mode with algebraic unknowns, the rank-deficient ones included, so results move at
+  round-off level on circuits with inductor cut-sets.
+- `engine="dsed"`: the start warning names each discarded state once, by its device
+  (`'C'`; `'Chi', 'Clo'`). It said `'x0'` on a mode without a capacitor loop and
+  `'Chi', 'Chi, Clo'` on a half bridge; the start record's `states` of a mode without a
+  loop now hold the device names too.
+- `engine="dsed"`: a passive mode whose reduced state equation creates energy is refused
+  by name (`UnsupportedError`, feature `extraction`: the mask, the state, the rate) instead
+  of integrated: a capacitor or inductor with a positive diagonal (W A)_ii that no
+  constraint holds, or an eigenvector with Re(lambda) > 0 and positive power, growing by
+  more than 1e-6 over the run. Only in circuits of sources, R, L, C, transformers, switches
+  and diodes. It does not see a wrong matrix that happens to dissipate.
+- `engine="dsed"`: a capacitor loop closed through a voltage source (the two C_oss of a
+  half bridge when a switch turns on) booked its loss without the source's work in the
+  jump: 5.1e-10 J in the switch instead of 3.2e-5 J (`pwl` at dt 1e-9: 3.2011e-5 J,
+  `trbdf2` at rtol 1e-9: 3.1999e-5 J). The record's `dW` now includes it.
+- `engine="dsed"`: a declared capacitor voltage that the start mode cannot keep (C_oss at
+  400 V across a switch that is ON at t = 0) is recorded like any other capacitor-loop
+  closure: the `start_projection` record names the switch, its charge and its share of the
+  energy, so loss and charge readings from t = 0 hold the start transient as `pwl`'s and
+  `trbdf2`'s do, and the run warns once, naming the declared state it discarded and the
+  energy. The peak current of that jump is still not in `max i(...)` (no row holds it).
+- `engine="dsed"`: the mode guard no longer turns a diode ON before its own crossing. A
+  half-bridge LLC with body diodes and 1 nF across each rectifier diode was refused by the
+  end-of-run diode-law check ("D3 ... is ON while carrying -2.68e-01 A at t = 1.458e-04
+  s"): at D2's turn-on the guard turned D3 ON too, 1.06 ps before D3 reached V_f. Such a
+  repair is now left to the diode's own crossing (`diagnostics["mode_guard"]["deferred"]`).
+  The same repair made an event depend on the run length: on a forward converter with
+  coupling 0.99999, D3's turn-on 4.7 ps after the clamp diode's was merged into it in runs
+  shorter than 9 us (five events before 4.9 us instead of six, also with `dt=1e-9`); runs
+  of 4.5 to 20 us now locate both.
+- `engine="dsed"` cost on diode rectifiers fed by sine sources: the scan's band test at a
+  step start first compares the predicate with a ceiling of its significance bound (row
+  sums per node pair and mode, the step's largest state and source value) and reads the
+  bound itself only when the predicate is within twice that ceiling. Same bits: times,
+  states and event times of the 114 references and 8 battery cases are identical with and
+  without it. Engine CPU (`stats.cpu_time_seconds`, medians of 9 interleaved rounds),
+  this version against three packages: against the round-69 head, light-load bridge 0.81x
+  and `three_phase_diode_rectifier` 0.73x, seven other battery cases 0.92-1.02x; against
+  the package built before the wave-66 scan start, 0.90x and 0.83x (were 1.10x and
+  1.14x); against 3.1.0, 1.01x and 0.82x. Not from this change and still open: against
+  3.1.0 three battery cases with the same events and rows cost more (snubbed boost 1.56x,
+  half-wave at 100 kHz 1.41x, ZVS half bridge 1.29x; four others 1.03-1.05x).
+- `engine="dsed"` on a grid (`dt`, `dt_out`, `output_rtol=0`): `res.integral` / `res.avg`
+  of a product of two readings (`"v(k)*i(L)"`) is exact between rows; with two rows over a
+  ringing RLC it read 5.80x the capacitor's energy, silently. Any other expression of
+  several readings that the rows do not resolve (reading off by more than 1e-3 from its
+  row line) warns (`RuntimeWarning`).
+- `pulsim._dsed_dispatch.CHATTER_FLOOR`: a string, a bool or a floor longer than the run
+  is refused with the `OptionsError` naming `chatter_floor` (a string raised a bare
+  `TypeError`, `True` meant 1 s, and 1e300 refused every ring as chatter).
+
+### Fixed (wave 69, exact engine)
+
+- `engine="dsed"` ran 1.45x slower (engine CPU) on plain diode rectifiers fed by sine
+  sources since the wave-66 scan start inside the band: every step start read each diode
+  predicate's significance bound, rebuilding the source vector about five times per diode.
+  The bound now reads each time once; same steps, events and rows (the cost left after
+  that, 1.10-1.18x on these rectifiers against the package built before the wave-66 scan
+  start, is closed in wave 70 below). `res.exact` gains `n_start_probes` / `n_start_probe_hits` (the scan's start probe).
+- `pulsim._dsed_dispatch.CHATTER_FLOOR` (a test knob) is `None` by default and takes only a
+  finite time > 0; NaN, infinities, zero and negative values are refused with an
+  `OptionsError` naming `chatter_floor` (NaN used to mean the default and an infinite floor
+  refused every real ring as chatter).
+
+### Fixed (wave 68, exact engine)
+
+- `engine="dsed"` without `dt` lost a diode's crossing when the predicate started
+  significantly past its threshold without having fired there (a mode decided by
+  look-ahead, as at the run's start) and the crossing sat in the same long scan interval.
+  A forward converter with coupling 0.99999 and a snubbed rectifier was refused by the
+  end-of-run diode-law check ("D1 ... is ON while carrying -2.23e-02 A at t = 1.297e-09 s"):
+  D1's first 1.28 ns half-wave lay inside the first 3.9 ns interval. It now runs with the
+  `dt=1e-9` run's events (12150 over 100 µs; 1124 over the test's 20 µs, 13232 over 200 µs)
+  and readings (average output within 3e-12).
+- A Python test now reaches the C++ chatter give-up (`ConvergenceError`, `kind="chatter"`)
+  through `pulsim._dsed_dispatch.CHATTER_FLOOR`, a test knob for the guard's no-advance
+  floor (default: two locator resolutions, unchanged); a resumed run keeps its burst count.
+
 ### Fixed (wave 67, exact engine: fast rings without `dt`)
 
 - `engine="dsed"` without `dt` still lost turn-ons of a diode that conducts on every

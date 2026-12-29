@@ -447,7 +447,7 @@ def test_changelog_names_the_phase_current_spelling_both_readers_accept():
     """The CHANGELOG promised ``M_a.i(from)``, which neither ``res.unit`` nor
     ``res[...]`` reads; the spelling it names must be one both accept."""
     import pathlib
-    log = (pathlib.Path(__file__).resolve().parents[2] / "CHANGELOG.md").read_text()
+    log = (pathlib.Path(__file__).resolve().parents[2] / "CHANGELOG.md").read_text(encoding="utf-8")
     unreleased = log.split("## [Unreleased]", 1)[1].split("\n## [", 1)[0]
     assert "`i(M_a.from)`" in unreleased and "M_a.i(from)" not in unreleased
     r = _run(_pmsm(), 2e-4, "trbdf2")
