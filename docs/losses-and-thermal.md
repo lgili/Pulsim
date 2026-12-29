@@ -245,7 +245,12 @@ pwl `dt = 1 µs`, reads 99 / 100 edges and 19.898 W over `[0, 100 T]` (periodic:
 the periodic value, take a window of whole periods that starts just before an edge:
 
 ```python
-T, dt = 1e-5, 1e-8                       # the PWM period and step of the block above
+import pulsim as p
+T, dt = 1e-4, 1e-6                       # 10 kHz, pwl dt = 1 µs
+b = p.CircuitBuilder(); b.add_voltage_source("Vin", "vin", "gnd", 100.0); b.add_resistor("RL", "vin", "ds", 10.0)
+b.add_switch("M1", "ds", "gnd", g_on=1e3, g_off=1e-9)
+pwm = p.make_pwm_switch_fn(1 / T, 0.5, b.switch_index_of("M1"), b.graph.num_switches)
+switch_specs = {"M1": {"E_on_ref": 1e-3, "E_off_ref": 1e-3, "V_ref": 100.0, "I_ref": 10.0}}
 res = p.simulate(b, t_end=101 * T, dt=dt, switch_fn=pwm)
 loss = p.device_loss_summary(b, res, switch_fn=pwm, switch_specs=switch_specs,
                              t_from=T - dt / 2, t_to=101 * T - dt / 2)   # run to 101 T
