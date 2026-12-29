@@ -3183,6 +3183,70 @@ def simulate(
         ``False``/``None``: the records before 3.2. Refused by name on the
         other engines, which always store their events' right limits.
 
+    The keywords below are honoured on the engines named; any other engine
+    refuses a set value by name (``UnsupportedError``, ``feature`` = the
+    keyword; ``pulsim.option_capabilities()`` is the table), and
+    ``engine='auto'`` without ``dt`` routes to ``pwl`` for a ``pwl``-only one.
+
+    strict_event_iterations
+        ``pwl``, default False: True raises when a step's diode iteration
+        exceeds ``max_event_iterations``, instead of keeping the last
+        consistent solve with a warning.
+    max_dt_halvings
+        ``pwl``, default None (6): a step that fails at ``dt`` is retaken as
+        up to 2**n sub-steps (``res.dt_retries``); 0 disables the retry.
+    voltage_sanity_factor
+        Every engine, default None (100): warn (``implausible_voltage``)
+        when a node voltage exceeds this many times what the sources explain.
+    auto_regularize
+        Every engine, default None (True): tie floating subnets to ground
+        through 1 GOhm on the run's copy and say so; False keeps the error.
+    enable_newton_line_search
+        ``pwl`` / ``trbdf2``, default None (off): damp each Newton step by a
+        line search.
+    enable_newton_lm
+        ``pwl`` / ``trbdf2``, default None (off): Levenberg-Marquardt
+        fallback for a Newton solve that stalls.
+    enable_substep_state_correction
+        ``pwl``, default None (follows ``discontinuity_restart``): split a
+        step at a commutation inside it.
+    discontinuity_restart
+        ``pwl``, default None (True; not under ``mmc_arms``): restart the
+        integration at each switching event.
+    split_snap
+        ``pwl``, default None (1e-6; 2.1.0: 0.01): band, as a fraction of
+        ``dt``, inside which a split edge snaps to the grid point.
+    on_impulse
+        Every engine, default ``'record'``: an impulsive re-initialisation is
+        recorded in ``res.reinit_records``; ``'warn'`` also warns,
+        ``'error'`` raises ``UnsupportedError(feature='impulse')``.
+    device_path
+        ``pwl`` / ``trbdf2``, default None (``'interface'``): which code
+        stamps the Newton devices; ``'legacy'`` is deprecated (4.0).
+    inductor_freeze_di_max, inductor_abs_clamp
+        ``pwl``, default None (off): post-solve guards that overwrite an
+        inductor's current (freeze a jump larger than this, then clamp
+        ``|i|``); each firing is listed on the result.
+    progress
+        Every engine, default False: True prints every 10 %, an int every N %,
+        ``'bar'`` an ASCII bar.
+    initial_state
+        Every engine, default None (the circuit's ICs): the state vector to
+        start from.
+    live_stream
+        ``pwl`` / ``trbdf2``, default None: a ``NativeLiveStream`` that
+        receives the stored rows as the run goes.
+    mmc_arms
+        ``pwl``, default None: MMC arm blocks driven by the fixed-step
+        observer / ``b_extra`` pair.
+    on_cache
+        ``pwl``, default None: ``hook(cache)`` called with the run's PWL
+        cache; may return an ``(observer, b_extra)`` pair (e.g. an
+        electro-thermal loop that refactors resistances mid-run).
+    control_tick
+        Every engine, default ``'state'``: a controller samples the state at
+        its own tick instant; ``'label'`` is deprecated (4.0).
+
     Returns
     -------
     SimulationResult
