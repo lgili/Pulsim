@@ -3726,8 +3726,8 @@ void init_module(py::module_& m) {
         .def_readonly("lm_attempts", &solver::NewtonCounters::lm_attempts)
         .def_readonly("nominal_cap_note", &solver::NewtonCounters::nominal_cap_note,
             "engine='pwl' with declared nominals: the warning simulate() gave when a nominal "
-            "exceeded 10x the largest magnitude any Newton iterate reached (its step test then "
-            "used that cap at every solve, never the nominal); empty otherwise.")
+            "exceeded 10x the largest value its kind reached in the run's converged Newton "
+            "solves (the step test's cap replaced it); empty otherwise.")
         .def_readonly("lm_floor_accepts", &solver::NewtonCounters::lm_floor_accepts,
             "LM solves accepted with the residual under tol_newton_res but the "
             "last step not under tol_newton_dx (no improving step, or a stalled "

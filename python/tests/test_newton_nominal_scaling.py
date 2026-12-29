@@ -163,7 +163,7 @@ def test_a_wrongly_large_nominal_is_capped_by_the_circuit_scale():
     (r0, w0), (r, w), (r2, w2) = (_boost_input(nu, with_warnings=True)
                                   for nu in (None, 4e8, 4e12))
     assert np.array_equal(np.asarray(r.states), np.asarray(r2.states))
-    # the cap acted at every solve: one warning per run names the worst unknown, the declared
+    # the cap replaced the nominal: one warning per run names the worst unknown, the declared
     # value and the largest voltage reached (515 V here), and the other five
     assert w0 == []
     for msgs, nu in ((w, "4e+08 V"), (w2, "4e+12 V")):
@@ -178,11 +178,11 @@ def test_a_wrongly_large_nominal_is_capped_by_the_circuit_scale():
 
 def test_the_cap_compares_currents_with_currents():
     """A current nominal is capped by the iterate's largest current, never by a voltage: 1e3 A
-    on i(L) (peak about 6 A) is under 10x the 515 V bus but 100x any current, so it warns; a
-    plausible 10 A does not, and neither does 400 V on the voltage nodes."""
+    on i(L) is under 10x the 515 V bus but far above 10x any current of the run's solutions
+    (about 0.3 A: the cap is then 10 A), so it warns; 5 A does not, nor 400 V on the nodes."""
     _, w_big = _boost_input(400.0, i_l=1e3, with_warnings=True)
     assert len(w_big) == 1 and "nominal 1000 A declared for i(L)" in w_big[0], w_big
-    _, w_ok = _boost_input(400.0, i_l=10.0, with_warnings=True)
+    _, w_ok = _boost_input(400.0, i_l=5.0, with_warnings=True)
     assert w_ok == []
 
 

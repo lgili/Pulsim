@@ -132,7 +132,8 @@ for name, (value, _reason) in pulsim.suggest_nominals(b).items():
 In this release one engine reads them: `engine='pwl'` widens its Newton step
 test per unknown to `tol_newton_dx * max(1, nominal)` (capped at 10x the
 largest value of its kind in the iterate: voltages by voltages, currents by
-currents; a nominal the cap overrode at every solve warns, naming it), so a 400 V node accepts a 4e-7 V step where the
+currents; a nominal above 10x the largest value its kind reached in the run's
+solutions warns, naming it), so a 400 V node accepts a 4e-7 V step where the
 absolute test asks for 1e-9 V. A nominal at or below 1 changes nothing; the DC
 operating point keeps its absolute test. The other engines read nothing yet
 (`nominal_of`, YAML `nominals:` and the `value_hash` carry them); a later

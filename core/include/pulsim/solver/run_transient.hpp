@@ -10431,8 +10431,9 @@ inline SimulationResult run_transient(
     if (lt) result.final_snapshot.loss_state = lt->save();
     if (lines) result.final_snapshot.line_state = lines->save();
     result.newton = newton_ws.take_counters();
-    // add-variable-nominal-and-units 5.2: a declared nominal the cap overrode at every solve
-    // was in effect ignored; say which (simulate() warns with the note). Out of line: once.
+    // add-variable-nominal-and-units 5.2: a declared nominal above 10x its kind's peak over the
+    // run's converged solves was in effect replaced by the cap; say which (simulate() warns
+    // with the note). Out of line: once.
     [&]() PULSIM_STEP_DRIVER {
         auto& w = newton_ws;
         if (w.dx_scale.size() == 0 || !w.dx_scale_evaluated) return;
@@ -10461,9 +10462,9 @@ inline SimulationResult run_transient(
         const Real peak = w.dx_kind_peak[w.dx_kind[uw]];
         result.newton.nominal_cap_note = std::format(
             "simulate(engine='pwl'): nominal {:.6g}{} declared for {}, but no unknown of its kind "
-            "exceeded {:.6g}{} in any Newton iterate of this run: its step test used the cap "
-            "(10x that) at every solve, so the declared value was not used; declare about "
-            "{:.0e}{}.{}",
+            "exceeded {:.6g}{} in this run's converged Newton solves: its step test is capped at "
+            "10x its kind's magnitude in the iterate, so the declared value was not used; declare "
+            "about {:.0e}{}.{}",
             w.dx_scale[worst], u, who, peak, u, std::max(Real{1}, peak), u,
             n_over > 1 ? std::format(" {} more declared nominal(s) were likewise unused.", n_over - 1)
                        : std::string{});

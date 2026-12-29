@@ -3121,7 +3121,7 @@ class NewtonCounters:
     @property
     def nominal_cap_note(self) -> str:
         """
-        engine='pwl' with declared nominals: the warning simulate() gave when a nominal exceeded 10x the largest magnitude any Newton iterate reached (its step test then used that cap at every solve, never the nominal); empty otherwise.
+        engine='pwl' with declared nominals: the warning simulate() gave when a nominal exceeded 10x the largest value its kind reached in the run's converged Newton solves (the step test's cap replaced it); empty otherwise.
         """
     @property
     def partial_refactors(self) -> int:

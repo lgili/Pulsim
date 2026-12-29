@@ -93,7 +93,7 @@ struct NewtonWorkspace {
     Vector dx_scale;
     std::vector<std::uint8_t> dx_kind;   // per unknown, with dx_scale: its kind (ids < dx_kind_now.size())
     std::vector<Real> dx_kind_now;       // per kind: max |x_j| of the iterate under test
-    std::vector<Real> dx_kind_peak;      // per kind: the largest of those over the run
+    std::vector<Real> dx_kind_peak;      // per kind: max |x_j| over the run's converged solves
     bool dx_scale_evaluated = false;     // the nominal test ran at least once
 
     // Counters, monotonic over the workspace's life.
@@ -548,15 +548,23 @@ PULSIM_HOOKS_NOINLINE inline bool newton_nominal_dx_ok(
         auto& m = w.dx_kind_now[w.dx_kind[static_cast<std::size_t>(k)]];
         m = std::max(m, std::abs(x[k]));
     }
-    for (std::size_t g = 0; g < w.dx_kind_now.size(); ++g) {
-        w.dx_kind_peak[g] = std::max(w.dx_kind_peak[g], w.dx_kind_now[g]);
-    }
     w.dx_scale_evaluated = true;
     for (Index k = 0; k < n; ++k) {
         const Real cap = Real{10} * std::max(Real{1}, w.dx_kind_now[w.dx_kind[static_cast<std::size_t>(k)]]);
         if (!(std::abs(alpha * dx[k]) < tol_dx * std::min(w.dx_scale[k], cap))) return false;
     }
     return true;
+}
+
+/// With declared nominals: the largest |x_k| per kind over the run's converged solves
+/// (NewtonWorkspace::dx_kind_peak, what the cap warning compares a nominal with; a wild
+/// intermediate iterate does not count).
+PULSIM_HOOKS_NOINLINE inline void newton_nominal_record_peak(NewtonWorkspace& w, const Vector& x) {
+    if (w.dx_kind.size() != static_cast<std::size_t>(x.size())) return;
+    for (Index k = 0; k < x.size(); ++k) {
+        auto& m = w.dx_kind_peak[w.dx_kind[static_cast<std::size_t>(k)]];
+        m = std::max(m, std::abs(x[k]));
+    }
 }
 
 /// newton_direct_form_iterate, out of line; with `tie`, a second try tied
@@ -1224,6 +1232,7 @@ inline void solve_with_newton_in_place(
             || (w.dx_scale.size() != 0 && newton_nominal_dx_ok(w, x, dx, alpha, tol_dx));
         if (dx_ok && last_res_norm < tol_res) {
             if (roundoff != nullptr) roundoff->consecutive = 0;
+            if (w.dx_scale.size() != 0) newton_nominal_record_peak(w, x);
             return;
         }
         // SCALE-RELATIVE residual acceptance. `tol_res` is
