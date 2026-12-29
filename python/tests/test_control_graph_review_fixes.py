@@ -57,7 +57,22 @@ def test_a_nan_into_a_pi_is_refused_by_kernel_and_python_alike():
     make = lambda: p.PIController(Kp=1.0, Ki=0.0, output_min=0.0, output_max=1.0)  # noqa: E731
     with pytest.raises(p.NonFiniteControlError):
         _python(make(), seq)
-    with pytest.raises(p.NonFiniteControlError):
+    # the kernel refuses it where it is used (wave 64a-7): its output a PWM duty ...
+    ch = p.MixedDomainBlockChain()
+    ch.add("blk", make(), inputs={n: f"channel:in_{n}" for n in ("setpoint", "measured", "dt")},
+           output="y")
+    b = p.CircuitBuilder()
+    b.add_resistor("R", "a", "gnd", 1.0)
+    obs = ch.make_step_observer(b, dt=1e-6)
+    gate = ch._cxx_chain.make_pwm_gate(1, [("y", 0, 1e-4, 0.0)])   # noqa: F841  (the consumer)
+    with pytest.raises(p.NonFiniteControlError, match="it drives the PWM duty of switch index 0") as e:
+        for k, kw in enumerate(seq):
+            for n, v in kw.items():
+                ch._cxx_chain.set_channel(f"in_{n}", v)
+            obs(k * 1e-6, np.zeros(1))
+    assert e.value.block == "blk" and e.value.detail == "integrator state"
+    # ... and tells it once where nothing reads the output
+    with pytest.warns(RuntimeWarning, match="integrator state of block 'blk'.*reaches no switch gate"):
         _kernel(make(), ("setpoint", "measured", "dt"), seq)
 
 

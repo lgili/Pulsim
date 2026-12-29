@@ -4281,7 +4281,7 @@ inline SimulationResult run_transient(
                         dev0 = on0;
                     }
                     pwl::list_source_charges(&rec, &rec + 1, graph, pool, q_kcl);
-                    pwl::drop_loop_bystanders(rec, graph, pool, q_kcl, cap_out);
+                    pwl::drop_loop_bystanders(rec, graph, pool, cap_out);
                     pwl::list_loop_shares(rec, graph, pool, q_kcl, stamped_s, cap_out);
                 }
                 rec.cause = rec.devices.empty() ? std::string{} : rec.devices.front();
@@ -5640,7 +5640,10 @@ inline SimulationResult run_transient(
             // when its solve failed: not counted as a fallback
             if (((ok && count) || unheld) && !at_start) {
                 ++result.n_right_limit_fallbacks;
-                if (!unheld) ++result.n_right_limit_solved;
+                // ... of which need no word on a decimated run: the row is stored, or the
+                // instant is a re-initialisation with no switch change (a source closing
+                // onto a capacitor: the jump is in its ReinitRecord, as at store_every 1)
+                if (!unheld || (ip_jump && !ev && !at_loc)) ++result.n_right_limit_solved;
             }
             if (unheld) ok = 0;
             if (ok == 1 && cm_rl_on != 0) rl_island_cm(out, rl_b, m_out);   // (above: an island's common mode)

@@ -184,6 +184,7 @@ class PythonBlock:
 
         def call(*values):
             return fn(**dict(zip(names, values)))
+        call.__qualname__ = getattr(fn, "__qualname__", None) or repr(fn)   # named in errors
         return call
 
 

@@ -1647,7 +1647,8 @@ private:
     /// a PWM duty, a controlled source), directly or through the blocks that read it
     /// (a comparator or a clamp would turn it into a finite wrong value), naming the
     /// channel, the block, t and what it drives. A channel that reaches none (a
-    /// monitoring quantity, 0/0 at t = 0) is noted once per run and the run goes on.
+    /// monitoring quantity, 0/0 at t = 0, also through blocks whose outputs reach
+    /// none) is noted once per run and the run goes on.
     /// A block refusing its own state (a PI integrator) is judged by its outputs.
     void step_checked_(Size i) {
         try {
@@ -1681,9 +1682,9 @@ private:
         for (const auto& d : duties_) mark(d.first, "a PWM duty");
         for (const auto& k : sinks_) mark(k.slot, "a controlled source");
         // a block with no declared output acts by a side effect (it writes b_extra, it
-        // calls Python), and a continuous block is part of the circuit's equations
+        // calls Python): what it reads is used
         for (const auto& b : blocks_) {
-            if (!b.writes.empty() && !b.cont_desc) continue;
+            if (!b.writes.empty()) continue;
             for (const Read& r : b.reads) mark(r.slot, "block '" + b.name + "'");
         }
         for (bool changed = true; changed;) {

@@ -175,17 +175,24 @@ void list_source_charges(It first, It last, const topology::Graph& graph, const 
 /// loop behind a series resistor also reads 0, but then a capacitor node does not balance.
 template <class CapOut>
 bool drop_loop_bystanders(solver::ReinitRecord& rec, const topology::Graph& graph,
-                          const DevicePool& pool, const std::vector<Real>& q, CapOut&& cap_out) {
+                          const DevicePool& pool, CapOut&& cap_out) {
     if (rec.kind != "capacitor_loop" || rec.devices.empty() ||
         rec.charges.size() != rec.devices.size())
         return false;
+    // a source's charge as the record lists it (list_source_charges; KCL alone leaves
+    // it undecided at a node it shares with a switch: the half bridge's rail); NaN: none
+    const auto listed = [&](Index b) {
+        for (Size k = 0; k < rec.devices.size(); ++k)
+            if (graph.branch_name(b) == rec.devices[k]) return rec.charges[k];
+        return std::numeric_limits<Real>::quiet_NaN();
+    };
     for (Index n = 0; n < graph.num_nodes(); ++n) {
         if (!stamping::node_is_active(n)) continue;
         Real s = cap_out(n), mag = std::abs(s);
         for (Index b = 0; b < graph.num_branches(); ++b) {
             const auto& br = graph.branch(b);
             if (!pool.is_voltage_source(b) || br.from == br.to || (br.from != n && br.to != n)) continue;
-            const Real c = q[static_cast<Size>(b)];
+            const Real c = listed(b);
             s += br.from == n ? c : -c;
             mag = std::max(mag, std::abs(c));
         }
