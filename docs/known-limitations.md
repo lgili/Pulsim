@@ -1450,19 +1450,44 @@ threshold), now runs with the `dt=1e-9` run's events (12150 over 100 µs, 1124 o
 13232 over 200 µs).
 
 A half-bridge LLC with body diodes and 1 nF snubbers across the rectifier diodes (the
-standing battery's `llc`, 0.5 ms) is still refused on `dsed` by the end-of-run diode-law
-check, with or without `dt` ("D3 ... is ON while carrying -2.68e-01 A at t = 1.458e-04 s").
-At that event D2 reaches V_f and the decision turns D3 on with it while D3's voltage, held
-by its snubber, is still 0.27 mV short of V_f; about 1 ps later D3 carries +0.18 A. The
-trajectory is right (with the check off: average output 31.78344 V over 120-147 us,
-`pwl` at dt = 1.25e-10: 31.78372 V); the check reads that one event sample. Use
-`engine='pwl'` or `'trbdf2'`, or give the rectifier diodes a small threshold band.
-Wave 69 (2026-12-29) found the path: the settle keeps D3 OFF; the default mode guard
-(`guard_check_`) judges that mode on its own trajectory, sees D3 forward-biased before its
-first horizon (100 h_e) and lets the complementarity selection turn D3 ON at the event.
-On the settled mode D3 crosses V_f by itself 1.064 ps later, a crossing the scan locates
-(a test-only run with the guard's step h_e set to 0 takes it there; average output 31.78344479 V vs 31.78344494 V
-with the repair). The repair is premature; its cure in the guard's horizon rule is open.
+standing battery's `llc`, 0.5 ms) was refused on `dsed` by the end-of-run diode-law check
+("D3 ... is ON while carrying -2.68e-01 A at t = 1.458e-04 s"): at D2's turn-on the mode
+guard judged the settled mode 100 resolutions ahead, saw D3 forward-biased there and let
+the complementarity selection turn D3 ON with D2, 1.064 ps before D3 reached V_f. Wave 70
+(2026-12-29): a repair that only adds diodes whose predicates have not crossed (each
+clearly inside its OFF law at the event and one resolution later, on the settled mode's
+own trajectory) is left to the diode's own crossing (`diagnostics["mode_guard"]["deferred"]`).
+The battery case runs: average output over 0.4-0.5 ms 24.948255 V (`trbdf2` at rtol 1e-6:
+24.948185 V, `esdirk43` at rtol 1e-6: 24.948244 V); over 120-147 us 31.7834449 V against
+`trbdf2` at rtol 1e-8 31.7834923 V (the full 0.5 ms at rtol 1e-8 stores more rows than
+2.6 GB holds). The same repair made an event depend on the run length (forward converter,
+k = 0.99999: D3's turn-on, 4.7 ps after the clamp diode's, was merged into it in runs
+shorter than 9 us and in none of the longer ones, because the guard's horizon follows the
+run length); runs of 4.5 to 20 us, with and without `dt=1e-9`, now locate both events.
+The guard still repairs where the complementarity selection removes a diode or where the
+violation is read on the held state or an impulse (93 repairs in the battery LLC run).
+
+A `dsed` start that discards a declared capacitor voltage (a capacitor across a switch
+that is ON at t = 0) books the jump's charge and energy to that switch and warns once;
+the jump's peak current is in no row, so `max i(S)` from t = 0 reads the conduction peak
+(2.9 A on `llc_half_bridge_zvs`, where `pwl` and `trbdf2` read 4e5 A). A start jump that
+also moves an inductor current by more than 1e-9 of the jump's energy, or that no ON
+switch carries, keeps a record without devices and its loss stays out of the per-device
+readings.
+
+The passive-mode check (a reduced state equation that creates energy is refused by name)
+reads only circuits of sources, R, L, C, transformers, switches and diodes, and only an
+error that creates energy: a wrong matrix that happens to dissipate (the 2026-12-21 LLC
+defect put -116 S as often as +116 S on the capacitor's row) passes it. On
+`psfb_full_bridge_zvs` the diode currents still miss KCL at the rectifier node by up to
+2.11e-3 A in 20 A (3.29e-3 A before wave 70): the recovered node voltages of modes with an
+inductor cut-set carry about 2e-8 of rounding, times the diodes' 1e3 S.
+
+`dsed` engine CPU against 3.1.0 (medians of 9 interleaved rounds, 2026-12-29, same events
+and rows in both): a snubbed boost 1.56x, a half-wave rectifier at 100 kHz 1.41x, a ZVS
+half bridge 1.29x, four flyback / island cases 1.03-1.05x, the light-load bridge 1.01x,
+`three_phase_diode_rectifier` 0.82x. The first three are the cost of work done since
+3.1.0 on the same trajectories and are not yet attributed to a cause.
 
 ## `dsed` losses on an output grid
 
@@ -1471,8 +1496,9 @@ grid and reads losses, averages and RMS values from the exact flow between rows 
 flyback, buck, synchronous buck and three-phase inverter references: device losses within
 7e-4 with `dt`, 6.6e-7 with `dt_out`). What is still off:
 
-- A probe that is an expression of several readings (`"v(a)*i(b)"`) keeps the row
-  reading (1.9e-4 off on a ring).
+- A probe that is a product of two readings (`"v(a)*i(b)"`) is exact between rows; any
+  other expression of several readings (`"v(a)*i(b)*i(b)"`, a quotient) keeps the row
+  reading and warns where it differs from the line between the rows by more than 1e-3.
 - `device_loss_summary` splits a collapsed transient by its own rule, so a switch's
   `P_avg` can differ from `res.avg("p(S)")` while the entries still add up to the source
   energy (synchronous buck, high-side switch: 2.86e-3 W in the summary, 4.31e-3 W from
