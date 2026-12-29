@@ -452,8 +452,8 @@ def test_zero_solve_runs_leave_caps_untouched():
 
     dt = 1e-5
     b, arm = fresh()
-    p.simulate(b, t_end=0.5 * dt, dt=dt, mmc_arms=[arm])
-    assert arm.v_c[0] == 48.0
+    with pytest.raises(p.OptionsError, match="longer than the run"):   # refused since wave 64a-7
+        p.simulate(b, t_end=0.5 * dt, dt=dt, mmc_arms=[arm])   # (no run: the arm is untouched)
 
     b, arm = fresh()
     p.simulate(b, t_end=10 * dt, dt=dt, mmc_arms=[arm],

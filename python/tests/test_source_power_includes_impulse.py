@@ -43,3 +43,27 @@ def test_a_floating_source_in_the_loop_reads_its_own_share(engine, kw):
         r = p.simulate(b, 1e-3, engine=engine, **kw)
         assert r.integral("p(V2)") == pytest.approx(4.8e-5, rel=1e-6)    # 2.4e-5 before
         assert r.integral("p(V)") == pytest.approx(-1.2e-4, rel=1e-6)    # -6.0e-5 before
+
+
+@pytest.mark.parametrize("flip", [False, True])
+def test_a_source_off_ground_reads_the_same_charge(flip):
+    # the review's case: the loop's low rail is tied to ground through 1 MOhm only; the first
+    # version read a node difference the impulse reader refuses ("not linear in i(V)")
+    b = p.CircuitBuilder()
+    if flip:
+        b.add_voltage_source("V", "m", "a", -10.0)
+    else:
+        b.add_voltage_source("V", "a", "m", 10.0)
+    b.add_switch("S", "a", "b", 1e3, 1e-9)
+    b.add_capacitor("C", "b", "m", 1e-6)
+    b.add_resistor("Rl", "b", "m", 1e4)
+    b.add_resistor("Rg", "m", "gnd", 1e6)
+    fn = p.make_pwm_switch_fn(1e4, 0.5, 0, 1, phase=0.0)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(b, 1e-4, engine="pwl", dt=1e-6, switch_fn=fn)
+        got = r.integral("p(V)")
+        ref = p.simulate(b, 1e-4, engine="dsed", switch_fn=p.make_pwm_switch_fn(1e4, 0.5, 0, 1, phase=0.0))
+        # dsed (the conductance-form switch is a 1 mOhm resistor there): -1.005e-4 J
+        assert got == pytest.approx(ref.integral("p(V)"), rel=2e-3)
+        assert got == pytest.approx(-1.005e-4, rel=5e-3)

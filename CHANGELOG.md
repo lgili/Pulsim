@@ -17,8 +17,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   (`form='branch'`, `R_on=0`). `R < 0`, `C <= 0` and `L <= 0` run as given with ONE
   `UserWarning` per build naming the devices (a negative resistance is a legitimate model).
   The 114 references and the 78 GUI example conversions pass with no warning and no refusal.
-- `simulate(engine='pwl', dt > t_end - t_start)` raises `OptionsError` (`option == "dt"`); it
-  returned one row at t = 0. `trbdf2` / `dsed` read `dt` as a ceiling and still run.
+- `simulate(engine='pwl', dt > t_end)` from t = 0 raises `OptionsError` (`option == "dt"`);
+  it returned one row at t = 0. `trbdf2` / `dsed` read `dt` as a ceiling and still run, and
+  a resume (or a later `t_start`) shorter than one step still returns its start row, the
+  idiom that reads a snapshot's state.
 - `make_pwm_switch_fn` / `make_dead_time_pwm_pair_fn`: `frequency <= 0`, NaN or inf raises
   `OptionsError` (it built a flat-OFF schedule); a NaN duty raises; a duty outside [0, 1]
   warns once, stating what it is read as (0: held OFF, 1: held ON).
@@ -26,8 +28,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   gate, a PWM duty, a controlled source, or a block on the way to one of them; the error
   states the fact and what the channel drives (`NonFiniteControlError.drives`), with no guess
   at the cause. A channel no circuit consumer reads (a monitoring quantity that is 0/0 at
-  t = 0) no longer stops the run: ONE `RuntimeWarning` per run names the channel and the
-  first time, and the run is byte-identical to the loop without that channel. A Python
+  t = 0) no longer stops the run: ONE `RuntimeWarning` (until the graph is reset) names the
+  channel and the first time, and the run is byte-identical to the loop without that
+  channel. A value a Python switch function reads (`bind_pi_to_duty_callable`'s duty,
+  `sink_value`) counts as used. A Python
   block's own refusal (a `PIController` subclass) carries the block and `t` (it read
   `t = nan`, block `''`); a callback returning `None` or a string raises a `ValueError` naming
   the callback and what it returned (an untyped pybind cast error before).

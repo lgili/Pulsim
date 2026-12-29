@@ -96,6 +96,15 @@ class _SwitchNotFound(NameNotFoundError, IndexError):
 
     __slots__ = ()
 
+    def __reduce__(self):   # (the class carries NameNotFoundError's public name)
+        return _switch_not_found_from, (self.name, self.kind, self.suggestions, self.args)
+
+
+def _switch_not_found_from(name, kind, suggestions, args):
+    err = _SwitchNotFound(name, kind, suggestions)
+    err.args = args
+    return err
+
 
 _SwitchNotFound.__name__ = _SwitchNotFound.__qualname__ = "NameNotFoundError"
 _SwitchNotFound.__module__ = "pulsim"

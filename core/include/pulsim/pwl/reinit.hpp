@@ -186,15 +186,18 @@ bool drop_loop_bystanders(solver::ReinitRecord& rec, const topology::Graph& grap
             if (graph.branch_name(b) == rec.devices[k]) return rec.charges[k];
         return std::numeric_limits<Real>::quiet_NaN();
     };
+    // the scale is the record's largest source charge: a divider's mid node nets two
+    // capacitor charges to round-off, not to zero (the half bridge's split link)
+    Real mag = Real{0};
+    for (Size k = 0; k < rec.charges.size(); ++k) mag = std::max(mag, std::abs(rec.charges[k]));
     for (Index n = 0; n < graph.num_nodes(); ++n) {
         if (!stamping::node_is_active(n)) continue;
-        Real s = cap_out(n), mag = std::abs(s);
+        Real s = cap_out(n);
         for (Index b = 0; b < graph.num_branches(); ++b) {
             const auto& br = graph.branch(b);
             if (!pool.is_voltage_source(b) || br.from == br.to || (br.from != n && br.to != n)) continue;
             const Real c = listed(b);
             s += br.from == n ? c : -c;
-            mag = std::max(mag, std::abs(c));
         }
         if (!(std::abs(s) <= Real{0.05} * mag)) return false;   // NaN: undecided
     }

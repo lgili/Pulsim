@@ -57,3 +57,15 @@ def test_a_missing_conductance_is_named_not_R_on(add, name):
         getattr(b, add)(name, "a", "b", 1e3)
     with pytest.raises(ValueError, match="R_on is the branch form's argument"):
         getattr(b, add)(name, "a", "b", 1e3, 1e-9, R_on=1e-3)
+
+
+def test_the_lookup_error_survives_pickle():
+    import pickle
+    b = p.CircuitBuilder()
+    b.add_resistor("R1", "a", "gnd", 1.0)
+    b.add_switch("S1", "a", "gnd", 1e3, 1e-9)
+    with pytest.raises(IndexError) as e:
+        b.switch_index_of("S11")
+    back = pickle.loads(pickle.dumps(e.value))
+    assert isinstance(back, (p.NameNotFoundError, IndexError))
+    assert (back.name, back.kind, back.suggestions, back.args) == ("S11", "switch", ["S1"], e.value.args)

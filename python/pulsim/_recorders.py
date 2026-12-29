@@ -1803,8 +1803,16 @@ def _source_power_impulse(res, probe: str, a: float, b: float) -> float:
         return 0.0
     n1, n2 = next(x.terminals for x in builder.devices() if x.name == name)
     g1, g2 = (k < 0 for k in d["nodes"][:2])
-    v = f"v({n1})" if g2 else f"(0-v({n2}))" if g1 else f"(v({n1})-v({n2}))"
-    return _impulse_term(res, f"{v}*i({name})", a, b)
+    if g1 or g2:
+        v = f"(0-v({n2}))" if g1 else f"v({n1})"
+        return _impulse_term(res, f"{v}*i({name})", a, b)
+    # off ground both nodes jump with the charge; the voltage across the source does not
+    dv = np.asarray(res.v(n1)) - np.asarray(res.v(n2))
+    if np.ptp(dv) > 1e-9 * np.max(np.abs(dv)):
+        # shortcut: a time-varying source off ground keeps the regular part only (as before);
+        # sample dv at the record instants when one is needed
+        return 0.0
+    return float(dv[0]) * _impulse_term(res, f"i({name})", a, b)
 
 
 def _warn_excluded_impulse(res, probe: str, field: str, e_read: float, a: float, b: float) -> None:

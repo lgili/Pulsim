@@ -439,9 +439,9 @@ void init_module(py::module_& m) {
               // shortcut: reads the grid from t_start; a resume anchored elsewhere is not checked
               if (engine == "pwl" && dt && *dt > Real{0} && t_end > t_start) {
                   const Real d = *dt;
-                  // (a span inside the grid-point band is a resume standing on its end:
-                  // refused by name further on)
-                  if (t_end - t_start > Real{1e-6} * d &&
+                  // (from t = 0 only: a resume / a later t_start shorter than one step keeps
+                  // returning its start row, the idiom that reads a snapshot's state)
+                  if (t_start == Real{0} &&
                       d > (t_end - t_start) * (Real{1} + Real{1e-9})) {   // a 1-row result before
                       throw sim::OptionsError("dt", std::format(
                           "simulate(engine='pwl'): dt = {:.9g} s is longer than the run "
