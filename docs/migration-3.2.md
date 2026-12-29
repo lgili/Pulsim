@@ -108,13 +108,15 @@ This flyback has no clamp, so the run warns that the cuts destroy energy:
 that cut is the spike the average now includes.
 
 ```python
-import pulsim
+import warnings, pulsim
 b = pulsim.CircuitBuilder(); b.add_voltage_source("Vin", "in", "0", 24.0)
 b.add_transformer("T", "in", "dr", "s1", "0", 200e-6, 200e-6, 0.99)
 b.add_switch("S", "dr", "0", 1e3, 1e-9); b.add_diode("D", "s1", "out", 1e3, 1e-9)
 b.add_capacitor("Co", "out", "0", 20e-6); b.add_resistor("RL", "out", "0", 10.0)
 fn = pulsim.make_pwm_switch_fn(100e3, 0.4, b.switch_index_of("S"), b.graph.num_switches)
-res = pulsim.simulate(b, 2e-3, 1e-7, switch_fn=fn)
+with warnings.catch_warnings():               # the cut warning is expected here: no clamp
+    warnings.simplefilter("ignore", UserWarning)
+    res = pulsim.simulate(b, 2e-3, 1e-7, switch_fn=fn)
 print(res.avg("v(dr)"))   # 3.2: 24.00000 (3.1: 14.40178); dsed: 24.00000
 ```
 
