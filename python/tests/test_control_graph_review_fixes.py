@@ -42,13 +42,23 @@ NAN = float("nan")
     (lambda: p.PIController(Kp=1.0, Ki=0.0, output_min=0.0,
                             output_max=1.0), ("setpoint", "measured", "dt"),
      [dict(setpoint=0.0, measured=0.0, dt=1e-6),     # error +0.0
-      dict(setpoint=-0.0, measured=0.0, dt=1e-6),    # error -0.0
-      dict(setpoint=NAN, measured=0.0, dt=1e-6)]),
+      dict(setpoint=-0.0, measured=0.0, dt=1e-6)]),  # error -0.0
 ])
 def test_kernel_clamp_is_pythons_for_nan_and_signed_zero(make, names, seq):
     py = _python(make(), seq)
     kr = _kernel(make(), names, seq)
     assert _bits(kr) == _bits(py), (kr, py)
+
+
+def test_a_nan_into_a_pi_is_refused_by_kernel_and_python_alike():
+    """Wave 64a-6: a NaN setpoint made the PI integrator NaN and both clamps read it
+    as the upper bound (a silently wrong duty); both refuse it now."""
+    seq = [dict(setpoint=0.0, measured=0.0, dt=1e-6), dict(setpoint=NAN, measured=0.0, dt=1e-6)]
+    make = lambda: p.PIController(Kp=1.0, Ki=0.0, output_min=0.0, output_max=1.0)  # noqa: E731
+    with pytest.raises(p.NonFiniteControlError):
+        _python(make(), seq)
+    with pytest.raises(p.NonFiniteControlError):
+        _kernel(make(), ("setpoint", "measured", "dt"), seq)
 
 
 @pytest.mark.parametrize("block", [
