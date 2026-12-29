@@ -12,13 +12,14 @@ kz = kv = 1 run:
 3. step / reject / edge counts are within 5 % (at least 2) of the base.
 
 Nominals are declared on every cell (nu_v = 100 kv on nodes, nu_i = 10 kv/kz
-on state branches) and, in this phase, stored only: the control test pins
-that a run with them is bit-identical to one without. The cells that fail
+on state branches). pwl reads them in Newton's step test (5.2), trbdf2 /
+esdirk43 in the local-error floor (3.1, T1); dsed stores them only: the
+control test pins what a run with them equals. The cells that fail
 today fail exactly as ``MEASURED`` pins them (kind, and the number measured
-on the 2026-12-28 build within a band): a crash or a new failure fails the
+on the 2026-12-29 build within a band): a crash or a new failure fails the
 test; a cell that no longer fails passes. Each later phase of the change flips its
-own (phase 3: the trbdf2 count spread and the uV loss shift; phase 4: the
-1e6 bridge refusals; phase 6/7: the 10 MV pwl warning).
+own (phase 3: the rest of the trbdf2 count spread and dsed's; phase 4: the
+1e6 bridge refusals).
 """
 from __future__ import annotations
 
@@ -206,44 +207,35 @@ def grade(circuit, engine, kz, kv):
 # only): the failing cells and what they read. A cell not listed passes.
 # N5 (2026-12-29): the fixed engine's nominal step test (5.2) cured the pwl
 # buck_l1 cells at kv = 1e4 (P_D +5.61e-4 / +3.40e-4 at kz = 1e-3 / 1).
+# N7 (2026-12-29): trbdf2 / esdirk43 read the nominals in the local-error floor
+# (3.1, T1): 62 -> 42 failing cells, re-measured on that build. The halfwave's
+# step counts (1081 .. 2647 against 2045) are within 5 % on every cell but one
+# reject count; the readings that moved 1e-5 .. 1e-3 are inside the band except
+# the buck at kz 1e6 / kv 1e-6. New, and pinned as measured: a few rejects where
+# the base has none (thermal_rc and buck at kv = 1e-6: 4 .. 8 against 0), the
+# tests of the engine that are still absolute (T3 .. T8, N12) seeing the level.
 MEASURED: "dict[tuple, str]" = {
     # decided at round-off: 0 rejects unperturbed, 52 on 15 of 61 fuzz seeds (tools/fuzzplug.py)
     ('thermal_rc', 'trbdf2', 1e+06, 1e4): 'rejects 52 vs 0 at an ulp perturbation (round-off)',
-    ('halfwave', 'trbdf2', 0.001, 1e-06): 'steps 1326 vs 2045; rejects 128 vs 112',
-    ('halfwave', 'trbdf2', 0.001, 1): 'steps 2332 vs 2045; rejects 174 vs 112',
-    ('halfwave', 'trbdf2', 0.001, 10000): 'steps 2647 vs 2045; rejects 188 vs 112',
-    ('halfwave', 'trbdf2', 1, 1e-06): 'steps 1091 vs 2045; rejects 94 vs 112',
-    ('halfwave', 'trbdf2', 1, 10000): 'steps 2539 vs 2045; rejects 178 vs 112',
-    ('halfwave', 'trbdf2', 1e+06, 1e-06): 'steps 1081 vs 2045; rejects 46 vs 112',
-    ('halfwave', 'trbdf2', 1e+06, 1): 'steps 1875 vs 2045; rejects 93 vs 112',
-    ('halfwave', 'trbdf2', 1e+06, 10000): 'rejects 122 vs 112',
-    ('halfwave', 'esdirk43', 0.001, 1e-06): 'rejects 32 vs 62',
-    ('halfwave', 'esdirk43', 0.001, 1): 'steps 1315 vs 1164; rejects 131 vs 62',
-    ('halfwave', 'esdirk43', 0.001, 10000): 'steps 1387 vs 1164; rejects 140 vs 62',
-    ('halfwave', 'esdirk43', 1, 1e-06): 'P_D2 +5.66e-06 rel; steps 1084 vs 1164; rejects 20 vs 62',
-    ('halfwave', 'esdirk43', 1, 10000): 'steps 1356 vs 1164; rejects 130 vs 62',
-    ('halfwave', 'esdirk43', 1e+06, 1e-06): 'iL_rms -1.06e-06 rel; P_D2 +6.15e-06 rel; steps 1083 vs 1164; rejects 20 vs 62',
-    ('halfwave', 'esdirk43', 1e+06, 1): 'rejects 42 vs 62',
-    ('halfwave', 'esdirk43', 1e+06, 10000): 'rejects 53 vs 62',
+    ('halfwave', 'trbdf2', 0.001, 1): 'rejects 142 vs 112',
+    ('halfwave', 'esdirk43', 1e+06, 1e-06): 'P_D2 -2.77e-06 rel',
     ('halfwave', 'dsed', 0.001, 1e-06): 'steps 10422 vs 11312',
     ('halfwave', 'dsed', 1, 1e-06): 'steps 10062 vs 11312',
     ('halfwave', 'dsed', 1e+06, 1e-06): 'steps 10062 vs 11312',
     ('bridge', 'pwl', 1e+06, 1e-06): 'refused: SingularError: run_transient: the step ending at t ',
     ('bridge', 'pwl', 1e+06, 1): 'refused: SingularError: run_transient: the step ending at t ',
     ('bridge', 'pwl', 1e+06, 10000): 'refused: SingularError: run_transient: the step ending at t ',
-    ('bridge', 'trbdf2', 0.001, 1e-06): 'rejects 85 vs 94',
-    ('bridge', 'trbdf2', 0.001, 1): "rejects 73 vs 94; warns: simulate(engine='trbdf2'): the variable-step engine h",
-    ('bridge', 'trbdf2', 0.001, 10000): "rejects 72 vs 94; warns: simulate(engine='trbdf2'): the variable-step engine h",
-    ('bridge', 'trbdf2', 1, 1e-06): 'steps 1136 vs 1200',
-    ('bridge', 'trbdf2', 1, 10000): "rejects 83 vs 94; warns: simulate(engine='trbdf2'): the variable-step engine h",
+    ('bridge', 'trbdf2', 0.001, 1e-06): 'rejects 111 vs 84',
+    ('bridge', 'trbdf2', 0.001, 1): "rejects 73 vs 84; warns: simulate(engine='trbdf2'): the variable-step engine h",
+    ('bridge', 'trbdf2', 0.001, 10000): "rejects 63 vs 84; warns: simulate(engine='trbdf2'): the variable-step engine h",
+    ('bridge', 'trbdf2', 1, 1e-06): 'rejects 103 vs 84',
+    ('bridge', 'trbdf2', 1, 10000): "rejects 63 vs 84; warns: simulate(engine='trbdf2'): the variable-step engine h",
     ('bridge', 'trbdf2', 1e+06, 1e-06): 'refused: SimulationAborted: run_transient_trbdf2: at t = 0 t',
     ('bridge', 'trbdf2', 1e+06, 1): 'refused: SimulationAborted: run_transient_trbdf2: at t = 0 t',
     ('bridge', 'trbdf2', 1e+06, 10000): 'refused: SimulationAborted: run_transient_trbdf2: at t = 0 t',
-    ('bridge', 'esdirk43', 0.001, 1e-06): 'steps 1022 vs 1082; rejects 7 vs 16',
     ('bridge', 'esdirk43', 0.001, 1): "warns: simulate(engine='trbdf2'): the variable-step engine h",
     ('bridge', 'esdirk43', 0.001, 10000): "warns: simulate(engine='trbdf2'): the variable-step engine h",
-    ('bridge', 'esdirk43', 1, 1e-06): 'steps 1022 vs 1082; rejects 7 vs 16',
-    ('bridge', 'esdirk43', 1, 10000): "warns: simulate(engine='trbdf2'): the variable-step engine h",
+    ('bridge', 'esdirk43', 1, 10000): "rejects 17 vs 14; warns: simulate(engine='trbdf2'): the variable-step engine h",
     ('bridge', 'esdirk43', 1e+06, 1e-06): 'refused: SimulationAborted: run_transient_trbdf2: at t = 0 t',
     ('bridge', 'esdirk43', 1e+06, 1): 'refused: SimulationAborted: run_transient_trbdf2: at t = 0 t',
     ('bridge', 'esdirk43', 1e+06, 10000): 'refused: SimulationAborted: run_transient_trbdf2: at t = 0 t',
@@ -254,19 +246,16 @@ MEASURED: "dict[tuple, str]" = {
     ('bridge', 'dsed', 1e+06, 1): 'refused: UnsupportedError: dsed at t = 4.456483993e-05 s: th',
     ('bridge', 'dsed', 1e+06, 10000): 'refused: UnsupportedError: dsed at t = 4.456483993e-05 s: th',
     ('buck_l1', 'pwl', 1e+06, 1e-06): 'vo -4.90e-04 rel; iL_rms -4.83e-04 rel; P_D -4.17e-04 rel',
-    ('buck_l1', 'trbdf2', 0.001, 1e-06): 'rejects 0 vs 7',
-    ('buck_l1', 'trbdf2', 0.001, 10000): 'rejects 10 vs 7',
-    ('buck_l1', 'trbdf2', 1, 1e-06): 'P_D -7.00e-06 rel; rejects 0 vs 7',
-    ('buck_l1', 'trbdf2', 1e+06, 1e-06): 'vo -1.48e-05 rel; iL_rms -1.44e-05 rel; P_D -2.02e-05 rel; steps 1295 vs 1134; rejects 367 vs 7',
-    ('buck_l1', 'trbdf2', 1e+06, 1): 'P_D -8.01e-06 rel; rejects 0 vs 7',
-    ('buck_l1', 'trbdf2', 1e+06, 10000): 'rejects 3 vs 7',
-    ('buck_l1', 'esdirk43', 0.001, 1e-06): 'rejects 0 vs 6',
-    ('buck_l1', 'esdirk43', 0.001, 1): 'rejects 17 vs 6',
-    ('buck_l1', 'esdirk43', 0.001, 10000): 'rejects 22 vs 6',
-    ('buck_l1', 'esdirk43', 1, 1e-06): 'P_D -3.52e-06 rel; rejects 0 vs 6',
-    ('buck_l1', 'esdirk43', 1, 10000): 'rejects 20 vs 6',
-    ('buck_l1', 'esdirk43', 1e+06, 1e-06): 'vo -1.10e-03 rel; iL_rms -1.08e-03 rel; P_D -9.10e-04 rel; rejects 0 vs 6',
-    ('buck_l1', 'esdirk43', 1e+06, 1): 'P_D -3.56e-06 rel; rejects 0 vs 6',
+    ('buck_l1', 'trbdf2', 1e+06, 1e-06): 'steps 1418 vs 1120; rejects 691 vs 6',
+    ('buck_l1', 'esdirk43', 1, 1e-06): 'rejects 8 vs 0',
+    ('buck_l1', 'esdirk43', 1e+06, 1e-06): 'vo -6.04e-04 rel; iL_rms -5.77e-04 rel; P_D -5.33e-04 rel; steps 1167 vs 1106; rejects 157 vs 0',
+    ('buck_l1', 'esdirk43', 1e+06, 1): 'rejects 8 vs 0',
+    ('thermal_rc', 'trbdf2', 0.001, 1e-06): 'rejects 7 vs 0',
+    ('thermal_rc', 'trbdf2', 1, 1e-06): 'rejects 7 vs 0',
+    ('thermal_rc', 'trbdf2', 1e+06, 1e-06): 'rejects 7 vs 0',
+    ('thermal_rc', 'esdirk43', 0.001, 1e-06): 'rejects 4 vs 0',
+    ('thermal_rc', 'esdirk43', 1, 1e-06): 'rejects 4 vs 0',
+    ('thermal_rc', 'esdirk43', 1e+06, 1e-06): 'rejects 4 vs 0',
     ('thermal_rc', 'dsed', 0.001, 1e-06): 'steps 441 vs 2668',
     ('thermal_rc', 'dsed', 1, 1e-06): 'steps 442 vs 2668',
     ('thermal_rc', 'dsed', 1e+06, 1e-06): 'steps 441 vs 2668',
@@ -361,18 +350,29 @@ def test_failure_kind_check_catches_a_crash_and_a_moved_drift():
 @pytest.mark.parametrize("circuit,engine",
                          [(c, e) for c in CIRCUITS for e in _engines(c) if e != "pwl"])
 def test_declared_nominals_change_no_number(circuit, engine):
-    """The undeclared-path control: on the engines that do not read nominals
-    yet, declaring them changes nothing, so every time and state of a run is
-    bit-identical to the same run without them (at the battery's extreme
-    level and at the base). The fixed engine reads them in its Newton step
-    test (5.2): test_newton_nominal_scaling.py."""
+    """The undeclared-path control. dsed does not read nominals yet: declaring
+    them changes nothing. trbdf2 / esdirk43 read them in the local-error floor
+    (3.1, atol * nu): a nominal of 1 on every unknown is the scalar atol, so
+    every time and state of a run is bit-identical to the same run without
+    them (at the battery's extreme level and at the base). The fixed engine
+    reads them in its Newton step test (5.2): test_newton_nominal_scaling.py."""
+    def declared(kz, kv):
+        if engine == "dsed":
+            return run_cell(circuit, engine, kz, kv)
+        b, t_end, _, _ = CIRCUITS[circuit](kz, kv)
+        for name in b.state_var_names():
+            b.set_nominal(("v" if name.startswith("V(") else "i") + name[name.index("("):], 1.0)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            return (p.simulate(b, t_end, **ENGINES[engine]),)
+
     for kz, kv in ((1.0, 1.0), (1e6, 1e-6)):
         try:
             *_, a = run_cell(circuit, engine, kz, kv, nominals=False)
         except Exception as exc:   # a refused cell must refuse the same way declared
             with pytest.raises(type(exc)):
-                run_cell(circuit, engine, kz, kv)
+                declared(kz, kv)
             continue
-        *_, d = run_cell(circuit, engine, kz, kv)
+        *_, d = declared(kz, kv)
         assert np.array_equal(np.asarray(a.times), np.asarray(d.times))
         assert np.array_equal(np.asarray(a.states), np.asarray(d.states))

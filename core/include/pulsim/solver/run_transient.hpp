@@ -990,6 +990,13 @@ inline SimulationResult run_transient(
             const std::size_t n_kinds = std::size_t{1} + *std::ranges::max_element(newton_ws.dx_kind);
             newton_ws.dx_kind_now.assign(n_kinds, Real{0});
             newton_ws.dx_kind_peak.assign(n_kinds, Real{0});
+            // the weak conductance of each row, 1e-6 * rho / nu (tasks 4.2): the island test
+            newton_ws.dx_weak_g = Vector::Constant(static_cast<Index>(state_size), Real{1e-6});
+            if (opts.nominal.rho.size() == state_size) {
+                for (Size k = 0; k < state_size; ++k) {
+                    newton_ws.dx_weak_g[static_cast<Index>(k)] *= opts.nominal.rho[k] / opts.nominal.nu[k];
+                }
+            }
         }
     }();
     const sparse::Matrix* sens_J_lin = nullptr;   // the last Newton solve's J_lin
@@ -10451,11 +10458,18 @@ inline SimulationResult run_transient(
         }
         if (worst == kInvalidIndex) return;
         const auto info = pwl::describe_row(graph, pool, worst);
-        const std::string who = info.kind == pwl::RowKind::NodeVoltage
+        std::string who = info.kind == pwl::RowKind::NodeVoltage
             ? std::format("v({})", graph.node(worst).name)
             : info.kind == pwl::RowKind::SourceCurrent || info.kind == pwl::RowKind::InductorCurrent
                 ? std::format("i({})", std::string{graph.branch_name(info.index)})
                 : info.label;
+        if (info.kind == pwl::RowKind::OutOfRange) {   // a branch-form switch's current
+            for (Index b = 0; b < graph.num_branches(); ++b) {
+                if (pool.branch_var_id_for_switch(b, graph) != worst) continue;
+                who = std::format("i({})", std::string{graph.branch_name(b)});
+                break;
+            }
+        }
         const auto uw = static_cast<std::size_t>(worst);
         const std::string u = opts.nominal.unit.size() == state_size && !opts.nominal.unit[uw].empty()
             ? std::format(" {}", opts.nominal.unit[uw]) : std::string{};

@@ -1,17 +1,25 @@
-"""A weakly held island stalls the fixed engine's Newton even with nominals declared
-(add-variable-nominal-and-units 5.2 leftover; the cure is structural: set the island's common
-mode from its summed KCL, step/weak_group_cm.hpp, built on another line for trbdf2).
+"""A weakly held island no longer stalls the fixed engine's Newton when nominals are declared
+(add-variable-nominal-and-units 5.2 / 4.2: pwl::newton_nominal_island_dx_ok).
 
 The circuit is example 22's input stage cut to the stall: a floating 311 V / 60 Hz source into
 a PWL diode bridge (1e-9 S off), 0.1 Ohm + 5 mH, a Shockley boost diode and a level-1 MOSFET
 at 20 kHz / 10 %, onto 470 uF || 2 kOhm at 400 V. In DCM every bridge diode, the boost diode
-and the MOSFET are off: {rp, x, sw} is held only by off devices (~1e-9 S) and its common
-mode is resolved to the rows' round-off over that hold. Measured 2026-12-29 (macOS arm64),
-20 ms at dt 0.5 us, 400 declared on every node of the island and the bus:
-2433 of 72306 Newton solves (3.4 %) end at the 50-iteration budget (2851 / 3.97 % undeclared),
-184 accepted at round-off, in 0.55 s. Controls: a PWL boost diode (10 at budget), no bridge
-(0), or 1 MOhm from sw to ground (0 at budget, 0 round-off accepts) remove it: the island's
-hold, not the nominal, decides.
+and the MOSFET are off: {rp, x, sw} is held only by off devices (~3e-9 S).
+
+Mechanism (measured 2026-12-29, macOS arm64; .scratch/n7/svd.py is the Jacobian's replica):
+that Jacobian has two singular values at 5e-10 and 2.5e-9 S beside 2e4 (condition 3.7e13),
+whose vectors are the common modes of {n1, n2} and {rp, x, sw}. The island's rows sum
+10 S x 24 V terms that cancel to the hold's current, so a right side at the rows' round-off
+moves the island by eps * 960 A / 3e-9 S = 7e-5 V, uniformly (6e-10 V apart inside it; 4e-14 V
+on the bus): the engine's failing solves report ||dx|| 1.4e-6 .. 2.5e-4 V at rp / x, residual
+at the bus row's round-off. Declared 400 V makes the step test 4e-7 V: still below that, so
+2433 of 72306 solves (3.4 %) spent the 50-iteration budget (2851 undeclared), 184 accepted at
+round-off. The 1 MOhm tie resolves the common mode to 6e-8 V: 0 at the budget.
+
+The cure: with nominals declared, a step that fails only on node voltages passes when those
+nodes form an island (couplings above 1e-6 * rho / nu inside, at or below it to the rest),
+they moved together within the per-unknown test, and the hold's response to their common
+step is within 16 eps of what the island's rows sum.
 """
 from __future__ import annotations
 
@@ -22,8 +30,10 @@ import pytest
 
 import pulsim as p
 
+ISLAND = ("rp", "x", "sw", "n1", "n2")
 
-def _stage(tie=None):
+
+def _stage(tie=None, nominal=400.0):
     b = p.CircuitBuilder()
     b.add_sine_voltage_source("V1", "n1", "n2", 0.0, 311.0, 60.0, 0.0)
     for name, a, k in (("Da", "n1", "rp"), ("Db", "n2", "rp"), ("Dc", "gnd", "n1"),
@@ -38,8 +48,9 @@ def _stage(tie=None):
     b.add_resistor("R", "bus", "gnd", 2000.0)
     if tie is not None:
         b.add_resistor("Rtie", "sw", "gnd", tie)
-    for n in ("rp", "x", "sw", "n1", "n2", "bus"):
-        b.set_nominal(n, 400.0)
+    if nominal is not None:
+        for n in (*ISLAND, "bus"):
+            b.set_nominal(n, nominal)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         r = p.simulate(b, 20e-3, engine="pwl", dt=5e-7)
@@ -47,17 +58,37 @@ def _stage(tie=None):
     return float(np.mean(ips >= 50)), r
 
 
-def test_a_tied_island_does_not_stall():
+@pytest.fixture(scope="module")
+def tied():
+    return _stage(tie=1e6)
+
+
+def test_a_tied_island_does_not_stall(tied):
     """The control: 1 MOhm from the island to ground (the known-limitations workaround)."""
-    frac, r = _stage(tie=1e6)
+    frac, r = tied
     assert frac <= 1e-3          # measured 0 of 57642
     assert r.newton_roundoff_accepts <= 5   # measured 0
 
 
-@pytest.mark.xfail(strict=False, raises=AssertionError,
-                   reason="weak island common mode: needs the summed-KCL common-mode step "
-                   "(step/weak_group_cm.hpp), not in this tree")
-def test_a_weakly_held_island_does_not_stall_newton():
+def test_a_weakly_held_island_does_not_stall_newton(tied):
     frac, r = _stage()
-    assert frac <= 1e-3          # measured 0.034 (2433 of 72306 solves at the budget)
-    assert r.newton_roundoff_accepts <= 5   # measured 184
+    assert frac <= 1e-3          # measured 0.034 before the island test (2433 of 72306 solves)
+    assert r.newton_roundoff_accepts <= 5   # measured 184 before
+    assert r.newton.nominal_island_accepts > 0
+    # The bus is not on the island. Referee 1: the same circuit undeclared, whose solves run
+    # to the budget or to a round-off accept on the same equations.
+    _, r0 = _stage(nominal=None)
+    assert np.max(np.abs(r.v("bus") - r0.v("bus"))) <= 1e-6 * 400.0
+    # Referee 2: the tied control, a different circuit: the tie carries up to 400 V / 1 MOhm
+    # while the boost diode conducts, which moves the bus by 1.7e-6 of itself (measured
+    # 6.8e-4 V); ten times that is the bound. A common mode accepted a volt off would read
+    # the tie's whole current, 1e-4 of the load's, on the bus.
+    _, rt = tied
+    assert np.max(np.abs(r.v("bus") - rt.v("bus"))) <= 1e-5 * 400.0
+
+
+def test_nothing_declared_takes_no_island_step():
+    """The rule is the declared path's: undeclared, the count stays 0 (and the run is the
+    one it was, bit for bit: the readings gate)."""
+    _, r = _stage(nominal=None)
+    assert r.newton.nominal_island_accepts == 0

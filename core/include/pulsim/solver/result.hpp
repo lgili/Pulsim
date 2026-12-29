@@ -452,6 +452,9 @@ struct NewtonCounters {
     /// Requested-LM solves that spent their budget damped and that a plain Newton
     /// retake from the solve's start finished instead.
     std::uint64_t lm_plain_retakes  = 0;
+    /// pwl with declared nominals: step tests passed on a weak island's common mode (its step
+    /// at the round-off of the island's summed KCL; pwl::newton_nominal_island_dx_ok).
+    std::uint64_t nominal_island_accepts = 0;
     /// Iterations of each Newton call, in call order (saturates at 65535).
     std::vector<std::uint16_t> iterations_per_solve;
     /// pwl with declared nominals: non-empty when a nominal exceeded 10x the largest value its
