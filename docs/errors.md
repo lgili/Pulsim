@@ -57,7 +57,7 @@ These are public too, but do not derive from `PulsimError` (except
 | Class | Raised when | What to do |
 |---|---|---|
 | `pulsim.xdev.XdevError` (also a `PulsimError`) | `pulsim.xdev` refuses a law, a name or a model: a name that would reach generated C and is not `[A-Za-z][A-Za-z0-9_]*` or is a C keyword, a unit with other characters, a NaN default or bound | fix the named field |
-| `ControlGraphBuildError` | a control graph cannot be built: an algebraic loop, or a closed loop whose chain has continuous blocks and also ticks at a period | pass that chain as `step_observer=`; break the loop with a delay |
+| `ControlGraphBuildError` | a control graph cannot be built: an algebraic loop; a closed loop whose chain has continuous blocks and also ticks at a period; or two independent chains with continuous blocks in one run (two such `closed_loops=` entries, or one plus a `step_observer=`: "multiple independent Continuous control chains in one run are not supported") | break the loop with a delay; pass the ticking chain as `step_observer=`; merge the continuous chains into one `MixedDomainBlockChain` |
 | `pulsim.control.IntegratorLimitsError` | an `Integrator` with `output_min > output_max`, at its first `update()` (not at construction); a control graph refuses it when built | swap or fix the limits |
 | `pulsim.control.LookupTableError` | a `LookupTable1D` whose `xs` decrease somewhere, or whose `xs` and `ys` differ in length, at construction | sort the breakpoints |
 | `RetiredDeviceError` | a builder method whose device was retired (`add_nonlinear_diode`: its law sources power below the knee) | use the replacement the message names |
