@@ -204,6 +204,10 @@ struct PEDResult {
     std::size_t n_exact_steps = 0;   // closed-form LTI propagator
     std::size_t n_output_samples = 0;   // the output rule's samples (no step)
     std::size_t n_predicate_evals = 0;  // exact path (D10)
+    // the scan's dip-exit probe at a start past the threshold: runs, and runs that read
+    // the predicate back on its admissible side (where the scan then starts)
+    std::size_t n_start_probes = 0;
+    std::size_t n_start_probe_hits = 0;
     // 3.3 / D10: heap blocks the sample stores (times, states, both masks, the
     // left limits and their index) allocated after the run's reservation
     std::size_t n_alloc_steady = 0;
@@ -1903,12 +1907,19 @@ private:
                     ? gauge_pairs_clear_(*cert, ip, gside, t0, x0, a, g_a, b, g_b, s, result)
                     : certified(a, g_a, b, g_b);
             };
+            // Read at every step start for every diode predicate (band_start): t0's reads
+            // first, then t1's (each time's source vector is built once, not once per read),
+            // and an end point's bound from s0 / v0, which already hold its reads. Re-reading
+            // rebuilt the sine sources' vector ~5 times per predicate and step: a light-load
+            // diode bridge ran 1.45x the engine CPU of the head before band_start.
             const auto bound_at = [&](Real tau, const Vector& xx) {
                 if (s0 < Real{0}) {
-                    s0 = std::max(signal_scale_(*dio, t0, x0), signal_scale_(*dio, t1, x1));
-                    v0 = std::max(signal_abs_(*dio, t0, x0), signal_abs_(*dio, t1, x1));
+                    const Real sa = signal_scale_(*dio, t0, x0), va = signal_abs_(*dio, t0, x0);
+                    s0 = std::max(sa, signal_scale_(*dio, t1, x1));
+                    v0 = std::max(va, signal_abs_(*dio, t1, x1));
                 }
-                return signal_bound_(*dio, tau, xx, s0, v0);
+                const bool end = (tau == t0 && &xx == &x0) || (tau == t1 && &xx == &x1);
+                return signal_bound_(*dio, tau, xx, s0, v0, Real{0}, !end);
             };
             // The certificate above bounds a ring by twice its amplitude (2/|λ|²·|q z̈|), so a
             // ring whose peak stays just short of the threshold is never certified at any size
@@ -2028,9 +2039,11 @@ private:
             // starts ON at -2.1e-12 V (B = 1.1e-13 V, the OFF diodes' leakage) and conducts a
             // 1.28 ns ring half-wave inside the first 3.9 ns interval; its turn-off was lost
             // and D1 stayed ON at -0.10 A until the law check refused the run)
+            // (significant: !band_start, the same read |g(t0)| > B(t0) made above)
             if (dio && halve_budget != 256 && ga != Real{0}
                 && static_cast<Real>(s) * ga < Real{0} && ta0 == t0
-                && (just_fired || std::abs(ga) > bound_at(t0, x0))) {
+                && (just_fired || !band_start)) {
+                ++result.n_start_probes;
                 // A re-start past the threshold where this predicate just fired and the decision
                 // kept the mode (a graze: g dips ~1e-8 V under it for ~0.5 ps; the root is the
                 // dip's entry, g = -9.9e-13 here): g comes back to the admissible side within the
@@ -2047,6 +2060,7 @@ private:
                     ++result.n_predicate_evals;
                     const Real gj = p.value(tj, x_tmp_);
                     if (static_cast<Real>(s) * gj > bound_at(tj, x_tmp_)) {
+                        ++result.n_start_probe_hits;
                         ga = gj;
                         ta0 = tj;
                         break;
@@ -4528,8 +4542,11 @@ private:
     /// unit — × iscale/vscale for a diode read on its current (an ON branch
     /// diode: its signal is amperes; a volt band compared with it was off by
     /// vscale/iscale, session 21 debt a).
+    /// `read` = false: (t, x)'s own |v| and S are already in v0 and s0 (an end point of
+    /// the trajectory they were read on), the same bound without reading them again.
     [[nodiscard]] Real signal_bound_(const SchedulerDiode& d, Real t, const Vector& x,
-                                     Real s0, Real v0, Real band_v = Real{0}) const {
+                                     Real s0, Real v0, Real band_v = Real{0},
+                                     bool read = true) const {
         if constexpr (requires { system_.node_pair_voltage_terms();
                                  system_.exact_step_error();
                                  system_.node_pair_voltage_forced(d.from, d.to); }) {
@@ -4538,10 +4555,10 @@ private:
                 const Real gn = static_cast<Real>(system_.node_pair_voltage_terms()) * u;
                 const Real e = system_.exact_step_error();
                 const Real V = std::max(std::abs(d.V_f), std::abs(d.V_th));
-                const Real v = signal_abs_(d, t, x);
+                const Real v = read ? signal_abs_(d, t, x) : v0;
                 // a projection residue (1e-18 A of a cut inductor) collapses S with
                 // it: the floor is the same sum on the state before the projection
-                Real S = std::max(signal_scale_(d, t, x), s0);
+                Real S = read ? std::max(signal_scale_(d, t, x), s0) : s0;
                 if (scale_floor_x_) S = std::max(S, signal_scale_(d, t, *scale_floor_x_));
                 return gn * (S + V)
                        + e * (std::max({v, v0, system_.node_pair_voltage_forced(law_pair_(d).first,

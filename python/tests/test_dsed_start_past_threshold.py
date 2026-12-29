@@ -72,6 +72,8 @@ def test_the_first_ring_half_wave_after_a_start_past_the_threshold_is_found():
     assert abs(_first(r) - 1.282865528771665e-09) <= 1e-12, _first(r)
     assert int(list(r.event_types)[0]) == 2
     assert abs(_first(r) - _first(o)) <= 1e-12
+    # the cure is the start probe's: it ran and read D1 back on its admissible side
+    assert r.exact["n_start_probe_hits"] >= 1, r.exact["n_start_probe_hits"]
     # readings: the dt run's, rel 1e-6 (0.1 ms runs differ by 3e-7 on avg v(vo))
     for e in ("v(vo)-v(sg)", "i(Lo)"):
         a, b = r.avg(e, 1e-5, 2e-5), o.avg(e, 1e-5, 2e-5)

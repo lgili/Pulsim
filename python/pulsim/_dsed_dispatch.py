@@ -1310,8 +1310,9 @@ SETTLE_ROUND_CAP = 64
 # Relative threshold of the kernel's diode-law check (0 turns it off: tests that
 # isolate another refusal).
 DIODE_LAW_REL = 1e-3
-# The chatter guard's no-advance floor in seconds (< 0: two locator resolutions): a test knob.
-CHATTER_FLOOR = -1.0
+# The chatter guard's no-advance floor in seconds, a finite time > 0 (None: two locator
+# resolutions): a test knob; other values are refused (OptionsError, option 'chatter_floor').
+CHATTER_FLOOR = None
 # The output rule's sample budget per run (cut steps; output_rtol): past it the rule stops
 # cutting, with diagnostics['output_grid']['output_budget_t'] and one RuntimeWarning.
 OUTPUT_BUDGET = 2_000_000
