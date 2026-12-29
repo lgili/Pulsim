@@ -894,3 +894,292 @@ C++ code lives header-only under `core/include/pulsim/`. Includes you'll commonl
 #include "pulsim/sources/pwm_switch_fn.hpp"
 #include "pulsim/pwl/nonlinear_refresh_mosfet_level1.hpp"   // for combined refresh
 ```
+
+## All public names
+
+Every name in `pulsim.__all__` (3.2), with the first line of its docstring (`help(pulsim.<name>)` has the rest). Generated from the package; a dash marks a name with no docstring.
+
+| Name | Kind | Summary |
+|---|---|---|
+| `AcSweepResult` | class | Outcome of one frequency sweep. |
+| `AdaptiveResult` | class | Outcome of an adaptive-step transient simulation. |
+| `AdaptiveSolution` | class | Output of `DormandPrince5.solve` / |
+| `add_bldc` | function | Add a 3-phase BLDC motor. Same topology as PMSM but the |
+| `add_boost` | function | Add a boost power stage. |
+| `add_bridge_rectifier` | function | Add a four-diode full-wave bridge rectifier to the builder. |
+| `add_buck` | function | Add a synchronous-rectifier-style buck power stage. |
+| `add_c_block` | function | Attach a custom-code block to ``builder`` (Python step fn, PWL). |
+| `add_cauer_thermal_network` | function | Embed a Cauer RC ladder using direct (R, C) parameters. |
+| `add_dc_motor` | function | Add a DC motor to the builder. |
+| `add_external_device` | function | Add an external device from a library (``lib=``) or from source |
+| `add_flyback` | function | Add a flyback power stage. |
+| `add_foster_network` | function | Embed a Foster RC ladder into an existing CircuitBuilder. |
+| `add_hysteretic_inductor` | function | Add a Jiles-Atherton hysteretic inductor between two nodes, |
+| `add_induction_motor` | function | Add a 3-phase squirrel-cage induction motor. |
+| `add_pmsm` | function | Add a 3-phase PMSM. Each phase: R_s + L_s + back-EMF source |
+| `add_rc_snubber` | function | Add an R-in-series-with-C snubber across two nodes. |
+| `add_shared_heatsink` | function | Embed a COUPLED shared-heatsink thermal network into ``builder``. |
+| `add_three_phase_grid` | function | Add a balanced 3-phase sinusoidal voltage source. |
+| `add_three_phase_line_impedance` | function | Add per-phase line impedance (R in series with L) between two |
+| `add_three_phase_rl_load` | function | Add a 3-phase R-L load (Star or Delta connection). |
+| `add_three_phase_vsi` | function | Add the power stage of a 3-phase voltage source inverter: three |
+| `ai_guide` | function | Return the Pulsim usage guide for AI coding assistants (and people). |
+| `average_power_at_node` | function | Compute average power flowing into / through a node, given |
+| `BHLoopResult` | class | Output of `compute_bh_loop`. |
+| `bind_pi_to_duty_callable` | function | Like `bind_pi_to_switch` but returns the controller as a |
+| `bind_pi_to_switch` | function | Return a `ClosedLoop` that wires a PI controller's output |
+| `BLDC` | class | Brushless-DC motor — same structure as PMSM but trapezoidal |
+| `BlockSpec` | class | One block in a `MixedDomainBlockChain`. |
+| `BoostResult` | class | Output of `add_boost`. |
+| `BridgeRectifierResult` | class | Output of `add_bridge_rectifier`. Holds the branch IDs of |
+| `BuckResult` | class | Output of `add_buck`. Carries the deterministic device |
+| `Cancelled` | exception | Raised by long-running analyses when the user's |
+| `catalog` | function | Print the pulsim catalogue, optionally filtered by category. |
+| `CauerStage` | class | One stage of a Cauer (physical) thermal ladder. |
+| `CBLOCK_ABI` | constant | `str` |
+| `CBlockHandle` | class | Live handle for an added C block (returned by `add_c_block`). |
+| `CExport` | class | The generated C and its interface. |
+| `ChannelTable` | class | Tabulated MOSFET channel I_D(V_GS, V_DS) for add_power_mosfet(channel=): a rectilinear grid, V_DS from 0, … |
+| `ChargeLaw` | class | A nonlinear capacitor's charge law: junction C0/(1+v/V0)^m, a ChargeTable, or the SPICE VDMOS gate-drain … |
+| `ChargeTable` | class | Monotone charge law Q(v) for a nonlinear capacitor: knots (v, Q, C), cubic Hermite with C as exact … |
+| `Circuit` | class | Immutable circuit (add-immutable-circuit-ir). Built with `builder.build()`; a handle to shared, read-only … |
+| `CircuitBuilder` | class | High-level v2 circuit constructor. Hides the two-object Graph + DevicePool setup; users pass string node … |
+| `ClarkeTransform` | class | abc → αβ0 (amplitude-invariant convention: a balanced set of peak V gives \|αβ\| = V). |
+| `ClosedLoop` | class | Output of `bind_pi_to_switch` — packages the per-loop |
+| `CommutationEvent` | class | Sub-step commutation timing event (V2.2 + V3). |
+| `Comparator` | class | Schmitt trigger / hysteretic comparator. |
+| `compare` | function | Overlay `signal` from multiple `SimulationResult` instances. |
+| `compute_bh_loop` | function | Compute the B-H loop from an inductor's current history. |
+| `compute_dc_op` | function | Compute the DC operating point of a circuit. |
+| `compute_temperature` | function | Convolve P(t) with Z_th(t) to get ΔT_j(t), then add T_amb. |
+| `ConductionTable` | class | On-state voltage V_on(i, Tj) [V] on a rectilinear grid, read like pulsim.LossTable (multilinear, … |
+| `Continuous` | constant | `Rate` |
+| `ControlGraphBuildError` | exception | Inappropriate argument value (of correct type). |
+| `convection_coefficient` | function | Approximate convective heat-transfer coefficient h [W/(m²·K)]. |
+| `convection_resistance` | function | Sink-to-ambient convective resistance ``R_th = 1 / (h · area)`` [K/W]. |
+| `ConvergenceError` | exception | Unspecified run-time error. |
+| `core_loss` | function | Convenience: total core loss (W) for either a scalar (B_peak, |
+| `core_loss_jiles_atherton` | function | Convenience: pull the inductor current straight from a |
+| `core_material` | function | Look up a built-in material by name. Raises KeyError if not found. |
+| `CoreLossElements` | class | Result of `fit_core_loss_elements`. |
+| `CoreMaterial` | class | One ferrite / powder-core material. |
+| `DcMotor` | class | A DC motor instance. Holds parameters + a `Mechanical` block. |
+| `Decimate` | class | ``RecordOptions.when``: keep every n-th row (task 8.1); the same as |
+| `DelayBlock` | class | FIFO-buffer delay: outputs the input from `samples` updates ago. |
+| `device_fields` | function | The value fields of device kind ``kind`` (its YAML / ``components()`` |
+| `device_loss_summary` | function | Walk every resistor, inductor, ideal-switch and switched-diode |
+| `device_thermal_summary` | function | End-to-end ``per-device P(t) → T_j(t)`` glue. |
+| `DevicePath` | class | Which code stamps the Newton kinds (add-unified-device-interface): Legacy = the hand stamps (default), … |
+| `DevicePool` | class | Pulsim device parameter pool. Build via CircuitBuilder; access via builder.pool. |
+| `Differentiator` | class | Filtered backward-difference derivative. |
+| `DormandPrince5` | class | Embedded-pair Dormand-Prince 5(4) adaptive ODE integrator. |
+| `double_pulse_metrics` | function | The module docstring's measurements on any waveform set (Pulsim's or |
+| `double_pulse_test` | function | Run the clamped inductive double-pulse test on ``device``. |
+| `DoublePulseResult` | class | — |
+| `DutyRegister` | class | A duty a controller writes (`write(value, t)`) and a make_carrier_pwm_fn modulator reads. … |
+| `EfficiencyCalculator` | class | Static helpers to express converter efficiency η in the three |
+| `electrothermal_steady_state` | function | Self-consistent steady-state T_j with temperature-dependent loss. |
+| `engine_capabilities` | function | The kernel's device-kind capability table: {kind: {'class': solve class, … |
+| `EventRows` | class | Both limits of the whole state at every event a run reported |
+| `exact_route` | function | Classify every segment of the run ``simulate(builder, t_end, engine='exact', ...)`` as |
+| `example` | function | Print a runnable code snippet for `name`. |
+| `export_c` | function | Render ``chain`` (built against ``builder``) to C. |
+| `extract_phasor` | function | Single-frequency DFT — returns the complex Fourier |
+| `fast_block` | function | Decorator: turn a Python control function into a Numba-JIT |
+| `FastBlock` | class | A JIT-compiled callable returned by `fast_block`. |
+| `FirstOrderLowPass` | class | y_k = y_{k-1} + (dt / τ) · (x_k − y_{k-1}). |
+| `fit_core_loss_elements` | function | Fit the in-loop loss elements of a core segment to sine loss data. |
+| `fit_foster_from_zth` | function | Fit a Foster network to a measured / datasheet Z_th(t) curve. |
+| `fit_ja_from_bh_curve` | function | Least-squares fit of the five Jiles-Atherton parameters to a |
+| `FluxMapDQ` | class | Saturating, cross-coupled PMSM dq flux map as the gradient of ONE co-energy W'(i_d, i_q), a C2 bicubic … |
+| `FluxMRASObserver` | class | Model-Reference Adaptive System (MRAS) speed observer for the |
+| `FlybackResult` | class | Output of `add_flyback`. Holds the primary + secondary |
+| `FosterStage` | class | One Foster pole: a parallel R_th // C_th block. |
+| `Gain` | class | y = k · x. Stateless. |
+| `gain_margin_from_loop` | function | Gain margin in dB from loop gain L(jω). |
+| `get_include` | function | Directory to pass as ``-I`` when compiling an external device model. |
+| `Graph` | class | Pulsim topology graph. Build via CircuitBuilder; access via builder.graph. |
+| `GridKind` | class | What grid a result's rows sit on (add-probes-and-recorders D3). |
+| `GridWarning` | warning | An unweighted sample statistic over a non-uniform time grid. |
+| `HeatsinkDevice` | class | One device mounted on a shared heatsink. |
+| `HystereticInductor` | class | A hysteretic-core inductor: Jiles-Atherton INSIDE the Newton |
+| `IdealDiodeParams` | class | Parameters for the smooth-blend nonlinear IdealDiode model (Layer 4 V3). Used by … |
+| `igse_loss_density` | function | Improved Generalized Steinmetz Equation (iGSE) on an arbitrary |
+| `im_parameters_from_nameplate` | function | Convert datasheet info to an `InductionMotor` parameter |
+| `InductionMotor` | class | Three-phase squirrel-cage induction motor — dq stationary-frame |
+| `instantaneous_power_3phase` | function | Instantaneous three-phase active power: P(t) = Σ v·i. |
+| `Integrator` | class | y_k = clamp(y_{k-1} + gain · dt · x_k, output_min, output_max). |
+| `InternalError` | exception | Unspecified run-time error. |
+| `InverseClarkeTransform` | class | αβ0 → abc (inverse of `ClarkeTransform`). |
+| `InverseParkTransform` | class | dq → αβ with rotor angle θ (inverse of `ParkTransform`). |
+| `JilesAthertonModel` | class | Stateful J-A integrator. Feed ``update(H_new, dt)`` once per |
+| `JilesAthertonParams` | class | Five Jiles-Atherton parameters. |
+| `KpiCheckResult` | class | Outcome of one metric check. |
+| `KpiGate` | class | Define spec gates over a set of named metrics. |
+| `KpiReport` | class | Aggregate result over all metrics in a KpiGate.check() call. |
+| `KpiValue` | class | A KPI and its gradient. Unpacks as ``value, grad``; ``grad`` is |
+| `Limiter` | class | Hard clamp: y = clamp(x, min, max). Stateless. |
+| `list_core_materials` | function | Names of all built-in materials. |
+| `list_reference_materials` | function | Names of materials with pre-fitted Jiles-Atherton parameter |
+| `list_topologies` | function | Print the ready-to-run examples in `examples/scripts/`. |
+| `LiveScope` | class | Live-updating oscilloscope GUI for a running v2 simulation. |
+| `LiveStream` | class | Thread-safe streaming output for a running simulation. |
+| `load_baseline` | function | Load a baseline KPI dict from a JSON file. |
+| `load_yaml_file` | function | Parse a YAML circuit description from disk. Returns LoadedCircuit(builder, options); errors and warnings … |
+| `load_yaml_string` | function | Parse a YAML circuit description from an in-memory string. Returns LoadedCircuit(builder, options). Warns … |
+| `LoadedCircuit` | class | Result of `load_yaml_*`: a populated `CircuitBuilder` (`.builder`) + the `simulation:` block (`.options`). |
+| `LookupTable1D` | class | Sorted x-array → linearly interpolated y. Used for |
+| `loop_gain` | function | Compute L(jω) = C(jω) · G(jω) where C is a PI controller. |
+| `LossAccumulator` | class | Accumulates conduction + switching loss over a simulation run. |
+| `LossTable` | class | Switching energy on a rectilinear ``(v, i, Tj)`` grid. |
+| `LossTable3D` | class | Switching energy E(v, i, Tj) [J] on a rectilinear grid, read like pulsim.LossTable: multilinear, linear … |
+| `make_bidirectional_observer` | function | Close the second half of the loop: temperature -> the matrix. |
+| `make_bldc_observer` | function | Build a `MotorObserverBundle` for a BLDC with trapezoidal |
+| `make_carrier_pwm_fn` | function | A SwitchSchedule: a sawtooth carrier of `period` (starting at `phase` seconds) compared with the … |
+| `make_combined_switch_fn` | function | Compose multiple switch_fn callbacks into a single SwitchSchedule whose mask is the bitwise OR of all … |
+| `make_constant_switch_fn` | function | A SwitchSchedule that returns `mask` at every time (no edges). Evaluated in C++: simulate() uses it for … |
+| `make_dc_motor_observer` | function | Build a `MotorObserverBundle` for a DC motor. |
+| `make_dead_time_pwm_pair_fn` | function | Build a SwitchSchedule driving a complementary HS/LS half-bridge pair at `frequency` with `duty` and … |
+| `make_edge_list_fn` | function | A SwitchSchedule from explicit gate edges (t, switch_idx, on): the bit takes `on` at t and holds it until … |
+| `make_electrothermal_heatsink_observer` | function | Closed-loop electro-thermal observer for the transient path. |
+| `make_fuse_switch_fn` | function | Return a ``(switch_fn, step_observer)`` pair for a thermal fuse. |
+| `make_heatsink_observer` | function | ``(step_observer, b_extra_fn)`` injecting each device's power into |
+| `make_hysteretic_inductor_observer` | function | REMOVED — the hysteretic inductor is solved inside the Newton |
+| `make_induction_motor_observer` | function | Build a (step_observer, b_extra_fn) pair for an induction motor. |
+| `make_phase_control_fn` | function | Firing schedule of a p-pulse line-commutated converter (p = len(switch_indices)): gate k is ON for `width` … |
+| `make_phase_shift_full_bridge_fn` | function | Build a SwitchSchedule driving a phase-shift full-bridge: two HS/LS half-bridge legs at 50 %% duty each, … |
+| `make_pmsm_observer` | function | Build a `MotorObserverBundle` for a PMSM with sinusoidal |
+| `make_pwm_switch_fn` | function | Build a SwitchSchedule that toggles `switch_idx` ON during the first `duty · T` fraction of each period (T … |
+| `make_spwm_pair_fn` | function | Build a SwitchSchedule driving a HS/LS half-bridge with naturally-sampled SPWM: instantaneous duty = 0.5 + … |
+| `make_thermal_observer` | function | Return a ``(step_observer, b_extra_fn)`` pair that drives the |
+| `make_three_phase_spwm_fn` | function | Build a SwitchSchedule driving a 3-phase 2-level VSI with SPWM: common carrier, sine modulation references … |
+| `make_thyristor_switch_fn` | function | Return a ``(switch_fn, step_observer)`` pair that models a |
+| `MathBlock` | class | Generic 1- or 2-input math op selected by string. |
+| `Mechanical` | class | Rotational mechanical model: J · dω/dt = T_em − T_load − B · ω. |
+| `MixedDomainBlockChain` | class | Topologically-evaluated list of mixed-domain blocks. |
+| `MnaSweepResult` | class | Outcome of an impulse-FFT frequency sweep. |
+| `monte_carlo` | function | Run a Monte Carlo simulation over random parameter draws. |
+| `monte_carlo_path_aware` | function | Path-aware Monte Carlo (v1.4.0). |
+| `MotorObserverBundle` | class | Bundles a motor's ``(step_observer, b_extra_fn)`` pair together |
+| `MovingAverageFilter` | class | First-order exponential moving average — `y_k = α·y_{k-1} + (1-α)·x_k`. |
+| `NameNotFoundError` | exception | Raised by `SimulationResult.v` / `.i` / `.power` and the |
+| `NativeLiveStream` | class | Live data stream backed by a C++ lock-free ring buffer. |
+| `NativeMultiMaskPwm` | class | Native multi-mask PWM (K-mask schedule cycling through phase boundaries). For 3-level inverters (P→O→N … |
+| `NativePwm2Switch` | class | Native 2-switch complementary PWM for DSED. Pass directly as `switch_fn=` to … |
+| `NetlistError` | exception | Inappropriate argument value (of correct type). |
+| `NewtonRoundoffBudgetExceeded` | exception | Unspecified run-time error. |
+| `OpAmp` | class | Saturating ideal op-amp — y = clamp(gain · (in_pos − in_neg), rails). |
+| `option_capabilities` | function | The option x engine table: ``{keyword: {engine: honoured}}``. |
+| `OptionsError` | exception | Inappropriate argument value (of correct type). |
+| `Parameter` | class | A named parameter (`builder.param(name, value, unit)`). Pass it to any `add_*` in place of a number: the … |
+| `ParkTransform` | class | αβ → dq with rotor angle θ. |
+| `parse_block_chain` | function | Build a chain from a parsed YAML dict. |
+| `parse_spice_netlist` | function | Parse a SPICE netlist string into a list of `SpiceElement`s |
+| `parse_spice_value` | function | Parse a SPICE value (with engineering suffix) into a float. |
+| `Period` | class | ``Recorder(keep='times', times=Period(T, offset))``: one row every |
+| `periodic_steady_state_supported` | function | ``(True, "")`` when `periodic_steady_state` can solve this |
+| `PeriodicShootingResult` | class | Output of `run_periodic_shooting`. |
+| `phase_margin_from_loop` | function | Phase margin in degrees from loop gain L(jω). |
+| `PIController` | class | Discrete-time proportional + integral controller. |
+| `PIDController` | class | Discrete-time PI + filtered D. |
+| `PLL` | class | Single-phase / αβ-frame PLL. |
+| `plot_bode` | function | Render a Bode plot. `compare_analytical(freqs) → complex` |
+| `plot_currents` | function | Plot inductor or source branch currents. |
+| `plot_nyquist` | function | Render a Nyquist plot from any object with ``H`` (complex |
+| `PMSM` | class | 3-phase permanent-magnet synchronous motor. |
+| `predict_overshoot` | function | Predict the LC-tank overshoot voltage: |
+| `predict_zth_curve` | function | Predict ``Z_th(t)`` from a list of FosterStage. |
+| `PreflightFinding` | class | One topology issue the preflight pass found, and what it did about it. |
+| `PreflightIssue` | class | — |
+| `PreflightOptions` | class | Knobs for the preflight pass. |
+| `PreflightReport` | class | What the topology preflight found, and which reference ties it inserted. Empty when the circuit was … |
+| `Probes` | class | ``RecordOptions.what``: keep only these probe columns (probe names, as |
+| `PseudoTransientConfig` | class | Knobs for the ``"settle"`` strategy — running a transient until |
+| `PulsimError` | exception | Common base class for all non-exit exceptions. |
+| `PwlStateSpaceCache` | class | PWL state-space cache. Pre-factors the MNA matrix for every reachable switch combination + dt. |
+| `PwmGenerator` | class | Naturally-sampled PWM modulator — outputs 0/1 based on whether |
+| `PythonBlock` | class | A control-graph block that runs Python: ``fn(**inputs)`` (or |
+| `RadauIIA3` | class | Implicit Radau IIA(3) — 2-stage, order 3, L-stable. |
+| `Rate` | class | Sample rate of a group of control-graph blocks. |
+| `RateLimiter` | class | Limit how fast a signal can change. |
+| `recommend_snubber` | function | Size an RC snubber for a given hard-switched topology. |
+| `Recorder` | class | What one recorder evaluates and keeps. |
+| `Recording` | class | One recorder's output: named arrays. |
+| `RecordOptions` | class | What the run's result table holds (add-probes-and-recorders 7.5), |
+| `reference_material` | function | Look up a pre-tuned J-A parameter set by material name. |
+| `ResolutionWarning` | warning | A fixed-step (`pwl`) run whose `dt` does not resolve the circuit: |
+| `RetiredDeviceError` | exception | Raised by a builder method whose device was retired because it |
+| `run_ac_sweep` | function | Sweep frequency and build an AC frequency response. |
+| `run_mna_sweep` | function | Fast frequency sweep via impulse response + FFT. |
+| `run_periodic_shooting` | function | Deprecated: use ``periodic_steady_state(builder, period=T, |
+| `run_transient` | function | Run a fixed-dt transient simulation. switch_fn(t) → SwitchStateMask; b_extra_fn(t) → Vector adds to … |
+| `run_transient_adaptive` | function | Adaptive-step transient driver. |
+| `runaway_margin` | function | Is the loss-temperature loop stable? |
+| `RunOptions` | class | Run options of sim::Simulation: one field per simulate() keyword the kernel reads. None = not set (the … |
+| `RunStats` | class | Engine-independent run counters; zero where an engine does not report one. `engine` names the engine that … |
+| `SampleHold` | class | Zero-order hold sampled at a fixed period. |
+| `save_baseline` | function | Save a KPI dict to a JSON baseline file. |
+| `save_freq_response` | function | Save a frequency-response result (AcSweepResult / MnaSweepResult) |
+| `schematic` | module | Schematic rendering and auto-layout for Pulsim circuits. |
+| `scope` | function | One-line waveform plot. |
+| `scope_fft` | function | FFT of a node signal — magnitude vs frequency. |
+| `scope_grid` | function | Multi-panel waveform plot with per-panel configuration. |
+| `SensitivityResult` | class | ``dx/dp`` along an exact-path run. |
+| `sequence_components` | function | Symmetrical-components decomposition (Fortescue) at a single |
+| `SettleConfig` | class | Knobs for the ``"settle"`` strategy — running a transient until |
+| `shared_heatsink_steady_state` | function | Steady-state junction temperatures for N devices on ONE heatsink. |
+| `SharedHeatsink` | class | Handle returned by `add_shared_heatsink`. |
+| `shockley_saturation_current_at` | function | Saturation current at temperature `T_kelvin`, given its value at `T_ref_kelvin` — SPICE's law. This is the … |
+| `shockley_voltage_for_current` | function | Closed-form inverse of the Shockley law: the forward voltage that carries `i` amps. Useful for sizing and … |
+| `Signal` | class | A trace on a non-uniform grid: ``ndarray`` with ``t``, ``avg()``, |
+| `SignalDemux` | class | Broadcasts one input to N outputs. |
+| `SignalMux` | class | Selects one of N inputs based on `selector` (integer index). |
+| `simulate` | function | Build the cache and run a transient simulation. |
+| `Simulation` | class | ``Simulation(circuit, options)``: one simulation, planned by the kernel. |
+| `SimulationAborted` | exception | Unspecified run-time error. |
+| `SimulationOptions` | class | Inputs to run_transient: time window + dt + Newton / event-iteration knobs. |
+| `SimulationResult` | class | Output of run_transient: parallel `times` and `states` arrays, plus event diagnostics. |
+| `SingularError` | exception | Unspecified run-time error. |
+| `SlidingModeObserver` | class | Sliding-mode rotor observer for a PMSM. |
+| `SnubberRecommendation` | class | Sized RC snubber + predicted operating-point metrics. |
+| `SolverOptions` | class | Advanced kernel options for `simulate`. |
+| `SourceStepConfig` | class | Knobs for the `source_step` strategy. |
+| `SourceTermWarning` | warning | A ``b_extra_fn`` declared ``interpolate_between_steps = True`` that a |
+| `SpaceVectorModulator` | class | Space-vector PWM (SVM) for a 3-leg VSI. |
+| `spice_to_builder` | function | Parse a SPICE netlist string OR file path and return a |
+| `SpiceElement` | class | One parsed SPICE element. `kind` is the first letter (R, C, |
+| `stability_margins` | function | Compute gain margin (GM, dB) and phase margin (PM, °) from a |
+| `StateMachine` | class | Mealy state machine — mode ∈ {"toggle", "level", "sr_latch"}. |
+| `steady_state_stats` | function | Time-weighted mean / RMS / min / max / ripple of a result trace. |
+| `steinmetz_loss_density` | function | Classic Steinmetz: P_v [W/m³] = K · f^α · B_peak^β. |
+| `Subtract` | class | y = a − b. Stateless. |
+| `suggest_nominals` | function | ``{"v(node)" \| "i(device)": (value, reason)}`` for ``builder``'s |
+| `Sum` | class | N-input weighted sum: y = Σ w_i · x_i. |
+| `sweep` | function | Iterate `simulate()` over a parameter grid. |
+| `sweep_path_aware` | function | Path-aware grid sweep over named component parameters (v1.4.0). |
+| `SweepResult` | class | Result of a parameter sweep or Monte Carlo run. |
+| `SwitchMaskRecorder` | class | Wrap a ``switch_fn`` to record the *actual* mask it returns at |
+| `SwitchSchedule` | class | A switch_fn that knows its own gate edges: returned by make_pwm_switch_fn, make_dead_time_pwm_pair_fn, … |
+| `SwitchStateMask` | class | Bit-vector identifying the on/off state of every switching branch. Construct with the total number of … |
+| `TempCoLoss` | class | A device's dissipation as a function of junction temperature. |
+| `TempCoResistance` | class | A resistance in the circuit that follows a junction temperature. |
+| `thermal_voltage` | function | Thermal voltage kT/q [V] at a junction temperature [K]. 25.85 mV at 300 K. NOTE, because it is the … |
+| `ThermalLimitMonitor` | class | Halts a simulation when junction temperature exceeds a limit. |
+| `ThreePhaseLegIndices` | class | Switch-index assignment for the 6 power devices of a 3-phase 2-level VSI. Caller must add the switches in … |
+| `ThreePhaseRLLoadResult` | class | Output of `add_three_phase_rl_load`. |
+| `ThreePhaseVsiResult` | class | Output of `add_three_phase_vsi`. |
+| `TIM_CATALOG` | constant | `dict` |
+| `tim_resistance` | function | Conductive resistance of a thermal-interface layer [K/W]. |
+| `time_average` | function | Time-weighted average of ``y(t)`` over ``[t_from, t_to]``. |
+| `time_rms` | function | Time-weighted RMS of ``y(t)`` over ``[t_from, t_to]``. |
+| `time_window` | function | Return the samples of ``y(t)`` inside ``[t_from, t_to]``. |
+| `TimeStats` | class | Time-weighted statistics of one waveform over one window. |
+| `tour` | function | Print a one-page walking tour of pulsim — read top to bottom. |
+| `TransferFunction` | class | Discrete-time transfer function in direct form II. |
+| `tune_pi_from_bode` | function | Auto-tune a PI controller from a measured plant Bode. |
+| `UnsupportedError` | exception | Inappropriate argument value (of correct type). |
+| `value_and_grad` | function | ``f(x) -> (value, gradient)`` for ``scipy.optimize.minimize(..., |
+| `voltage_unbalance_factor` | function | IEEE 1159 voltage unbalance factor: |
+| `wire_c_blocks_from_yaml` | function | Add one or more C blocks from a YAML / Python ``c_blocks`` spec. |
+| `wire_chain_from_yaml` | function | Wire a `CxxBlockChain` from a YAML or Python chain spec. |
+| `with_event_limits` | function | The result's trace with BOTH limits of every event (public |
