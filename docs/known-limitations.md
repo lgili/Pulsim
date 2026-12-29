@@ -1483,7 +1483,14 @@ error that creates energy: a wrong matrix that happens to dissipate (the 2026-12
 defect put -116 S as often as +116 S on the capacitor's row) passes it. On
 `psfb_full_bridge_zvs` the diode currents still miss KCL at the rectifier node by up to
 2.11e-3 A in 20 A (3.29e-3 A before wave 70): the recovered node voltages of modes with an
-inductor cut-set carry about 2e-8 of rounding, times the diodes' 1e3 S.
+inductor cut-set carry about 2e-8 of rounding, times the diodes' 1e3 S. Every reading of
+those two diodes' currents sits inside that residual. Against `trbdf2` at rtol 1e-9 (equal
+to rtol 1e-12 within 1e-7): D5 `i_peak` 19.89554 A for 19.89652 A (-4.9e-5; 19.89619 A
+before wave 70), D6 `i_peak` 20.33251 A for 20.33177 A (+3.7e-5, above the 20.33174 A peak
+of the inductor that feeds it; 20.33130 A before), D5 / D6 `i_avg` 8.17053 / 8.09103 A for
+8.17063 / 8.09113 A (-1.3e-5), `i_rms` -1.3e-5, `P_avg` -2.7e-5. The inductor current, the
+node voltages and the event times do not carry it (it is the difference of two node
+voltages 20 mV apart, times 1 kS, that does).
 
 `dsed` engine CPU against 3.1.0 (medians of 9 interleaved rounds, 2026-12-29, same events
 and rows in both): a snubbed boost 1.56x, a half-wave rectifier at 100 kHz 1.41x, a ZVS
@@ -1498,9 +1505,12 @@ grid and reads losses, averages and RMS values from the exact flow between rows 
 flyback, buck, synchronous buck and three-phase inverter references: device losses within
 7e-4 with `dt`, 6.6e-7 with `dt_out`). What is still off:
 
-- A probe that is a product of two readings (`"v(a)*i(b)"`) is exact between rows; any
-  other expression of several readings (`"v(a)*i(b)*i(b)"`, a quotient) keeps the row
-  reading and warns where it differs from the line between the rows by more than 1e-3.
+- Which probe expressions are exact between rows: one reading (`"i(L)"`), its RMS, a sum
+  or difference of readings with constant factors (`"v(a)-v(b)"`), and a product of two
+  readings with an optional leading sign (`"v(a)*i(b)"`, `"-v(a)*i(b)"`). Any other
+  expression of several readings (`"v(a)*i(b)*i(b)"`, `"(v(a)+v(b))*i(c)"`, a quotient)
+  is read from three points per row interval: off by up to 9e-6 on the references, and it
+  warns where it differs from the line between the rows by more than 1e-3.
 - `device_loss_summary` splits a collapsed transient by its own rule, so a switch's
   `P_avg` can differ from `res.avg("p(S)")` while the entries still add up to the source
   energy (synchronous buck, high-side switch: 2.86e-3 W in the summary, 4.31e-3 W from

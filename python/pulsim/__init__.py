@@ -2166,9 +2166,11 @@ def _warn_start_projection(res, builder, r0) -> None:
     if not r0.dW > IMPULSE_ENERGY_FRACTION * _largest_stored_energy(res, builder):
         return
     dev = r0.devices[0] if r0.devices else ""
+    # a node shared by two capacitors is labelled "Chi, Clo": each device once
+    names = list(dict.fromkeys(n for s in r0.states for n in str(s).split(", ")))
     _planning.emit("start_projection",
         f"simulate(engine='dsed'): the declared start state of "
-        f"{', '.join(repr(s) for s in r0.states)} is not a state of the start mode "
+        f"{', '.join(repr(s) for s in names)} is not a state of the start mode "
         f"(a mode faster than the engine resolves holds it: a capacitor across a "
         f"switch or diode that conducts at t = {r0.t:g}); it was discarded at the "
         f"start (moved by up to {r0.projection_gap:.6g}) and {r0.dW:.6g} J left the "

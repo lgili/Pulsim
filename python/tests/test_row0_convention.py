@@ -195,6 +195,24 @@ def test_start_discharge_is_counted_from_t0(eng):
     assert dict(zip(q.devices, q.charges))["SH"] == pytest.approx(1.6e-7, rel=1e-3)
     assert dict(zip(q.energy_devices, q.energies))["SH"] == pytest.approx(3.2e-5, rel=1e-3)
     assert len(said) == 1 and "'Chi" in said[0] and "'SH'" in said[0], said
+    # each discarded state once, by its device ("'Chi', 'Chi, Clo'" before)
+    assert said[0].count("Chi") == 1 and said[0].count("'Clo'") == 1, said
+
+
+def test_start_warning_names_the_capacitor_of_a_structural_mode():
+    """A capacitor declared at 10 V across a switch that is ON at t = 0 (1 nF, 1e6 S:
+    faster than the engine resolves): the warning names 'C', not the state index
+    ('x0' before, on a mode without a capacitor loop)."""
+    b = p.CircuitBuilder()
+    b.add_capacitor("C", "a", "gnd", 1e-9, 10.0)
+    b.add_switch("S", "a", "gnd", 1e6, 1e-9)
+    b.add_resistor("R", "a", "gnd", 1e3)
+    with warnings.catch_warnings(record=True) as seen:
+        warnings.simplefilter("always")
+        r = p.simulate(b, 1e-6, engine="dsed", switch_fn=_fn(b, ["S"]))
+    said = [str(x.message) for x in seen if "declared start state" in str(x.message)]
+    assert len(said) == 1 and "'C'" in said[0] and "'x0'" not in said[0], said
+    assert list(r.reinit_records[0].states) == ["C"]
 
 
 def test_consistent_start_says_nothing_on_dsed():

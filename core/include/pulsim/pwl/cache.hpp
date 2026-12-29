@@ -1858,6 +1858,10 @@ public:
                 -llt.solve(DenseMatrix(B.middleRows(n_cap, n_ind)));
         }
 
+        // the states by their devices, as the general reduction names them (a start
+        // record of a structural mode said 'x0')
+        std::vector<std::string> labels;
+        for (const Index r : state_rows) labels.push_back(record_label_(r));
         return ContinuousLTI{
             std::move(A),
             std::move(b_reduced),
@@ -1884,7 +1888,7 @@ public:
                 E.bottomRightCorner(n_ind, n_ind) = Lmat;
                 return E;
             }(),
-            {}, {},
+            {}, std::move(labels),
         };
     }
 

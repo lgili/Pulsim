@@ -94,6 +94,28 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   1.3e-8); on `psfb_full_bridge_zvs` ten diode readings move by up to 6e-5 (D5 average
   current 8.17007 -> 8.17053 A; `trbdf2` at rtol 1e-9: 8.17063 A) and its diode KCL
   residual drops from 3.29e-3 A to 2.11e-3 A.
+  The moved `dsed` readings (11 past the readings gate's 1e-6: ten on
+  `psfb_full_bridge_zvs`, one on `llc_half_bridge_zvs`, the start charge below) against
+  `trbdf2` at rtol 1e-9 (equal to rtol 1e-12 within 1e-7): the averages, RMS values and
+  conduction losses of D5 and D6 move TOWARD it (D6 `i_avg` 8.09061 -> 8.09103 A, witness
+  8.09113 A). **Two peak readings move AWAY from it, by 5e-5 relative:** D5 `i_peak`
+  19.89619 -> 19.89554 A (witness 19.89652 A; `dsed` with `dt=1e-9`: 19.89555 A) and D6
+  `i_peak` 20.33130 -> 20.33251 A (witness 20.33177 A: D6 now reads above the 20.33174 A
+  of the inductor it is fed from). Both sit inside the rectifier pair's current residual,
+  which this change reduced and did not remove: a diode's current is read as g_on times a
+  difference of recovered node voltages, and in a mode with an inductor cut-set those carry
+  about 2e-6 V of rounding (up to 2.11e-3 A at 1 kS; `docs/known-limitations.md`). `max
+  v(s2)` 98.0181 -> 98.0178 V has no witness (`trbdf2` reads 165.8 V at rtol 1e-9 and
+  170.9 V at 1e-11 there). Four more references are no longer bit-identical and stay below
+  the readings gate's threshold (differences of 1e-10 to 1e-8 relative):
+  `half_bridge_transformer_dc` (its event times equal to 1e-15 s), `inductor_chain_step`,
+  `motor_induction_locked_rotor`, `half_bridge_inverter_lc`. The refinement now runs on
+  every mode with algebraic unknowns, the rank-deficient ones included, so results move at
+  round-off level on circuits with inductor cut-sets.
+- `engine="dsed"`: the start warning names each discarded state once, by its device
+  (`'C'`; `'Chi', 'Clo'`). It said `'x0'` on a mode without a capacitor loop and
+  `'Chi', 'Chi, Clo'` on a half bridge; the start record's `states` of a mode without a
+  loop now hold the device names too.
 - `engine="dsed"`: a passive mode whose reduced state equation creates energy is refused
   by name (`UnsupportedError`, feature `extraction`: the mask, the state, the rate) instead
   of integrated: a capacitor or inductor with a positive diagonal (W A)_ii that no
