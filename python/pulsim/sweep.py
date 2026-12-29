@@ -323,7 +323,10 @@ def _run_circuit_points(points, grid, kpi_fn, *, parallel, backend,
     args_iter = [(points, kpi_fn, p, k) for p, k in zip(grid, kws)]
     if (n < 2 or (parallel and backend == "process")
             or any(kw.get(k) is not None for k in _PER_RUN_KWARGS)
-            or kw.get("progress") or kw.get("enable_nonlinear_refresh") is False):
+            or kw.get("progress") or kw.get("enable_nonlinear_refresh") is False
+            # point 0's recipe replay runs the raw kernel, which does not carry
+            # declared nominals (the fixed engine's Newton step test reads them)
+            or points.circuit.nominal_tables()[0]):
         return (*_run_jobs(args_iter, parallel=parallel, backend=backend,
                            n_workers=n_workers, verbose=verbose), stats)
 

@@ -50,6 +50,27 @@ def _run(b, **kw):
     return r, [str(w.message) for w in caught]
 
 
+def test_a_sweep_over_a_circuit_reads_the_declared_nominals():
+    """sweep() over a parametric Circuit replays point 0's recipe on the raw kernel and runs
+    the rest on its batch path, neither of which carries declared nominals (the reviewer of
+    N5 found them dropped there): a circuit with nominals keeps the per-point simulate()."""
+    b = _island()
+    rt = b.param("Rt2", 1e7, "Ohm")
+    b.add_resistor("Rt_b", "b", "gnd", rt)
+    for n in ISLAND:
+        b.set_nominal(n, 400.0)
+    c = b.build()
+    kw = dict(t_end=2e-3, dt=1e-6, engine="pwl")
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        sw = p.sweep(c, params={"Rt2": [1e7, 2e7]}, verbose=False,
+                     kpi_fn=lambda r, _: {"ro": float(r.newton_roundoff_accepts),
+                                          "i": float(r.rms("i(R1)"))}, **kw)
+        one = p.simulate(c.with_params(Rt2=2e7), **kw)
+    assert max(sw.kpis["ro"]) <= 5   # measured 0, 0; 262 and 259 when the nominals were dropped
+    assert sw.kpis["i"][-1] == one.rms("i(R1)")
+
+
 def _readings(r):
     return {"v_db": r.avg("v(d)") - r.avg("v(b)"), "i_rms": r.rms("i(R1)"),
             "v_e": r.avg("v(e)")}
