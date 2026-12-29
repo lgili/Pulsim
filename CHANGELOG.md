@@ -17,6 +17,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   (`form='branch'`, `R_on=0`). `R < 0`, `C <= 0` and `L <= 0` run as given with ONE
   `UserWarning` per build naming the devices (a negative resistance is a legitimate model).
   The 114 references and the 78 GUI example conversions pass with no warning and no refusal.
+  Checked there too (two reviews of this round), each a `NetlistError` naming the device and
+  the parameter unless said otherwise: an initial condition that is NaN or inf (`c0=`,
+  `i0=`, `set_initial` on a capacitor, an inductor or a voltage source); a transformer's
+  `L_p`, `L_s` or `k` that is no finite number, and `|k| > 1` (it ran silently on `pwl` and
+  `trbdf2`; the error names the device `'T1'` and `k`, not the winding `'T1.p'`). `|k|`
+  within 1e-12 above 1 is rounding and is read as +-1 without a word, in `add_transformer`
+  and `add_inductor_coupling` alike; `add_inductor_coupling` now takes the sign range of
+  `add_transformer`, `[-1, 1]` (a negative `k` is the second winding reversed; it refused
+  `k < 0` by convention only, with "reverse one winding" as the advice). A PWM voltage
+  source with `frequency <= 0` is refused (a flat 0 V before); its duty outside `[0, 1]`
+  follows the PWM factories: ONE `UserWarning` per build naming the device, and the source
+  is held at its high (duty > 1) or low (duty < 0) level, as it always was.
 - `simulate(engine='pwl', dt > t_end)` from t = 0 raises `OptionsError` (`option == "dt"`);
   it returned one row at t = 0. `trbdf2` / `dsed` read `dt` as a ceiling and still run, and
   a resume (or a later `t_start`) shorter than one step still returns its start row, the
@@ -24,14 +36,37 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `make_pwm_switch_fn` / `make_dead_time_pwm_pair_fn`: `frequency <= 0`, NaN or inf raises
   `OptionsError` (it built a flat-OFF schedule); a NaN duty raises; a duty outside [0, 1]
   warns once, stating what it is read as (0: held OFF, 1: held ON).
-- **A non-finite control value is refused where it is USED** (review of 64a-6): a switch
-  gate, a PWM duty, a controlled source, or a block on the way to one of them; the error
-  states the fact and what the channel drives (`NonFiniteControlError.drives`), with no guess
-  at the cause. A channel no circuit consumer reads (a monitoring quantity that is 0/0 at
-  t = 0) no longer stops the run: ONE `RuntimeWarning` (until the graph is reset) names the
-  channel and the first time, and the run is byte-identical to the loop without that
-  channel. A value a Python switch function reads (`bind_pi_to_duty_callable`'s duty,
-  `sink_value`) counts as used. A Python
+- **A non-finite control value is refused where it is USED** (review of 64a-6, two reviews
+  of this round): by a switch gate, a PWM duty, a controlled source, or a block's memory on
+  the way to one of them. The error states the fact and what the channel drives
+  (`NonFiniteControlError.drives`), with no guess at the cause.
+  - **NaN** is never a value (and `fmin` / comparisons swallow it): refused at the block
+    that produces it, when a consumer reads that channel or one downstream of it.
+  - **+-inf** is a value that a limiter, a saturation, a comparator or a min / max turns
+    into a correct finite one (`1/t` at t = 0 into `Limiter(0.05, 0.4)` is the duty 0.4, the
+    run byte-identical to the plain one): it is NOT refused on its way. It is refused where
+    it reaches a consumer still infinite, naming the block that produced it; and where it
+    would be KEPT: a block with memory (integrator, PI / PID, filter, differentiator,
+    delay, sample-and-hold, ...) on the way to a consumer whose stored state takes a
+    non-finite value is refused at that tick, naming the producer. (One tick of +inf into
+    `Integrator -> Limiter` left the state at inf for the rest of the run and the duty
+    pinned at 0.9, v(out) 24.8 V, without a word.) A block that clamps its own state and
+    stays finite goes on (`Integrator(max=0.9)`, `RateLimiter`).
+  - A kernel `PwmGenerator` block's duty / frequency input is a PWM duty like a registered
+    one: an inf duty held the switch ON silently, where Python's `pwm_on(inf)` refuses.
+  - **`g.get(name)`: where the read is made decides what it is.** Made while a Python
+    switch function runs, it decides a gate: the channel counts as used from then on and a
+    non-finite value raises there, naming the block (a NaN read as `g.get('gs') > 0.5` held
+    the switch OFF, v(out) 3.35 V for 10.5 V). Made from a step observer, after the run or
+    at top level it is monitoring: it never refuses and marks nothing, so logging a
+    0/0-at-start efficiency with `get()` runs byte-identical to not logging it.
+  - A channel no consumer reads (a monitoring quantity that is 0/0 at t = 0) does not stop
+    the run: ONE `RuntimeWarning` (until the graph is reset) names the channel and the
+    first time, and the run is byte-identical to the loop without that channel. A value a
+    Python switch function reads through `bind_pi_to_duty_callable`'s duty or `sink_value`
+    counts as used. When an infinity turns into NaN in a later block (`inf - inf`), the
+    refusal names the block that produced the infinity, not the later one.
+  A Python
   block's own refusal (a `PIController` subclass) carries the block and `t` (it read
   `t = nan`, block `''`); a callback returning `None` or a string raises a `ValueError` naming
   the callback and what it returned (an untyped pybind cast error before).
@@ -63,7 +98,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   end raises first, with the bounds as given; the warning is told once per calling line.
 - `res.integral("p(V)")` / `res.avg("p(V)")` of a voltage source left out the charge a
   re-initialisation puts through it in zero time, which `i(V)` and `v(a)*i(V)` include (10 V
-  onto 1 µF: −1.0e-4 J read for −2.0e-4 J).
+  onto 1 µF: −1.0e-4 J read for −2.0e-4 J). For a source that changes with time (sine,
+  pulse, PWM; grounded or not) the charge is taken at the source's value just AFTER the
+  instant, the convention of a DC source that is at its value from t = 0 on: a source
+  stepping 0 -> 10 V onto C delivers C·ΔV at 10 V. Before, a floating pulse stepping inside
+  the window lost the charge (−1.5e-5 J for −1.15e-4 J; the stored row at the step holds
+  the value before it) and a grounded pulse / PWM source across a capacitor raised
+  `UnsupportedError`, even with its edge at t = 0, where it is the DC source (1.2e-4 J).
+  `pwl` and `trbdf2`; `dsed` still refuses a capacitor loop closed by a time-varying source.
 - `steady_state_stats` kept its two-limit view alive while `res.avg` / `res.rms` built
   theirs (`boost_realistic_mosfet_v14`, 50 001 rows with 1.28 M restart sub-steps: peak RSS
   2415 -> 2099 MB; the readers' own passes over the sub-step rows remain, see

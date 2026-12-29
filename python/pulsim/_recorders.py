@@ -1850,22 +1850,32 @@ def _source_power_impulse(res, probe: str, a: float, b: float) -> float:
         return 0.0
     n1, n2 = next(x.terminals for x in builder.devices() if x.name == name)
     g1, g2 = (k < 0 for k in d["nodes"][:2])
+    if d.get("kind") != "voltage_source":
+        # a time-varying source (sine, pulse, PWM), grounded or not: each instant's charge at
+        # the source's own value just AFTER the instant, the convention of a DC source that
+        # is at its value from t = 0 on (a source stepping 0 -> 10 V onto C delivers C*dV at
+        # 10 V). The stored row at a step holds the value before it: read there, a floating
+        # pulse stepping inside the window lost the charge (-1.5e-5 J for -1.15e-4 J), and
+        # a grounded one was refused, even with its edge at t = 0. (A charge KCL does not
+        # decide, NaN, is left out: i(V) warns of it by name.)
+        row = builder.pool.branch_var_id_for_source(d["branch_id"], builder.graph)
+        e = 0.0
+        for r in res.reinit_records:
+            tr = float(r.t)
+            if not _in_window(tr, a, b):
+                continue
+            q = sum(float(c) for dev, c in zip(r.devices, list(getattr(r, "charges", None) or ()))
+                    if dev == name and np.isfinite(c))
+            if q:   # v(n1) - v(n2) = -b_extra[row], one ulp-scale step past the instant
+                after = tr + 1e-9 * max(abs(tr), abs(b - a), 1e-30)
+                e += -float(builder.compute_time_varying_b_extra(after)[row]) * q
+        return e
     if g1 or g2:
         v = f"(0-v({n2}))" if g1 else f"v({n1})"
         return _impulse_term(res, f"{v}*i({name})", a, b)
-    # off ground both nodes jump with the charge; the voltage across the source does not
+    # off ground both nodes jump with the charge; the voltage across a DC source does not
     dv = np.asarray(res.v(n1)) - np.asarray(res.v(n2))
-    if np.ptp(dv) <= 1e-9 * np.max(np.abs(dv)):
-        return float(dv[0]) * _impulse_term(res, f"i({name})", a, b)
-    # a time-varying source off ground: each instant's charge at the source's voltage there.
-    # shortcut: the voltage is read on the line of the stored rows, so a source that itself
-    # steps AT the instant reads the mean of its two sides; take its right limit when needed
-    # (a charge KCL does not decide, NaN, is left out: i(V) warns of it by name)
-    t = np.asarray(res.times, dtype=float)
-    return float(sum(np.interp(float(r.t), t, dv) * float(c)
-                     for r in res.reinit_records if _in_window(float(r.t), a, b)
-                     for dev, c in zip(r.devices, list(getattr(r, "charges", None) or ()))
-                     if dev == name and np.isfinite(c)))
+    return float(dv[0]) * _impulse_term(res, f"i({name})", a, b)
 
 
 def _warn_excluded_impulse(res, probe: str, field: str, e_read: float, a: float, b: float) -> None:

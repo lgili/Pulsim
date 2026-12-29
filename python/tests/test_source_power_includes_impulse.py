@@ -135,3 +135,51 @@ def test_a_pulse_or_pwm_source_reads_the_zero_time_charge(kind, rail):
     exact = energy("gnd", "dsed", {})
     assert exact < -1.0e-4   # the charge is in it: 1 uF to 10 V at 10 V is 1.0e-4 J alone
     assert energy(rail, "pwl", dict(dt=1e-6)) == pytest.approx(exact, rel=1e-2)
+
+
+# ---- review of the 64a-8 fix commits (H3): a source that steps inside the window ------------
+
+def _pulse_onto_c(kind, floating):
+    """P onto 1 uF || 1 kOhm; floating: P sits on a 5 V DC source (node m)."""
+    b = p.CircuitBuilder()
+    lo = "gnd"
+    if floating:
+        b.add_voltage_source("V1", "m", "gnd", 5.0)
+        lo = "m"
+    if kind == "pulse@0":
+        b.add_pulse_voltage_source("P", "a", lo, 0.0, 10.0, 0.0, 3e-4, 5e-4)
+    elif kind == "pwm@0":
+        b.add_pwm_voltage_source("P", "a", lo, 10.0, 0.0, 1e3, 0.5, 0.0)
+    else:   # the edge inside the window
+        b.add_pulse_voltage_source("P", "a", lo, 0.0, 10.0, 1e-4, 3e-4, 5e-4)
+    b.add_capacitor("C1", "a", "gnd", 1e-6, c0=0.0)
+    b.add_resistor("R1", "a", "gnd", 1e3)
+    return b
+
+
+# closed forms over [0, 2e-4] s, the source at its value just AFTER a step (a DC 10 V source
+# from t = 0 is the same circuit as a pulse whose edge is at 0): C dV at 10 V plus 10 V times
+# the resistor's current while the source is at 10 V
+_C, _R, _T1 = 1e-6, 1e3, 2e-4
+_E_SOURCE = {
+    ("pulse@0", False): 10 * _C * 10 + 100 / _R * _T1,
+    ("pwm@0", False): 10 * _C * 10 + 100 / _R * _T1,
+    ("pulse@1e-4", False): 10 * _C * 10 + 100 / _R * 1e-4,
+    ("pulse@0", True): 10 * _C * 15 + 10 * 15 / _R * _T1,
+    ("pwm@0", True): 10 * _C * 15 + 10 * 15 / _R * _T1,
+    # floating, the edge at 1e-4: before it P is at 0 V (no power); the edge moves C by 10 V
+    ("pulse@1e-4", True): 10 * _C * 10 + 10 * 15 / _R * 1e-4,
+}
+
+
+@pytest.mark.parametrize("engine, kw", [("pwl", dict(dt=1e-7)), ("trbdf2", {})], ids=["pwl", "trbdf2"])
+@pytest.mark.parametrize("kind, floating", sorted(_E_SOURCE))
+def test_a_stepping_source_delivers_its_charge_at_its_value_after_the_step(kind, floating, engine, kw):
+    """A floating pulse stepping inside the window read -1.5e-5 J for -1.15e-4 J (the rows at
+    the step hold the value before it), and a grounded pulse / PWM source across a capacitor
+    was refused, even with its edge at t = 0, where it is a DC source (1.2e-4 J)."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(_pulse_onto_c(kind, floating), _T1, engine=engine, **kw)
+        e = -float(r.integral("p(P)"))
+    assert e == pytest.approx(_E_SOURCE[(kind, floating)], rel=1e-3)

@@ -7199,8 +7199,12 @@ void init_module(py::module_& m) {
         .def_property_readonly("n_evals", &BlockChain::n_evals)
         .def_property_readonly("n_block_evals", &BlockChain::n_block_evals)
         .def("get_channel", [](BlockChain& self, const std::string& name) {
-            // a Python switch / gate function may act on what it reads here
-            self.note_read(self.find_slot(name));
+            // WHERE the read is made decides what it is: inside a Python switch function
+            // it decides a gate (used from now on; a non-finite value is refused here);
+            // from a step observer, after the run or at top level it is monitoring and
+            // never refuses nor marks the channel (a logger of a 0/0-at-start quantity
+            // stopped healthy runs)
+            if (pulsim_bindings_common::in_switch_fn > 0) return self.gate_read(name);
             return self.get_channel(name);
         }, py::arg("name"))
         .def("sink_value", [](BlockChain& self, const std::string& name) {

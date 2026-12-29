@@ -112,7 +112,7 @@ void check_device_values(const CircuitBuilder& self) {
     using pulsim::Real;
     using K = pulsim::pwl::DevicePool::StoredKind;
     const auto& pool = self.pool();
-    std::string odd;
+    std::string odd, held;
     for (Index bid = 0; bid < self.graph().num_branches(); ++bid) {
         K kind;
         const pulsim::pwl::DevicePool::ParamsVariant* v = nullptr;
@@ -142,13 +142,17 @@ void check_device_values(const CircuitBuilder& self) {
                     "device '{}': {} = {} is not a finite number.", name,
                     r ? std::string_view{"R"} : f.key(), r ? Real{1} / x : x));
             }
-            // the PWM source: the PWM factories' rule (it gave a flat 0 V without a word)
-            if (kind == K::PWMVoltageSource &&
-                ((f.name == "frequency" && !(x > Real{0})) ||
-                 (f.name == "duty" && (x < Real{0} || x > Real{1})))) {
+            // the PWM source: the PWM factories' rule (a frequency <= 0 gave a flat 0 V
+            // without a word; a duty outside [0, 1] is the source held at one level)
+            if (kind == K::PWMVoltageSource && f.name == "frequency" && !(x > Real{0})) {
                 throw pulsim::NetlistError(name, "", std::format(
-                    "device '{}': {} = {} is outside {}.", name, f.key(), x,
-                    f.name == "duty" ? "[0, 1]" : "the frequencies a PWM source can have (> 0 Hz)"));
+                    "device '{}': {} = {} is outside the frequencies a PWM source can have (> 0 Hz).",
+                    name, f.key(), x));
+            }
+            if (kind == K::PWMVoltageSource && f.name == "duty" && (x < Real{0} || x > Real{1})) {
+                held += std::format("{}device '{}': duty = {} is outside [0, 1]; it is read as {} (the "
+                                    "source is held at its {} level)", held.empty() ? "" : "; ", name, x,
+                                    x > Real{1} ? 1 : 0, x > Real{1} ? "high" : "low");
             }
             const bool cl = kind == K::Capacitor || kind == K::Inductor;
             if ((r && x < Real{0}) || (cl && x <= Real{0})) {
@@ -166,7 +170,12 @@ void check_device_values(const CircuitBuilder& self) {
             "= {} is not a finite number.", name, value));
     }
     for (const auto& c : pool.transformer_couplings()) {
-        const std::string name{self.name_of(c.primary_branch_id)};
+        // add_transformer("T1") names its windings 'T1.p' / 'T1.s': the device is 'T1'
+        std::string name{self.name_of(c.primary_branch_id)};
+        if (name.ends_with(".p") &&
+            self.name_of(c.secondary_branch_id) == name.substr(0, name.size() - 2) + ".s") {
+            name.resize(name.size() - 2);
+        }
         for (const auto& [key, x] : {std::pair{"L_p", c.params.L_p}, std::pair{"L_s", c.params.L_s},
                                      std::pair{"k", c.params.k}}) {
             if (!std::isfinite(x)) {
@@ -176,9 +185,12 @@ void check_device_values(const CircuitBuilder& self) {
         }
         if (std::abs(c.params.k) > Real{1}) {
             throw pulsim::NetlistError(name, "", std::format(
-                "device '{}': coupling k = {} is outside [-1, 1] (M = k*sqrt(L_p*L_s) would "
+                "device '{}': k = {} is outside [-1, 1] (M = k*sqrt(L_p*L_s) would "
                 "exceed the windings' own inductance).", name, c.params.k));
         }
+    }
+    if (!held.empty() && PyErr_WarnEx(PyExc_UserWarning, held.c_str(), 1) != 0) {
+        throw py::error_already_set();
     }
     if (!odd.empty()) {
         const std::string msg = "circuit: negative or zero element value(s): " + odd

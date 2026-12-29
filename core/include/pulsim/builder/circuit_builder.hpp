@@ -2650,11 +2650,17 @@ public:
     /// the coupling has no effect and the inductors behave
     /// as open circuits, matching the standalone inductor
     /// model.
+    /// |k| within 1e-12 above 1 is rounding (0.1 * 10, a square root of a ratio): read as +-1.
+    [[nodiscard]] static Real round_unit_coupling_(Real k) noexcept {
+        return std::abs(k) > Real{1} && std::abs(k) <= Real{1} + Real{1e-12} ? std::copysign(Real{1}, k) : k;
+    }
+
     CircuitBuilder& add_transformer(
         std::string_view name,
         std::string_view p_from, std::string_view p_to,
         std::string_view s_from, std::string_view s_to,
         Real L_p, Real L_s, Real k = Real{1}) {
+        k = round_unit_coupling_(k);   // beyond that it is refused where the run is built
         if (!(L_p > Real{0}) || !(L_s > Real{0})) {
             throw std::invalid_argument(std::format(
                 "add_transformer(\"{}\"): L_p and L_s must be > 0 (got "
@@ -3007,13 +3013,16 @@ public:
     /// must be plain (linear) inductors: the coupling lives in the
     /// linear assembly and a saturable inductor never reaches it —
     /// its Jacobian would be coupled and its history would not.
+    /// k in [-1, 1], the range of add_transformer (a negative k is the
+    /// second winding reversed; it was refused here only by convention).
     CircuitBuilder& add_inductor_coupling(
         std::string_view name_a, std::string_view name_b, Real k) {
-        if (!(k >= Real{0}) || !(k <= Real{1})) {
+        k = round_unit_coupling_(k);
+        if (!(k >= Real{-1}) || !(k <= Real{1})) {
             throw std::invalid_argument(std::format(
                 "add_inductor_coupling(\"{}\", \"{}\"): k must be in "
-                "[0, 1] (got {}); reverse one winding for a negative "
-                "coupling.", name_a, name_b, k));
+                "[-1, 1] (got {}); a negative k is the second winding "
+                "reversed.", name_a, name_b, k));
         }
         const Index a = branch_id_of(name_a);
         const Index b = branch_id_of(name_b);

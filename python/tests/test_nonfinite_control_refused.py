@@ -323,3 +323,110 @@ def test_a_channel_a_python_switch_function_reads_with_get_is_used(engine, kw):
     with pytest.raises(p.NonFiniteControlError, match=r"get\('gs'\)") as ei:
         _run(b, loop, engine, kw)
     assert ei.value.block == "cb" and ei.value.t == pytest.approx(T_BAD, abs=2 * T)
+
+
+# ---- review of the 64a-8 fix commits: WHERE a get() is made, memory, the PWM block ---------
+
+def _logged_loop(b, log):
+    """The duty loop with a monitoring channel 'eff' (0/0 at t = 0); a step observer that
+    logs it with g.get() when `log` is a list (a Python wrapper either way, so both runs
+    hand the engine the same kind of observer)."""
+    g = MixedDomainBlockChain(rate=Rate(T), label_time=True)
+    _duty_and_monitor(g)
+    obs = g.make_step_observer(b)
+    g._cxx_chain.set_output("duty", 0.5)
+    sw = g._cxx_chain.make_pwm_gate(b.graph.num_switches, [("duty", b.switch_index_of("Q"), T, 0.0)])
+
+    def observer(t, x):
+        obs(t, x)
+        if log is not None:
+            log.append(g.get("eff"))
+
+    return g, ClosedLoop(switch_fn=sw, step_observer=observer, duty_history=[], error_history=[], period=T)
+
+
+@pytest.mark.parametrize("engine, kw", ENGINES, ids=[e for e, _ in ENGINES])
+def test_logging_a_channel_with_get_from_a_step_observer_is_monitoring(engine, kw):
+    """H1: every get() marked its channel used for good, so a step observer logging a
+    0/0-at-start efficiency stopped a healthy run at 'eff' on all three engines. A get()
+    outside a switch function is monitoring: it never refuses and marks nothing."""
+    b, b0, log = _buck(), _buck(), []
+    g, loop = _logged_loop(b, log)
+    r = _run(b, loop, engine, kw)
+    assert _same_run(r, _run(b0, _logged_loop(b0, None)[1], engine, kw))
+    assert math.isnan(log[0]) and math.isfinite(log[-1])
+    assert math.isfinite(g.get("eff"))      # after the run, at top level: a plain read
+    with warnings.catch_warnings(record=True) as w:   # the one note is still told, once
+        warnings.simplefilter("always")
+        b2 = _buck()
+        p.simulate(b2, 2 * T_BAD, engine=engine, closed_loops=[_logged_loop(b2, [])[1]], **kw)
+    assert sum("channel 'eff'" in str(x.message) for x in w) == 1
+
+
+def _stateful(kind):
+    c = p.control
+    return {
+        "integrator": lambda g: g.add("m", c.Integrator(1.0), inputs=dict(x="channel:a", dt="dt"), output="i"),
+        "integrator_clamped": lambda g: g.add("m", c.Integrator(1.0, 0.0, 0.9),
+                                              inputs=dict(x="channel:a", dt="dt"), output="i"),
+        "low_pass": lambda g: g.add("m", c.FirstOrderLowPass(1e-4),
+                                    inputs=dict(input_value="channel:a", dt="dt"), output="i"),
+        "differentiator": lambda g: g.add("m", c.Differentiator(0.2), inputs=dict(x="channel:a", dt="dt"),
+                                          output="i"),
+        "sample_hold": lambda g: g.add("m", c.SampleHold(5 * T), inputs=dict(input_value="channel:a", t="time"),
+                                       output="i"),
+        "delay": lambda g: g.add("m", c.DelayBlock(3), inputs=dict(x="channel:a"), output="i"),
+        "rate_limiter": lambda g: g.add("m", c.RateLimiter(1e3, 1e3), inputs=dict(target="channel:a", dt="dt"),
+                                        output="i"),
+    }[kind]
+
+
+_STATEFUL = ["integrator", "integrator_clamped", "low_pass", "differentiator", "sample_hold", "delay",
+             "rate_limiter"]
+
+
+@pytest.mark.parametrize("kind", _STATEFUL)
+@pytest.mark.parametrize("bad", [math.inf, -math.inf], ids=["+inf", "-inf"])
+@pytest.mark.parametrize("engine, kw", ENGINES, ids=[e for e, _ in ENGINES])
+def test_one_tick_of_infinity_is_never_kept_in_a_blocks_memory(engine, kw, bad, kind):
+    """H2: memory is a consumer. One tick of +inf into Integrator -> Limiter -> duty left the
+    integrator's state at inf for the whole run and the limiter pinned the duty at 0.9
+    (v(out) 24.8 V) without a word. A block on the way to a consumer whose stored state
+    takes a non-finite value is refused, naming the producer; one that clamps its own state
+    and stays finite goes on."""
+    seen = {}
+
+    def build(g):
+        _src(lambda t: bad if abs(t - T_BAD) < 0.5 * T else 0.0)(g)   # one tick only
+        _stateful(kind)(g)
+        g.add("lim", p.control.Limiter(0.05, 0.9), inputs=dict(x="channel:i"), output="duty")
+        seen["g"] = g
+
+    b = _buck()
+    try:
+        _run(b, _graph_loop(b, build), engine, kw)
+    except p.NonFiniteControlError as e:
+        assert e.block == "src" and "stored state of block 'm'" in e.drives
+        assert e.t == pytest.approx(T_BAD, abs=2 * T)
+        assert kind != "integrator_clamped"       # it clamps its own state: never refused
+        return
+    assert kind != "integrator"                   # the reviewer's case: must be refused
+    assert math.isfinite(seen["g"].get("i"))      # nothing non-finite was left behind
+
+
+@pytest.mark.parametrize("bad", [math.inf, -math.inf, math.nan], ids=["+inf", "-inf", "nan"])
+@pytest.mark.parametrize("engine, kw", ENGINES, ids=[e for e, _ in ENGINES])
+def test_a_non_finite_duty_into_a_pwm_block_is_refused(engine, kw, bad):
+    """H2: an inf duty into a PwmGenerator block held the switch ON silently (the Python
+    pwm_on(inf) refuses): the block's duty is a PWM duty like a registered one."""
+    b = _buck()
+    g = MixedDomainBlockChain(rate=Rate(T), label_time=True)
+    _src(lambda t: 0.4 if t < T_BAD else bad)(g)
+    g.add("pwm", p.control.PwmGenerator(1 / T), inputs=dict(duty="channel:a", t="time"), output="gs",
+          rate=Rate(1e-6))
+    obs = g.make_step_observer(b)
+    loop = ClosedLoop(switch_fn=g.gate(b, {"gs": "Q"}), step_observer=obs, duty_history=[], error_history=[],
+                      period=T)
+    with pytest.raises(p.NonFiniteControlError) as ei:
+        _run(b, loop, engine, kw)
+    assert ei.value.block == "src" and ei.value.channel == "a"

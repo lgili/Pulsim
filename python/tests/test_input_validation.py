@@ -10,6 +10,7 @@ warning and no refusal (measured with the same rule before it landed).
 import math
 import warnings
 
+import numpy as np
 import pytest
 
 import pulsim as p
@@ -205,6 +206,8 @@ def test_a_coupling_outside_minus_one_to_one_is_refused(engine, kw, k, text):
 
 @pytest.mark.parametrize("k", [math.nan, math.inf, 1.5, -1.5])
 def test_coupling_two_inductors_by_name_refuses_the_same_values(k):
+    """The sign range of add_transformer: [-1, 1], a negative k the second winding reversed
+    (the by-name form refused k < 0 by convention only)."""
     b = p.CircuitBuilder()
     b.add_inductor("La", "a", "gnd", 1e-3)
     b.add_inductor("Lb", "b", "gnd", 1e-3)
@@ -219,21 +222,35 @@ def test_a_coupling_inside_the_band_builds_as_before(k):
         _xfmr(k).build()
 
 
-@pytest.mark.parametrize("f, d, text", [(0.0, 0.5, "frequency = 0"), (-1e4, 0.5, "frequency = -10000"),
-                                        (1e4, 1.5, r"duty = 1.5 is outside \[0, 1\]"),
-                                        (1e4, -0.5, r"duty = -0.5 is outside \[0, 1\]"),
-                                        (math.nan, 0.5, "frequency = nan"), (1e4, math.nan, "duty = nan")])
-def test_the_pwm_source_device_is_checked_like_the_pwm_factories(f, d, text):
-    """Review v3b.py: frequency <= 0 and a duty outside [0, 1] gave a flat 0 V without a word.
-    The device refuses both (the factories clamp a duty outside [0, 1] under a warning: a
-    switch held ON / OFF is a schedule; a source has no such reading)."""
+def _pwm_rc(f, d):
     b = p.CircuitBuilder()
     b.add_pwm_voltage_source("V", "a", "gnd", 10.0, 0.0, f, d)
     b.add_resistor("R", "a", "k", 10.0)
     b.add_capacitor("C", "k", "gnd", 1e-6)
+    return b
+
+
+@pytest.mark.parametrize("f, d, text", [(0.0, 0.5, "frequency = 0"), (-1e4, 0.5, "frequency = -10000"),
+                                        (math.nan, 0.5, "frequency = nan"), (1e4, math.nan, "duty = nan")])
+def test_the_pwm_source_device_is_checked_like_the_pwm_factories(f, d, text):
+    """Review v3b.py: frequency <= 0 gave a flat 0 V without a word: refused, like a value
+    that is no number."""
     with pytest.raises(p.NetlistError, match=text) as e:
-        b.build()
+        _pwm_rc(f, d).build()
     assert e.value.device == "V"
+
+
+@pytest.mark.parametrize("d, read, level, volts", [(1.5, 1, "high", 10.0), (-0.5, 0, "low", 0.0)])
+def test_a_pwm_source_duty_outside_zero_to_one_warns_and_is_held(d, read, level, volts):
+    """The factories' rule (second review): a duty outside [0, 1] is read as 0 or 1 under a
+    warning naming the device, not refused: the source is held at one level."""
+    with pytest.warns(UserWarning, match=rf"device 'V': duty = {d} is outside \[0, 1\]; it is read as {read} "
+                                         rf".*held at its {level} level"):
+        r = p.simulate(_pwm_rc(1e4, d), 5e-4, engine="pwl", dt=1e-6)
+    assert np.allclose(np.asarray(r.v("a")), volts)
+
+
+def test_a_pwm_source_inside_zero_to_one_builds_without_a_word():
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         for dd in (0.0, 0.4, 1.0):
@@ -241,3 +258,21 @@ def test_the_pwm_source_device_is_checked_like_the_pwm_factories(f, d, text):
             b2.add_pwm_voltage_source("V", "a", "gnd", 10.0, 0.0, 1e4, dd)
             b2.add_resistor("R", "a", "gnd", 10.0)
             b2.build()
+
+
+@pytest.mark.parametrize("sign", [1.0, -1.0])
+def test_a_coupling_one_rounding_error_above_one_is_one(sign):
+    """Second review: 1 + 2e-16 (0.1 * 10, a square root of a ratio) is rounding, read as +-1
+    in both builders; 1 + 1e-9 is a value and is refused, naming device 'T' and 'k'."""
+    k = sign * (1.0 + 4e-16)
+    r1 = p.simulate(_xfmr(k), 2e-4, engine="pwl", dt=1e-6)
+    r0 = p.simulate(_xfmr(sign), 2e-4, engine="pwl", dt=1e-6)
+    assert np.asarray(r1.states).tobytes() == np.asarray(r0.states).tobytes()
+    b = p.CircuitBuilder()
+    b.add_inductor("La", "a", "gnd", 1e-3)
+    b.add_inductor("Lb", "b", "gnd", 1e-3)
+    b.add_inductor_coupling("La", "Lb", k)
+    b.add_inductor_coupling("La", "Lb", -0.5 * sign)   # either sign, like add_transformer
+    with pytest.raises(p.NetlistError, match=r"device 'T': k = .* is outside \[-1, 1\]") as e:
+        p.simulate(_xfmr(sign * (1.0 + 1e-9)), 2e-4, engine="pwl", dt=1e-6)
+    assert e.value.device == "T"

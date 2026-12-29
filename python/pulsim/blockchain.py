@@ -1022,7 +1022,11 @@ class MixedDomainBlockChain:
 
     def get(self, channel: str, default: float = 0.0):
         """Read the latest value on a channel (``default`` before the
-        graph is compiled). Useful for debugging."""
+        graph is compiled). From a step observer, after the run or at top
+        level it is monitoring: it never refuses and may hand out a
+        non-finite value. Called while a Python switch function runs it
+        decides a gate: the channel counts as used from then on and a
+        non-finite value raises :class:`NonFiniteControlError`."""
         if self._cxx_chain is not None:
             return self._cxx_chain.get_channel(channel)
         return default
