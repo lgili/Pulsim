@@ -2470,6 +2470,12 @@ def device_loss_summary(
         kinds (sources, capacitors, ...) are skipped silently.
     """
     from ._recorders import refuse_decimated
+    if not hasattr(result, "times"):   # it was "'str' object has no attribute 'times'"
+        from .errors import options_error
+        raise options_error("result", (
+            "device_loss_summary(builder, result): result must be the result of a run "
+            f"of this builder (pulsim.simulate(...)); got {type(result).__name__} "
+            f"{result!r:.80}"))
     refuse_decimated(result, "device_loss_summary")
     # The window every statistic is taken over (the whole run by
     # default), checked against the run as simulated.

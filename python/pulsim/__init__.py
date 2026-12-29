@@ -2001,6 +2001,34 @@ class SolverOptions:
     Cross-check on the other engine instead (``engine='pwl'`` with an
     explicit ``dt`` after a TR-BDF2 abort); on the fixed engine a
     smaller ``dt`` is not the remedy (``docs/gotchas.md`` (e)).
+
+    Fields (``None`` = the engine's default; the engines that take each are
+    in the option table of ``docs/known-limitations.md``):
+
+    * ``enable_nonlinear_refresh``: stamp the Newton devices each step
+      (default: on when the circuit has any).
+    * ``enable_newton_line_search`` / ``enable_newton_lm``: damp the Newton
+      step by a line search / by Levenberg-Marquardt (default off).
+    * ``max_event_iterations``: bound of the diode event iteration (default
+      16); 0 disables it.
+    * ``discontinuity_restart`` (fixed engine): three SDIRK(2,2) steps after
+      every discontinuity, the gate sampled at the step start (default on;
+      off under ``mmc_arms``).
+    * ``enable_substep_state_correction`` (fixed engine): split a step at a
+      gate edge, source jump or diode crossing inside it (default: follows
+      ``discontinuity_restart``).
+    * ``split_snap`` (fixed engine): the event split's snap band, a fraction
+      of ``dt`` in [1e-12, 0.25] (default 1e-6).
+    * ``resolution_diagnostics`` (fixed engine): record ``res.resolution``
+      and warn once (``ResolutionWarning``) when ``dt`` does not resolve the
+      circuit.
+    * ``auto_regularize``: the topology preflight's repair of floating
+      nodes and loops (default True; False opts out).
+    * ``store_every``: store every m-th step (1 = every step); the run
+      still integrates at ``dt``.
+    * ``inductor_freeze_di_max`` / ``inductor_abs_clamp`` (fixed engine):
+      post-solve guards on an inductor's current step and magnitude
+      (default off; 0.0 is OFF as well).
     """
     # Newton / nonlinear refresh ------------------------------------
     enable_nonlinear_refresh: Optional[bool] = None
@@ -3263,6 +3291,10 @@ def simulate(
                    else _finalize(_ENGINES[plan.engine](plan), plan))
         except UnsupportedError as e:   # 'auto' took the exact engine, which refused by name
             res = _auto_exact_fallback(builder, plan, e)
+    except TypeError:   # a time given as text: named (no bytecode unless one is raised)
+        _planning.refuse_text_times(t_end=t_end, dt=dt, t_start=t_start, dt_init=dt_init,
+                                    dt_out=dt_out)
+        raise
     finally:
         _RUN_MESSAGES.reset(_tok)
     # _keep_messages inlined: a call frame per simulate() (overhead ratchet)
@@ -5643,9 +5675,10 @@ def _warn_right_limit_fallbacks(res) -> None:
     also counts located turn-offs solved through g_off, whose row IS stored
     (every diode half-wave rectifier has them): silent when every switch change
     has a row. store_every > 1 stores no event rows: there it warns on the counted
-    rows the kernel did not store (counters["right_limit_solved"] are the stored
-    ones: a half-wave rectifier with V_f = 0.7 and a plain RC charged by its source
-    at the start stay silent; the island below, 1 fallback and none stored, warns).
+    rows that need a word (counters["right_limit_solved"] are those that do not: the
+    stored ones, and a re-initialisation with no switch change, whose record holds the
+    jump: a half-wave rectifier with V_f = 0.7 and a plain RC charged by its source at
+    the start stay silent; the island below, 1 fallback and none stored, warns).
     An inner event (a source edge or corner inside a step) whose right limit
     failed keeps a NaN row in res.inner_events: named too (review 2026-12-18,
     a pulse edge beside a floating capacitor island, no switch in the circuit)."""

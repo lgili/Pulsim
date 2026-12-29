@@ -439,6 +439,15 @@ void init_module(py::module_& m) {
               // shortcut: reads the grid from t_start; a resume anchored elsewhere is not checked
               if (engine == "pwl" && dt && *dt > Real{0} && t_end > t_start) {
                   const Real d = *dt;
+                  // (a span inside the grid-point band is a resume standing on its end:
+                  // refused by name further on)
+                  if (t_end - t_start > Real{1e-6} * d &&
+                      d > (t_end - t_start) * (Real{1} + Real{1e-9})) {   // a 1-row result before
+                      throw sim::OptionsError("dt", std::format(
+                          "simulate(engine='pwl'): dt = {:.9g} s is longer than the run "
+                          "(t_end - t_start = {:.9g} s): no step fits. Give a dt of at most "
+                          "the run's length (dt is the fixed step).", d, t_end - t_start));
+                  }
                   const Real t_last = t_start + std::floor((t_end - t_start) / d + Real{1e-9}) * d;
                   if (t_end - t_last > Real{1e-6} * d) {
                       const std::string msg = std::format(

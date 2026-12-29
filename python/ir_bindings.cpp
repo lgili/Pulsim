@@ -102,6 +102,60 @@ py::list controls_to_py(std::span<const pulsim::ir::ControlDecl> cs) {
 // written: derivations clone, the graph's id cache was filled at
 // construction, the shared `SymbolicPlan` is mutex-guarded; each point's
 // builder and cache are its own.
+/// Device values checked where a circuit is built for a run (they were all accepted
+/// silently: R = 0 read i = inf, R = NaN a NaN result). A value that is no finite
+/// number, in any field of any device (but the ideal switch's g_on = inf), and R = 0
+/// are refused (NetlistError naming the device and the parameter); R < 0, C <= 0 and L <= 0 run (a negative
+/// resistance is a legitimate model) with ONE warning naming the devices.
+void check_device_values(const CircuitBuilder& self) {
+    using pulsim::Index;
+    using pulsim::Real;
+    using K = pulsim::pwl::DevicePool::StoredKind;
+    const auto& pool = self.pool();
+    std::string odd;
+    for (Index bid = 0; bid < self.graph().num_branches(); ++bid) {
+        K kind;
+        const pulsim::pwl::DevicePool::ParamsVariant* v = nullptr;
+        try {
+            kind = pool.kind_of(bid);
+            v = &pool.params_of(bid);
+        } catch (const std::exception&) {
+            continue;   // a branch the pool keeps no value record for
+        }
+        std::string name{self.name_of(bid)};
+        if (name.empty()) name = std::format("<unnamed branch {}>", bid);
+        for (const auto& f : pulsim::ir::fields_of(kind)) {
+            if (f.derived) continue;   // R = 1/G: judged on the stored member
+            const Real x = f.get(*v);
+            const bool r = kind == K::Resistor;   // stored as G = 1/R
+            if (r && std::isinf(x)) {
+                throw pulsim::NetlistError(name, "", std::format(
+                    "device '{}': R = 0 is no resistor (its current is not defined). Join the "
+                    "two nodes (use one node name), or use an ideal switch: "
+                    "add_switch(..., form='branch', R_on=0).", name));
+            }
+            // the ideal (branch) form of a switch / diode stores R_on = 0 as g_on = +inf
+            if (std::isinf(x) && x > Real{0} && f.name == "g_on") continue;
+            if (!std::isfinite(x)) {
+                throw pulsim::NetlistError(name, "", std::format(
+                    "device '{}': {} = {} is not a finite number.", name,
+                    r ? std::string_view{"R"} : f.key(), r ? Real{1} / x : x));
+            }
+            const bool cl = kind == K::Capacitor || kind == K::Inductor;
+            if ((r && x < Real{0}) || (cl && x <= Real{0})) {
+                odd += std::format("{}{} ({} = {:.6g})", odd.empty() ? "" : ", ", name,
+                                   r ? std::string_view{"R"} : f.name, r ? Real{1} / x : x);
+            }
+        }
+    }
+    if (!odd.empty()) {
+        const std::string msg = "circuit: negative or zero element value(s): " + odd
+            + ". The run goes on with them as given (a negative resistance is a legitimate "
+              "model; C <= 0 or L <= 0 is usually a mistake).";
+        if (PyErr_WarnEx(PyExc_UserWarning, msg.c_str(), 1) != 0) throw py::error_already_set();
+    }
+}
+
 using RowTable = Eigen::Matrix<pulsim::Real, Eigen::Dynamic, Eigen::Dynamic,
                                Eigen::RowMajor>;
 
@@ -571,7 +625,12 @@ void init_module(py::module_& m) {
     auto builder = py::reinterpret_borrow<py::class_<CircuitBuilder>>(
         m.attr("CircuitBuilder"));
     builder
-        .def("build", &CircuitBuilder::build,
+        .def("build", [](const CircuitBuilder& self) {
+                 // the one entry every engine's run passes (simulate() builds its run
+                 // circuit here, once per run): the values no run can use
+                 check_device_values(self);
+                 return self.build();
+             },
              "Immutable snapshot of this builder (a pulsim.Circuit). The "
              "builder can keep being edited; the circuit does not change.")
         .def("set_value", &CircuitBuilder::set_value,

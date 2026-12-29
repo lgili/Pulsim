@@ -1876,11 +1876,18 @@ void init_module(py::module_& m) {
                           "add_diode(\"{}\"): form='{}'; expected "
                           "'conductance' or 'branch'.", name, form));
                   }
-                  if (!g_on || !g_off || R_on) {
+                  if (R_on) {
                       throw py::value_error(std::format(
-                          "add_diode(\"{}\"): the conductance form takes g_on "
-                          "and g_off (R_on is the branch form's: "
-                          "form='branch').", name));
+                          "add_diode(\"{}\"): R_on is the branch form's argument "
+                          "(pass form='branch'); the conductance form takes g_on "
+                          "and g_off.", name));
+                  }
+                  if (!g_on || !g_off) {   // it blamed R_on, which was not passed
+                      throw py::value_error(std::format(
+                          "add_diode(\"{}\"): the conductance form takes g_on and "
+                          "g_off: {} missing (the on / off conductance in siemens), e.g. add_diode(\"D\", \"a\", \"k\", 1e3, 1e-9).", name,
+                          !g_on && !g_off ? "g_on and g_off are"
+                          : !g_on ? "g_on is" : "g_off is"));
                   }
                   return self.add_diode(name, anode, cathode, *g_on, *g_off,
                                         V_th, V_f);
@@ -1943,11 +1950,18 @@ void init_module(py::module_& m) {
                           "add_switch(\"{}\"): form='{}'; expected "
                           "'conductance' or 'branch'.", name, form));
                   }
-                  if (!g_on || !g_off || R_on) {
+                  if (R_on) {
                       throw py::value_error(std::format(
-                          "add_switch(\"{}\"): the conductance form takes g_on "
-                          "and g_off (R_on is the branch form's: "
-                          "form='branch').", name));
+                          "add_switch(\"{}\"): R_on is the branch form's argument "
+                          "(pass form='branch'); the conductance form takes g_on "
+                          "and g_off.", name));
+                  }
+                  if (!g_on || !g_off) {   // it blamed R_on, which was not passed
+                      throw py::value_error(std::format(
+                          "add_switch(\"{}\"): the conductance form takes g_on and "
+                          "g_off: {} missing (the on / off conductance in siemens), e.g. add_switch(\"S\", \"a\", \"b\", 1e3, 1e-9).", name,
+                          !g_on && !g_off ? "g_on and g_off are"
+                          : !g_on ? "g_on is" : "g_off is"));
                   }
                   return self.add_switch(name, n_pos, n_neg, *g_on, *g_off);
               },
@@ -2223,13 +2237,24 @@ void init_module(py::module_& m) {
               "the returned int is the post-node state-vector\n"
               "offset (`state_idx == num_nodes + branch_index_of(name)`).")
         .def("switch_index_of",
-              &builder::CircuitBuilder::switch_index_of,
+              [](const builder::CircuitBuilder& self, const std::string& name) {
+                  try {
+                      return self.switch_index_of(name);
+                  } catch (const std::out_of_range& e) {
+                      // typed, with the close names (it was a bare IndexError)
+                      const py::object err = py::module_::import("pulsim.errors")
+                          .attr("switch_not_found")(py::cast(&self, py::return_value_policy::reference), name, e.what());
+                      PyErr_SetObject(py::type::of(err).ptr(), err.ptr());
+                      throw py::error_already_set();
+                  }
+              },
               py::arg("name"),
               "Bit position of `name` in the SwitchStateMask\n"
               "produced by `switch_fn(t)`. Counts only switching\n"
               "branches (MOSFET / IGBT / binary diode / explicit\n"
               "add_switch) in builder-call order. Raises\n"
-              "out_of_range if `name` is a passive or source.")
+              "NameNotFoundError (a KeyError) if `name` is not\n"
+              "registered or is a passive or source.")
         .def("devices",
               &builder::CircuitBuilder::devices,
               "Ordered list of DeviceInfo records for every named\n"
@@ -4887,8 +4912,29 @@ void init_module(py::module_& m) {
               "closed loop): its edges are those of the duty held "
               "now, so shooting and sensitivities refuse it.");
 
+    // frequency <= 0 built a flat-OFF schedule and a duty outside [0, 1] a switch held
+    // ON / OFF, without a word.
+    static const auto check_pwm = [](const char* fn, Real frequency, Real duty) {
+        if (!(frequency > Real{0}) || !std::isfinite(frequency)) {
+            throw sim::OptionsError("frequency", std::format(
+                "{}: frequency = {} Hz; it must be a finite number > 0 (to hold a switch, "
+                "use make_constant_switch_fn).", fn, frequency));
+        }
+        if (std::isnan(duty)) {
+            throw sim::OptionsError("duty", std::format("{}: duty = nan; expected a number in [0, 1].", fn));
+        }
+        if (duty < Real{0} || duty > Real{1}) {
+            const std::string msg = std::format(
+                "{}: duty = {} is outside [0, 1]; it is read as {} (the switch is held {}).",
+                fn, duty, duty < Real{0} ? 0 : 1, duty < Real{0} ? "OFF" : "ON");
+            if (PyErr_WarnEx(PyExc_UserWarning, msg.c_str(), 1) != 0) throw py::error_already_set();
+        }
+    };
     m.def("make_pwm_switch_fn",
-        &sources::make_pwm_switch_fn,
+        [](Real frequency, Real duty, Size switch_idx, Size num_switches, Real phase) {
+            check_pwm("make_pwm_switch_fn", frequency, duty);
+            return sources::make_pwm_switch_fn(frequency, duty, switch_idx, num_switches, phase);
+        },
         py::arg("frequency"), py::arg("duty"),
         py::arg("switch_idx"), py::arg("num_switches"),
         py::arg("phase") = 0.0,
@@ -5004,7 +5050,13 @@ void init_module(py::module_& m) {
         "engine's default when no switch_fn is given.");
 
     m.def("make_dead_time_pwm_pair_fn",
-        &sources::make_dead_time_pwm_pair_fn,
+        [](Real frequency, Real duty, Size hs_switch_idx, Size ls_switch_idx,
+           Size num_switches, Real dead_time, Real phase) {
+            check_pwm("make_dead_time_pwm_pair_fn", frequency, duty);
+            return sources::make_dead_time_pwm_pair_fn(frequency, duty, hs_switch_idx,
+                                                       ls_switch_idx, num_switches,
+                                                       dead_time, phase);
+        },
         py::arg("frequency"), py::arg("duty"),
         py::arg("hs_switch_idx"), py::arg("ls_switch_idx"),
         py::arg("num_switches"), py::arg("dead_time"),
