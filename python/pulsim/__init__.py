@@ -56,6 +56,8 @@ from ._pulsim import (  # type: ignore[import-not-found]
     OptionsError,
     # An engine broke its own invariant (a pulsim bug; a RuntimeError).
     InternalError,
+    # A control value that is NaN / inf (a ValueError naming channel, block, t).
+    NonFiniteControlError,
     engine_capabilities,
     # add-compiled-control-graph: algebraic loop / two writers / unknown
     # block kind, raised when a control graph is built.
@@ -603,6 +605,7 @@ __all__ = [
     "NetlistError",
     "SingularError",
     "InternalError",
+    "NonFiniteControlError",
     "ControlGraphBuildError",
     "value_and_grad",
     "KpiValue",

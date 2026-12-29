@@ -1207,7 +1207,7 @@ public:
         ctx_.dt = dt;
         ctx_.x = x;
         ctx_.b_extra = &b_extra_map_;
-        for (Size i : order_) blocks_[i].step(ctx_);
+        for (Size i : order_) step_checked_(i);
         if (has_update_) {
             for (Size i : order_) {
                 if (blocks_[i].update) blocks_[i].update(ctx_);
@@ -1341,7 +1341,7 @@ public:
             ctx_.dt = dt;
             ctx_.x = &x;
             ctx_.b_extra = &b_extra_map_;
-            for (Size i : run) blocks_[i].step(ctx_);
+            for (Size i : run) step_checked_(i);
             for (Size i : run) {
                 if (blocks_[i].update) blocks_[i].update(ctx_);
             }
@@ -1624,6 +1624,26 @@ private:
         return Real{1e-9} * g.period;
     }
 
+    /// Block i's step, refusing the first value it writes that is no finite number
+    /// (NaN, +-inf), naming the channel, the block and t; a block refusing its own
+    /// state (a PI integrator) is named here.
+    void step_checked_(Size i) {
+        try {
+            blocks_[i].step(ctx_);
+        } catch (const events::NonFiniteControlError& e) {
+            if (!e.block.empty()) throw;
+            throw events::NonFiniteControlError(e.channel, blocks_[i].name, ctx_.t, e.value, e.detail);
+        }
+        for (const Index s : blocks_[i].writes) {
+            if (s < 0) continue;
+            const Real v = ctx_.sig[static_cast<Size>(s)];
+            if (!std::isfinite(v)) [[unlikely]] {
+                throw events::NonFiniteControlError(slot_names_[static_cast<Size>(s)], blocks_[i].name,
+                                                    ctx_.t, v, "output");
+            }
+        }
+    }
+
     void sync_duties() noexcept {
         for (auto& [s, reg] : duties_) reg.value = sink_value(s);
     }
@@ -1698,7 +1718,7 @@ private:
             const auto g = static_cast<Size>(blocks_[i].group);
             if (!due_[g]) continue;
             ctx_.dt = g == 0 ? dt0 : groups_[g].period;
-            blocks_[i].step(ctx_);
+            step_checked_(i);
             ++n;
         }
         if (has_update_) {

@@ -19,6 +19,8 @@ class                      bases
 ``Cancelled``              ``PulsimError``, ``RuntimeError``
 ``NameNotFoundError``      ``PulsimError``, ``KeyError``
 ``InternalError``          ``PulsimError``, ``RuntimeError`` (a pulsim bug)
+``NonFiniteControlError``  ``PulsimError``, ``ValueError`` (``.channel``, ``.block``,
+                           ``.t``, ``.value``, ``.detail``: a NaN / inf control value)
 =========================  ==================================================
 
 The kernel's classes are created by the extension (its exception
@@ -37,6 +39,7 @@ from ._pulsim import (  # type: ignore[import-not-found]
     InternalError,
     NetlistError,
     NewtonRoundoffBudgetExceeded,
+    NonFiniteControlError,
     OptionsError,
     PulsimError,
     SimulationAborted,
@@ -48,7 +51,7 @@ __all__ = [
     "PulsimError", "NetlistError", "OptionsError", "UnsupportedError",
     "ConvergenceError", "SimulationAborted", "SingularError",
     "NewtonRoundoffBudgetExceeded", "Cancelled", "NameNotFoundError",
-    "InternalError", "options_error", "netlist_error",
+    "InternalError", "NonFiniteControlError", "options_error", "netlist_error",
 ]
 
 

@@ -6,11 +6,48 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed (wave 64a-6, every engine): a NaN / inf control value stops the run
+
+- A control value that is no finite number used to be swallowed and the run completed
+  with a wrong answer: a callback or block returning NaN as a duty held the switch OFF
+  (buck Vout -> 0), +inf held it ON (23.976 V average), -inf OFF, and a NaN reference into a
+  PI left its integrator NaN while the clamp pinned the duty at its 0.95 limit (Vout
+  22.78 V, the recorded duty showing no NaN). Now the first such value raises
+  `pulsim.NonFiniteControlError` (a `ValueError` and `PulsimError`) with `.channel`,
+  `.block`, `.t`, `.value` and `.detail`, on `pwl`, `trbdf2` and `dsed`: every control-graph
+  block output (Python blocks, C blocks, lookup tables, kernel blocks) is checked as it is
+  written, a PI / PID integrator state at the tick it goes non-finite (a constant NaN
+  reference reaches no channel), and every PWM duty a modulator reads (`DutyRegister`,
+  `make_carrier_pwm_fn`, `DutyRegister.write`, `pulsim.control.pwm_on`,
+  `PIController.update`). Behaviour change: two tests relied on NaN meaning OFF
+  (`test_modulators.py::test_a_nan_duty_holds_the_switch_off`, and the `NAN` case of
+  `test_c_block_switch_outputs.py::test_a_duty_outside_zero_one_is_clamped`); they now
+  assert the refusal. To hold a switch off, give the duty 0. Finite runs are unchanged.
+
+### Fixed (wave 64a-6, fixed step `pwl`)
+
+- `engine='pwl'`: a capacitor loop with a resistor in series (S 10 mΩ + Rx 5 mΩ + D 1 mΩ
+  closing a charged bank at dt 10 µs) named S alone with `energies=[dW]` (0.248 J, as if
+  derived) and left Rx and D out (the loop charge reached neither). The charge is now carried
+  through series nodes: S, Rx and D are named with their charges and share dW by resistance,
+  0.15498 / 0.07749 / 0.015498 J (`dsed` 0.15693 / 0.078465 / 0.015693 J);
+  `device_loss_summary` gives a resistor so named `E_impulse_total`.
+- `engine='pwl'`: the off-grid warning no longer fires on a `t_end` built by summing `dt`
+  (2.5e-9·dt past the grid point at dt = 1/3e6, N = 12345: 10 of 217 on-grid cases warned):
+  the band is now the engine's own `split_snap·dt` (1e-6·dt). Products and typed decimals up
+  to N = 1e7 never warn; a sum warns exactly when the engine's last grid point misses `t_end`
+  by more than the band (past ~1e6 terms a sum drifts by 1e-5..1e-3·dt, and one short of a
+  point by more than 1e-9·dt loses the last step). `res.avg` / `res.rms` / `res.integral`
+  take a window end within 1e-6 of the last step past the last sample as that sample (it
+  read NaN).
+- `pulsim.with_event_limits(result, collapse=True)` says that it adds nothing on a `trbdf2`
+  or `dsed` result.
+
 ### Fixed (wave 64a-5, fixed step `pwl`)
 
 - `engine='pwl'`: a capacitor loop closed inside one step (a charged bank switched onto an
   uncharged one through S 10 mΩ and D 1 mΩ, dt 10 µs) now names every dissipating device of
-  the series loop on its `capacitor_loop` record with its share by on-resistance
+  the series loop on its `capacitor_loop` record (a series resistor too since wave 64a-6) with its share by on-resistance
   (`energy_devices` / `energies`): `device_loss_summary` books S 0.22600 J and D 0.022600 J
   as `E_impulse_total` (`dsed` 0.22866 / 0.022866 J); before, all 0.2486 J went to S and D
   got nothing. `E_total` keeps meaning the regular part (unchanged). The charge through D is
@@ -20,7 +57,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `res.avg` / `res.integral` of `p(X)` keep excluding the impulsive energy booked to `X`,
   and now warn (`RuntimeWarning`, once per result and device) naming that energy and where to
   read it when it is more than 1 % of the reading.
-- `engine='pwl'`: a window whose length is not a multiple of `dt` (beyond 1e-9·dt) warns once
+- `engine='pwl'`: a window whose length is not a multiple of `dt` (beyond 1e-6·dt since wave 64a-6) warns once
   at the start that the run stops at the last grid point, naming it. The readers already
   divide by the span simulated (`res.avg`, `device_loss_summary`'s `P_avg`); a window
   reaching past the last grid point reads NaN. None of the 114 reference circuits warns.

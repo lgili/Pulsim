@@ -98,8 +98,13 @@ def pwm_on(t: float, period: float, duty: float, phase: float = 0.0) -> bool:
     so ``D*T/dt`` whole steps give exactly that many on-steps per
     period. ``(t % T) / T < D`` puts the edge a step early or late at
     random (50/51 of 50 at 100 kHz, dt = 1e-7) and inverts the phase
-    at ``k*T``.
+    at ``k*T``. A duty that is NaN or inf raises ``NonFiniteControlError``.
     """
+    if not math.isfinite(duty):   # NaN read as OFF and inf as ON before: refused
+        from ._pulsim import NonFiniteControlError  # type: ignore[import-not-found]
+        raise NonFiniteControlError(
+            f"control: the PWM duty is {duty} at t = {t:.12g} s (a diverged controller or "
+            f"a NaN / inf reference); to hold a switch off, give the duty 0.")
     x = (t - phase) / period
     tol = 64 * 2.220446049250313e-16 * max(1.0, (abs(t) + abs(phase)) / period)
     u = x - math.floor(x)
@@ -187,6 +192,12 @@ class PIController:
 
         # Hard clamp on output.
         u_clamped = max(self.output_min, min(self.output_max, u_unclamped))
+        if not math.isfinite(new_int):   # the clamp would read a NaN as a limit
+            from ._pulsim import NonFiniteControlError  # type: ignore[import-not-found]
+            raise NonFiniteControlError(
+                f"control: the PIController integrator state is {new_int} (setpoint "
+                f"{setpoint}, measured {measured}): a NaN / inf input; refused rather than "
+                f"held at a limit.")
 
         # Commit.
         self.integrator_state = new_int

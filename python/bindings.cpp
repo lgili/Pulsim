@@ -293,6 +293,13 @@ void init_module(py::module_& m) {
     for (const char* a : {"engine", "feature", "device", "kind"}) {
         unsupported_exc.attr(a) = "";
     }
+    // A control value that is no finite number (events::NonFiniteControlError): a
+    // ValueError naming the channel, the block and t (every engine stops at the first).
+    static py::object nonfinite_exc =
+        pulsim_error_type("NonFiniteControlError", PyExc_ValueError);
+    for (const char* a : {"channel", "block", "detail"}) {
+        nonfinite_exc.attr(a) = "";
+    }
     py::register_exception_translator(
         [](std::exception_ptr pe) {
             if (!pe) {
@@ -320,6 +327,14 @@ void init_module(py::module_& m) {
                 inst.attr("device") = e.device();
                 inst.attr("node") = e.node();
                 PyErr_SetObject(netlist_exc.ptr(), inst.ptr());
+            } catch (const events::NonFiniteControlError& e) {
+                py::object inst = nonfinite_exc(e.what());
+                inst.attr("channel") = e.channel;
+                inst.attr("block") = e.block;
+                inst.attr("t") = e.t;
+                inst.attr("value") = e.value;
+                inst.attr("detail") = e.detail;
+                PyErr_SetObject(nonfinite_exc.ptr(), inst.ptr());
             }
         });
 
