@@ -131,10 +131,13 @@ def test_nominals_at_most_one_change_no_number():
     assert r.newton.nominal_island_accepts == 0
 
 
-def _with_chain(nu):
+def _with_chain(nu, hold=False):
     """_island() with a C++ control graph observing it (an integrator of v(e)): simulate()'s
-    chain fast path (the raw run_transient_with_chain entry) when nothing is declared."""
+    chain fast path (the raw run_transient_with_chain entry) when nothing is declared.
+    ``hold``: 1 kOhm from the island to ground, so the island rule has nothing to take."""
     b = _island()
+    if hold:
+        b.add_resistor("Rh", "b", "gnd", 1e3)
     for n in ISLAND if nu else ():
         b.set_nominal(n, nu)
     ch = p.MixedDomainBlockChain()
@@ -145,11 +148,13 @@ def _with_chain(nu):
 def test_the_chain_fast_path_reads_declared_nominals():
     """simulate() with a C++ control graph took the raw chain entry, which carries no
     nominals: they were dropped without a word (review of N6). Declared, the run now goes
-    through the kernel object like any other; nu = 1 (the absolute test) proves that path
-    is the fast one's equal, bit for bit."""
-    (r0, w0), (r1, _), (r, w) = _with_chain(None), _with_chain(1.0), _with_chain(400.0)
+    through the kernel object like any other. On the held island nu = 1 is the absolute
+    test, which proves that path is the fast one's equal, bit for bit (on the weakly held
+    one the island rule also reads nu = 1: equal at some ulp perturbations only)."""
+    assert np.array_equal(np.asarray(_with_chain(1.0, hold=True)[0].states),
+                          np.asarray(_with_chain(None, hold=True)[0].states))
+    (r0, w0), (r, w) = _with_chain(None), _with_chain(400.0)
     assert r0.newton_roundoff_accepts >= 50      # measured 294: the stall, on the fast path
-    assert np.array_equal(np.asarray(r1.states), np.asarray(r0.states))
     assert r.newton_roundoff_accepts <= 5        # measured 0: the nominals are read
     assert not any("set_nominal" in m for m in w0 + w)
 

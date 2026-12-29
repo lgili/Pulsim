@@ -217,6 +217,9 @@ def grade(circuit, engine, kz, kv):
 MEASURED: "dict[tuple, str]" = {
     # decided at round-off: 0 rejects unperturbed, 52 on 15 of 61 fuzz seeds (tools/fuzzplug.py)
     ('thermal_rc', 'trbdf2', 1e+06, 1e4): 'rejects 52 vs 0 at an ulp perturbation (round-off)',
+    # passes unperturbed (13 vs 14); the base reads 16 at some fuzz seeds
+    ('bridge', 'esdirk43', 0.001, 1e-06): 'rejects 13 vs 16 at an ulp perturbation (round-off)',
+    ('bridge', 'esdirk43', 1, 1e-06): 'rejects 13 vs 16 at an ulp perturbation (round-off)',
     ('halfwave', 'trbdf2', 0.001, 1): 'rejects 142 vs 112',
     ('halfwave', 'esdirk43', 1e+06, 1e-06): 'P_D2 -2.77e-06 rel',
     ('halfwave', 'dsed', 0.001, 1e-06): 'steps 10422 vs 11312',
