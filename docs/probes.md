@@ -49,6 +49,9 @@ with `res.avg(probe)` (time-weighted), not `.mean()`.
 ## Declaring probes on the circuit
 
 ```python
+import pulsim
+b = pulsim.CircuitBuilder(); b.add_voltage_source("V", "in", "gnd", 1.0)
+b.add_resistor("R1", "in", "out", 1000.0); b.add_capacitor("C1", "out", "gnd", 1e-6)
 b.add_probe("v(out)")     # resolved now: an unknown name raises NetlistError
 b.add_probe("i(C1)")      # the same recording as record_currents=["C1"]
 b.probes()                # ['v(out)', 'i(C1)']
