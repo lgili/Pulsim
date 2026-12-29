@@ -3185,8 +3185,13 @@ def simulate(
 
     The keywords below are honoured on the engines named; any other engine
     refuses a set value by name (``UnsupportedError``, ``feature`` = the
-    keyword; ``pulsim.option_capabilities()`` is the table), and
-    ``engine='auto'`` without ``dt`` routes to ``pwl`` for a ``pwl``-only one.
+    keyword; ``pulsim.option_capabilities()`` is the table), except a value
+    that means "off", which passes: ``False`` for ``strict_event_iterations``,
+    ``enable_newton_line_search``, ``enable_newton_lm``,
+    ``enable_substep_state_correction`` and ``discontinuity_restart``, and
+    ``max_dt_halvings=0``. ``engine='dsed'`` also accepts
+    ``device_path='legacy'`` (and refuses ``'interface'``). ``engine='auto'``
+    without ``dt`` routes to ``pwl`` for a ``pwl``-only one.
 
     strict_event_iterations
         ``pwl``, default False: True raises when a step's diode iteration
