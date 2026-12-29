@@ -14,7 +14,7 @@ cmake --build build -j
 PYTHONPATH=build/python python3 -c "import pulsim; print(pulsim.__version__)"
 ```
 
-## `ModuleNotFoundError: pulsim.signal_evaluator`
+## `ModuleNotFoundError: pulsim.<submodule>`
 
 Cause:
 
@@ -22,7 +22,8 @@ Cause:
 
 Fix:
 
-- rebuild and ensure `build/python/pulsim/signal_evaluator.py` exists;
+- rebuild and ensure `build/python/pulsim/` holds the package's `.py`
+  files next to the compiled `_pulsim` extension;
 - avoid stale `build/cp*/python` directories from old builds.
 
 ## macOS import fails with C++/libc++ symbols

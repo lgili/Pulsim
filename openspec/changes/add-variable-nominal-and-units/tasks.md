@@ -50,19 +50,26 @@ Tick a task only when its whole text holds with a test.
 
 ## 2. Nominal declaration, storage and the acceptance battery
 
-- [ ] 2.1 Add `CircuitBuilder.set_nominal(name, value, *, through=None)`, with validation
+- [x] 2.1 Add `CircuitBuilder.set_nominal(name, value, *, through=None)`, with validation
   (finite, > 0, a state-less device refused by name), `Circuit.nominal_of`, the YAML
   `nominal:` key both ways (loader and emitter), and `value_hash` folding nominals in only when
-  some are declared.
-- [ ] 2.2 Lowered tables: `nominal` (per unknown) and `row_nominal` (per residual row, by the
+  some are declared. Done as decided in `design.md` §5.1 "Phase 2 decisions": YAML key
+  `nominals:` (IR document list both ways; netlist `circuit.nominals:` map, read);
+  test `test_nominal_declaration.py`; the 114 references' value / structure hashes unchanged.
+- [x] 2.2 Lowered tables: `nominal` (per unknown) and `row_nominal` (per residual row, by the
   ρ rule of `design.md` §5.1), both empty when undeclared. Add `NominalView` in
   `SimulationOptions`, `TrBdf2Options` and the dsed adapter. No consumer yet.
-- [ ] 2.3 Add `pulsim.suggest_nominals(builder)` in the new module `pulsim/nominals.py`. It
+  `Circuit::nominal()` / `row_nominal()` (`Circuit.nominal_tables()` in Python); branch rows
+  by the rule recorded in §5.1; `simulate()` does not fill the view yet (§5.1).
+- [x] 2.3 Add `pulsim.suggest_nominals(builder)` in the new module `pulsim/nominals.py`. It
   returns `{name: (value, reason)}` and applies nothing.
-- [ ] 2.4 Add `python/tests/test_scale_invariance.py`, the battery of `design.md` §4. Today's
+- [x] 2.4 Add `python/tests/test_scale_invariance.py`, the battery of `design.md` §4. Today's
   failing cells enter as `xfail(strict=False)` with their measured values (the kz = 1e6 bridge
   refusals on three engines; the trbdf2 kv = 1e-6 loss +2.1e-3; the count spread; the pwl
   10 MV warning). Add the undeclared-path control.
+  As built (§5.1 "Phase 2 decisions"): 120 cells, 63 pinned (+1 round-off decided); the bridge refuses on all four
+  engines; the µV loss shift is inside the §4 band (the cell fails on counts); the 10 MV
+  warning does not appear at the battery's kv = 1e4; no nA flyback (phase 3's clamp test).
 - [ ] 2.5 Copy the battery's circuits into `pulsim_wt/tools/battery`.
 - **Oracle:** the hash of all 114 references is unchanged, YAML round-trips with nominals, and
   the battery runs with every xfail reproducing its recorded value.
@@ -123,6 +130,13 @@ Tick a task only when its whole text holds with a test.
   `|r_r| < tol_res·ρ_r`, and the `4·eps·max(|x_k|,ν_k)` floor (N1–N6, N10). Turn it on at the
   pwl transient step and the trbdf2 stage solves only when nominals are declared. The DC
   cascade (N9) stays absolute.
+  - partial (N5, 2026-12-29): the step test only, on the fixed engine only
+    (`NewtonWorkspace::dx_scale`, filled by `run_transient` from the declared nu): a step also
+    passes when every `|dx_k| < tol_dx·min(max(1, ν_k), 10·max(1, ‖x‖∞))` (never tighter than
+    today; nothing declared or every ν ≤ 1: bit for bit). Pinned by
+    `test_newton_nominal_scaling.py` (the floating-island stall, ν ≤ 1 identity, a 1e6x nominal,
+    the DC chain untouched). Missing: the per-row residual test `|r_r| < tol_res·ρ_r`, the
+    `4·eps·max(|x_k|, ν_k)` floor (moot while the test only widens), the trbdf2 stage solves.
 - [ ] 5.3 The trbdf2 "unresolvable" test becomes per node (N11).
 - [ ] 5.4 Run the device × range matrix: MOSFET L1, IGBT, Shockley, Lauritzen, saturable
   inductor, at nA, µA, A and kA, with nominals from `suggest_nominals`. Grade each reading
@@ -148,7 +162,8 @@ Tick a task only when its whole text holds with a test.
   band through g. Update all call sites (E17, E23).
 - [ ] 6.2 Per-port `CircuitScale` (E5–E8, E10–E16, E30–E35). The 1 V / 1e-12 A floors become
   ν_v / ν_i.
-- [ ] 6.3 pwl restart floors R1–R7 and right-limit tests E18–E22. Convert the trbdf2 bracket
+- [ ] 6.3 First locate the band that skips 6 of the battery buck's 100 gate-edge right limits at
+  kv = 1e4 (its pwl P_D +3.4e-4: design §5.1 "Correction (N4)"). pwl restart floors R1–R7 and right-limit tests E18–E22. Convert the trbdf2 bracket
   tolerances E24–E29 and the consistent restart N13–N17.
 - [ ] 6.4 dsed significance and law bands D4–D11, and the Illinois value stop E36.
 - [ ] 6.5 Trace the pwl 10 MV "held in a state its commutation rule forbids" warning to its

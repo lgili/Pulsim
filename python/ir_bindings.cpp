@@ -455,6 +455,18 @@ void init_module(py::module_& m) {
             }, py::arg("name"),
             "Across unit a probe on node `name` reports: V, degC (thermal), "
             "rad/s or rad (a PMSM's speed / angle node).")
+        .def("nominal_of", [](const Circuit& c, std::string_view n) { return c.nominal_of(n); },
+             py::arg("name"),
+             "The nominal declared for node / device `name` "
+             "(CircuitBuilder.set_nominal; \"v(out)\" / \"i(L1)\" too), or None.")
+        .def("nominal_tables", [](const Circuit& c) {
+                return py::make_tuple(
+                    std::vector<pulsim::Real>(c.nominal().begin(), c.nominal().end()),
+                    std::vector<pulsim::Real>(c.row_nominal().begin(), c.row_nominal().end()));
+            },
+            "(nominal, row_nominal): one nominal per unknown (state layout, "
+            "CircuitBuilder.state_var_names()) and one per residual row, both "
+            "empty when nothing is declared. Read by engine='pwl' (its Newton step test) only.")
         .def("scope_of", [](const Circuit& c, std::string_view n) {
                 return std::string{c.lowered().scope_path(c.scope_of(n))};
             }, py::arg("name"),

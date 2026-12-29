@@ -976,10 +976,12 @@ class SimulationResult:
         from the domains of its devices and nodes: a capacitor loop's
         ``charges`` / ``lambda_`` are its devices' through unit times s (C;
         N·m·s on a machine shaft), a cut set's ``lambda_`` and ``areas`` the
-        across unit times s (V*s; rad on a speed node), ``dW`` / ``energies``
-        J where the devices' power is W. ``"?"`` where the circuit does not
-        establish one unit (devices of two domains, a clutch whose far side
-        reads electrical).
+        across unit times s (V*s; rad on a speed node); ``dW`` / ``energies``
+        are J (``degC*J`` in a thermal network, whose "power" is degC*W).
+        ``"?"`` where the circuit does not establish one unit (devices of two
+        domains, a clutch whose far side reads electrical).
+        :class:`NetlistError` for a record whose devices or nodes this run's
+        circuit does not hold (another run's record).
         """
         ...
     @property
@@ -2203,6 +2205,10 @@ class CircuitBuilder:
         """
         Role hint for `node_id`. Returns 'ground' for the ground node and 'internal' for all others.
         """
+    def nominal_of(self, name: str) -> float | None:
+        """
+        The nominal declared with set_nominal for `name` (same spellings), or None.
+        """
     def open_scope(self, path: str, kind: str = '') -> str:
         """
         Open scope `path` (relative to the open scope; returns its full path). Parameters declared until close_scope() belong to it and expressions look names up from it outward. Prefer `with builder.scope(path):`.
@@ -2261,6 +2267,10 @@ class CircuitBuilder:
         capacitor (volts), inductor or voltage source (amps). Raises
         out_of_range if the name doesn't match a registered
         branch, ValueError for any other kind of device.
+        """
+    def set_nominal(self, name: str, value: float, *, through: float | None = None) -> None:
+        """
+        Declare the magnitude of one unknown: a node's across value ("out" or "v(out)": V, degC, rad/s, A on a magnetic node) or a device's state ("L1" or "i(L1)": an inductor or source current; an add_winding winding carries no state: set its nodes). through= sets a node's KCL-row scale (default: the largest declared current nominal incident on it, else value x 1 S). engine='pwl' reads it in its transient Newton step test (tol_newton_dx x max(1, value) per unknown); other engines do not; nothing declared, nothing changes. OptionsError (a ValueError) for a value outside 1e-30 .. 1e30 (non-finite, zero, negative, subnormal) or through= on a device; NetlistError for ground, a name that is both a node and a device, an unknown name or a device without a state (set it on its nodes). A second call on the same name replaces the first. pulsim.suggest_nominals(builder) proposes values.
         """
     def set_param(self, name: str, value: float) -> None:
         """
@@ -2986,7 +2996,7 @@ class EventIterationBreach:
         ...
 class ReinitRecord:
     """
-    One impulsive re-initialisation (add-branch-form-ideal-switch D4): kind 'cut_set' (lambda = flux, V*s) or 'capacitor_loop' (lambda = charge, C), or on the exact engine 'start_projection' (a given initial state the start mode cannot keep, moved at t0; projection_gap the largest move); dW the energy removed [J]; sample the stored sample of the step that carried the pulse (-1: not stored).
+    One impulsive re-initialisation (add-branch-form-ideal-switch D4): kind 'cut_set' (lambda = flux) or 'capacitor_loop' (lambda = charge), or on the exact engine 'start_projection' (a given initial state the start mode cannot keep, moved at t0; projection_gap the largest move); dW the energy removed [J]; lambda_, charges and areas take their devices' domain (V*s / C electrical, N·m·s / rad on a machine shaft): res.record_units(rec) names them; sample the stored sample of the step that carried the pulse (-1: not stored).
     """
     @property
     def area_nodes(self) -> list[str]:
@@ -2996,7 +3006,7 @@ class ReinitRecord:
     @property
     def areas(self) -> list[float]:
         """
-        The impulse's volt-seconds [V*s] at each of area_nodes (NaN where the instant's network does not decide it). res.avg / res.integral add it to v(node).
+        The impulse's volt-seconds (V*s electrical) at each of area_nodes (NaN where the instant's network does not decide it). res.avg / res.integral add it to v(node).
         """
     @property
     def cause(self) -> str:
@@ -3006,7 +3016,7 @@ class ReinitRecord:
     @property
     def charges(self) -> list[float]:
         """
-        A capacitor loop's impulse charge [C] through each of devices, from -> to (the sign of i(device)); NaN where KCL at its terminals does not decide it; empty when the engine attributes none. res.avg / res.integral and device_loss_summary add it to i(device).
+        A capacitor loop's impulse charge (C electrical) through each of devices, from -> to (the sign of i(device)); NaN where KCL at its terminals does not decide it; empty when the engine attributes none. res.avg / res.integral and device_loss_summary add it to i(device).
         """
     @property
     def dW(self) -> float:
@@ -3046,10 +3056,13 @@ class ReinitRecord:
     @property
     def units(self) -> dict[str, str]:
         """
-        Units of the members that hold a physical value. The record does not
-        see its circuit: ``charges``, ``areas``, ``dW``, ``energies`` and
-        ``lambda_`` (a flux on a cut set, a charge on a capacitor loop) read
-        ``"?"`` here, since on a machine shaft they are N·m·s, rad, ...;
+        Units of the members that hold a physical value: ``t`` s, ``dW`` and
+        ``energies`` J (electrical, magnetic and mechanical impulses; in a
+        thermal network the product reads degC*J, which
+        ``res.record_units(rec)`` names). The record does not see its circuit,
+        so ``charges``, ``areas`` and ``lambda_`` (a flux on a cut set, a charge
+        on a capacitor loop) read ``"?"`` here: their unit is their devices'
+        domain (C / V*s electrical, N·m·s / rad on a machine shaft);
         ``res.record_units(rec)`` names them from the circuit's domains
         (``projection_gap`` mixes constraint rows: no one unit).
         """
@@ -3109,6 +3122,11 @@ class NewtonCounters:
     def lm_plain_retakes(self) -> int:
         """
         Requested-LM (enable_newton_lm) solves that spent their iteration budget damped and that a plain Newton retake from the solve's start finished instead (ll16_ac_dc_flyback: the damped solve left 5.5e5 A at the drain). 0: LM finished every solve it was asked for.
+        """
+    @property
+    def nominal_cap_note(self) -> str:
+        """
+        engine='pwl' with declared nominals: the warning simulate() gave when a nominal exceeded 10x the largest value its kind reached in the run's converged Newton solves (the step test's cap replaced it); empty otherwise.
         """
     @property
     def partial_refactors(self) -> int:
@@ -4515,6 +4533,14 @@ class Circuit:
     def node_id_of(self, name: str) -> int:
         """
         As CircuitBuilder.node_id_of().
+        """
+    def nominal_of(self, name: str) -> float | None:
+        """
+        The nominal declared for node / device `name` (CircuitBuilder.set_nominal; "v(out)" / "i(L1)" too), or None.
+        """
+    def nominal_tables(self) -> tuple[list[float], list[float]]:
+        """
+        (nominal, row_nominal): one nominal per unknown (state layout, CircuitBuilder.state_var_names()) and one per residual row, both empty when nothing is declared. Read by engine='pwl' (its Newton step test) only.
         """
     def parameters(self) -> list[Parameter]:
         """

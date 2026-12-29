@@ -1,5 +1,11 @@
 # Layer 7 — Python bindings for v2
 
+!!! note "Historical design note"
+    This page records the 2.0 development layer. Since 1.0.0 the
+    `pulsim.v2` namespace and the `_pulsim.v2_kernel` submodule are gone:
+    every symbol below is imported from `pulsim` itself, and the tests now
+    live under `python/tests/`. The quick-start blocks run as written.
+
 V6 shipped the `CircuitBuilder` C++ API. V7 wraps it in
 pybind11 so Python scripts can build, run, and analyze v2
 simulations without writing any C++. Bindings sit under
@@ -72,7 +78,7 @@ def b_extra_fn(t):
 
 res = p.run_transient(
     cache, b.graph, b.pool, opts,
-    switch_fn=lambda t: p.SwitchStateMask(1),
+    switch_fn=lambda t: p.SwitchStateMask(0),   # no switches: width 0
     b_extra_fn=b_extra_fn,
 )
 ```

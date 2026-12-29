@@ -957,6 +957,37 @@ void init_module(py::module_& m) {
               py::arg("name"),
               "Look up or create a node by name. "
               "\"gnd\" / \"GND\" / \"0\" alias to ground.")
+        .def("set_nominal",
+              [](builder::CircuitBuilder& b, std::string_view name, Real value,
+                 std::optional<Real> through) {
+                  try {
+                      b.set_nominal(name, value, through);
+                  } catch (const NetlistError&) {
+                      throw;
+                  } catch (const std::invalid_argument& e) {   // a value, or through= on a device
+                      throw sim::OptionsError("set_nominal", e.what());
+                  }
+              },
+              py::arg("name"), py::arg("value"), py::kw_only(),
+              py::arg("through") = py::none(),
+              "Declare the magnitude of one unknown: a node's across value "
+              "(\"out\" or \"v(out)\": V, degC, rad/s, A on a magnetic node) or "
+              "a device's state (\"L1\" or \"i(L1)\": an inductor or source "
+              "current; an add_winding winding carries no state: set its nodes). through= sets a node's KCL-row scale (default: "
+              "the largest declared current nominal incident on it, else "
+              "value x 1 S). engine='pwl' reads it in its transient Newton step test (tol_newton_dx x max(1, value) per unknown); other engines do not; nothing declared, nothing changes. "
+              "OptionsError (a ValueError) for a value outside 1e-30 .. 1e30 "
+              "(non-finite, zero, negative, subnormal) or through= on a device; "
+              "NetlistError for ground, a name that is both a node and a device, an "
+              "unknown name or a device without a state (set it on its nodes). "
+              "A second call on the same name replaces the first. "
+              "pulsim.suggest_nominals(builder) proposes values.")
+        .def("nominal_of",
+              [](const builder::CircuitBuilder& b, std::string_view name) {
+                  return b.nominal_of(name);
+              }, py::arg("name"),
+              "The nominal declared with set_nominal for `name` (same "
+              "spellings), or None.")
         .def("add_voltage_source",
               &builder::CircuitBuilder::add_voltage_source,
               py::arg("name"), py::arg("n_pos"),
@@ -3669,10 +3700,12 @@ void init_module(py::module_& m) {
 
     py::class_<ReinitRecord>(m, "ReinitRecord",
         "One impulsive re-initialisation (add-branch-form-ideal-switch "
-        "D4): kind 'cut_set' (lambda = flux, V*s) or 'capacitor_loop' "
-        "(lambda = charge, C), or on the exact engine 'start_projection' "
+        "D4): kind 'cut_set' (lambda = flux) or 'capacitor_loop' "
+        "(lambda = charge), or on the exact engine 'start_projection' "
         "(a given initial state the start mode cannot keep, moved at t0; "
-        "projection_gap the largest move); dW the energy removed [J]; sample the "
+        "projection_gap the largest move); dW the energy removed [J]; lambda_, "
+        "charges and areas take their devices' domain (V*s / C electrical, "
+        "N·m·s / rad on a machine shaft): res.record_units(rec) names them; sample the "
         "stored sample of the step that carried the pulse (-1: not "
         "stored).")
         .def_readonly("t", &ReinitRecord::t)
@@ -3687,7 +3720,7 @@ void init_module(py::module_& m) {
                       "The switch the impulsive energy dW is booked to "
                       "(pulsim.losses.impulse_losses).")
         .def_readonly("charges", &ReinitRecord::charges,
-                      "A capacitor loop's impulse charge [C] through each of "
+                      "A capacitor loop's impulse charge (C electrical) through each of "
                       "devices, from -> to (the sign of i(device)); NaN where "
                       "KCL at its terminals does not decide it; empty when the "
                       "engine attributes none. res.avg / res.integral and "
@@ -3696,7 +3729,7 @@ void init_module(py::module_& m) {
                       "The nodes an inductor cut's impulse puts volt-seconds on "
                       "(see areas); a node left out holds none.")
         .def_readonly("areas", &ReinitRecord::areas,
-                      "The impulse's volt-seconds [V*s] at each of area_nodes "
+                      "The impulse's volt-seconds (V*s electrical) at each of area_nodes "
                       "(NaN where the instant's network does not decide it). "
                       "res.avg / res.integral add it to v(node).")
         .def_readonly("energy_devices", &ReinitRecord::energy_devices,
@@ -3732,6 +3765,10 @@ void init_module(py::module_& m) {
         .def_readonly("partial_refactors",
                       &solver::NewtonCounters::partial_refactors)
         .def_readonly("lm_attempts", &solver::NewtonCounters::lm_attempts)
+        .def_readonly("nominal_cap_note", &solver::NewtonCounters::nominal_cap_note,
+            "engine='pwl' with declared nominals: the warning simulate() gave when a nominal "
+            "exceeded 10x the largest value its kind reached in the run's converged Newton "
+            "solves (the step test's cap replaced it); empty otherwise.")
         .def_readonly("lm_floor_accepts", &solver::NewtonCounters::lm_floor_accepts,
             "LM solves accepted with the residual under tol_newton_res but the "
             "last step not under tol_newton_dx (no improving step, or a stalled "

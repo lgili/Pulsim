@@ -34,7 +34,9 @@
 #include <format>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <span>
+#include <tuple>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -347,6 +349,21 @@ public:
     /// conditions and aliases.
     [[nodiscard]] std::uint64_t value_hash() const { return tables_().value_hash; }
 
+    /// add-variable-nominal-and-units 2.2: the nominal of each unknown and
+    /// of each residual row (`CircuitBuilder::nominal_tables`), both empty
+    /// when nothing is declared. No engine consumes them yet.
+    [[nodiscard]] std::span<const Real> nominal() const { return tables_().nominal; }
+    [[nodiscard]] std::span<const Real> row_nominal() const { return tables_().row_nominal; }
+    /// With nominals: each unknown's kind id and unit (Tables::nominal_kind / nominal_unit).
+    [[nodiscard]] std::span<const std::uint8_t> nominal_kind() const { return tables_().nominal_kind; }
+    [[nodiscard]] std::span<const std::string_view> nominal_unit() const { return tables_().nominal_unit; }
+    /// Any nominal declared, without filling the lazy tables (a run reads the tables only then).
+    [[nodiscard]] bool has_nominals() const noexcept { return !d_->lowered.nominals().empty(); }
+    /// The declared nominal of a node / device (`"v(out)"`, `"i(L1)"` too), or none.
+    [[nodiscard]] std::optional<Real> nominal_of(std::string_view name) const {
+        return d_->lowered.nominal_of(name);
+    }
+
     /// The lowered form: today's `Graph` + `DevicePool`, read-only.
     [[nodiscard]] const builder::CircuitBuilder& lowered() const noexcept { return d_->lowered; }
     [[nodiscard]] const topology::Graph& graph() const noexcept { return d_->lowered.graph(); }
@@ -442,6 +459,11 @@ private:
         std::vector<Alias> aliases;
         std::uint64_t structure_hash = 0;
         std::uint64_t value_hash = 0;
+        std::vector<Real> nominal, row_nominal;   // empty when undeclared
+        // per unknown, with the nominals: its kind (one id per node domain + unit, per
+        // branch domain; the pwl step test's cap compares like with like) and unit ("" unknown)
+        std::vector<std::uint8_t> nominal_kind;
+        std::vector<std::string_view> nominal_unit;
     };
     struct Data {
         Data(builder::CircuitBuilder&& b, std::shared_ptr<pwl::SymbolicPlan> p)
@@ -553,6 +575,47 @@ private:
         // (with_ties / with_preflight add branches, which clear it).
         (void)d->lowered.graph().id();
         return d;
+    }
+
+    /// Tables::nominal_kind / nominal_unit: a node's kind is its (domain, unit); a branch
+    /// current's the domain of its first non-ground pin ("A" when electrical); a column no
+    /// branch claims gets a kind of its own.
+    static void nominal_kinds_(const topology::Graph& g, const pwl::DevicePool& pool,
+                               const Domains& doms, Tables& t) {
+        const auto n = t.nominal.size();
+        const auto n_nodes = static_cast<std::size_t>(g.num_nodes());
+        std::vector<std::tuple<bool, int, std::string_view>> keys;
+        const auto id = [&](bool br, int dom, std::string_view u) {
+            const auto key = std::tuple{br, dom, u};
+            const auto it = std::ranges::find(keys, key);
+            if (it != keys.end()) return static_cast<std::uint8_t>(it - keys.begin());
+            keys.push_back(key);
+            return static_cast<std::uint8_t>(std::min<std::size_t>(keys.size() - 1, 255));
+        };
+        t.nominal_kind.assign(n, 0);
+        t.nominal_unit.assign(n, std::string_view{});
+        std::vector<char> claimed(n, 0);
+        for (std::size_t k = 0; k < std::min(n, n_nodes); ++k) {
+            t.nominal_kind[k] = id(false, static_cast<int>(doms.domain[k]), doms.unit[k]);
+            t.nominal_unit[k] = doms.unit[k] == "?" ? std::string_view{} : doms.unit[k];
+            claimed[k] = 1;
+        }
+        for (Index b = 0; b < g.num_branches(); ++b) {
+            Index col = pool.is_inductor(b) ? pool.branch_var_id_for_inductor(b, g)
+                      : pool.is_voltage_source(b) ? pool.branch_var_id_for_source(b, g)
+                      : pool.branch_var_id_for_switch(b, g);
+            if (col < 0 || static_cast<std::size_t>(col) >= n) continue;
+            const auto& br = g.branch(b);
+            const Index pin = br.from != topology::Graph::ground() ? br.from : br.to;
+            const Domain dom = pin >= 0 ? doms.domain[static_cast<std::size_t>(pin)] : Domain::Electrical;
+            const auto k = static_cast<std::size_t>(col);
+            t.nominal_kind[k] = id(true, static_cast<int>(dom), "");
+            t.nominal_unit[k] = dom == Domain::Electrical ? std::string_view{"A"} : std::string_view{};
+            claimed[k] = 1;
+        }
+        for (std::size_t k = 0; k < n; ++k) {
+            if (!claimed[k]) t.nominal_kind[k] = id(true, -1, "");
+        }
     }
 
     static void fill_tables_(const Data& dd, Tables& out) {
@@ -842,6 +905,19 @@ private:
         if (const auto& pr = dd.lowered.probes(); !pr.empty()) {
             v.word(pr.size());
             for (const auto& name : pr) v.str(name);
+        }
+        // add-variable-nominal-and-units 2.1 / 2.2: declared nominals are
+        // values, hashed only when present so every other hash stays
+        if (const auto& nm = dd.lowered.nominals(); !nm.empty()) {
+            auto sorted = nm;
+            std::ranges::sort(sorted, {}, [](const auto& x) { return std::pair{x.name, x.node}; });
+            v.word(0x6e6f6d696e616cULL);  // "nominal", then the count
+            v.word(sorted.size());
+            for (const auto& x : sorted) { v.str(x.name); v.word(x.node); v.real(x.value); v.real(x.through); }
+            auto tabs = dd.lowered.nominal_tables();
+            d->nominal = std::move(tabs.nu);
+            d->row_nominal = std::move(tabs.rho);
+            nominal_kinds_(g, pool, doms, *d);
         }
 
         d->structure_hash = s.h;

@@ -78,6 +78,7 @@
 
 #include "pulsim/blockchain/chain.hpp"
 #include "pulsim/sim/defaults.hpp"
+#include "pulsim/solver/nominal_view.hpp"
 #include "pulsim/dsed/exact_lti.hpp"
 #include "pulsim/events/event_queue.hpp"
 #include "pulsim/events/locate.hpp"
@@ -313,6 +314,8 @@ struct TrBdf2Options {
     /// out when the next attempt starts (the last row may still be replaced
     /// by the committed step), the rest when the loop ends. Empty: none.
     std::function<void(Real, const Real*, Size)> row_sink;
+    /// add-variable-nominal-and-units 2.2 (see SimulationOptions). No consumer yet.
+    NominalView nominal{};
 };
 
 struct TrBdf2Stats {

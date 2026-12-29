@@ -4,6 +4,7 @@ Pulsim 3.0 changes seven defaults at once and carries a few breaking API
 changes. This page says, for each one, how to tell whether your project is
 affected, the smallest edit, and how to keep the 2.x behaviour for one
 release. What changed and why is in the [release notes](release-3.0-notes.md).
+Going on to 3.2: [Upgrading from 3.1](migration-3.2.md).
 
 ## Keeping the 2.x behaviour for one release
 

@@ -55,6 +55,7 @@ enhancement):
 ## Quick start — PMSM SMO
 
 ```python
+import math
 import pulsim as p
 
 smo = p.SlidingModeObserver(
