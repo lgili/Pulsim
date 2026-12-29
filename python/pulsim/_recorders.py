@@ -1771,6 +1771,44 @@ def refuse_decimated(res, what: str) -> None:
             f"measure in the loop with simulate(recorders=[Recorder(..., windows=...)]).")
 
 
+_NUM = r"[\d.]+(?:[eE][-+]?\d+)?"
+_TERM = rf"(?:{_NUM}\*)?A(?:[*/]{_NUM})?"   # a reading times / over a constant
+_LINEAR_EXPR = re.compile(rf"[-+]?{_TERM}(?:[-+]{_TERM})*")
+
+
+def _warn_unresolved_expression(res, rec, probe: str, field: str, v: float) -> None:
+    """engine='dsed' on a grid (dt, dt_out, output_rtol=0): the row pieces carry each
+    reading's exact mean and mean square, so a sum of readings (and one reading's rms)
+    is exact, but any other expression of several readings is read from three points
+    per stored-row interval. Where that differs from the plain line between the rows
+    by more than 1e-3, the rows do not resolve the waveform and neither reading can be
+    trusted: a RuntimeWarning names the probe (a product of two readings is exact
+    before this: ``exact_product_window``)."""
+    if getattr(res, "_interval_sq_fn", None) is None or getattr(res, "_sq_nogrid", False):
+        return
+    from . import _pulsim
+    atoms = sorted(_pulsim._probe_atoms(probe), key=len, reverse=True)
+    e = probe.replace(" ", "")
+    for a in atoms:
+        e = e.replace(a, "A")
+    if e.startswith("(") and e.endswith(")") and "(" not in e[1:-1]:
+        e = e[1:-1]
+    # one reading, a sum of readings, one reading's square (the pieces carry its mean square)
+    if e == "A" or (field != "rms" and _LINEAR_EXPR.fullmatch(e)) or (
+            len(atoms) == 1 and field in ("integral", "avg") and e.lstrip("+-") == "A*A"):
+        return
+    line = float(record_result(res, [rec], flips=False, sq="rms" if field == "rms" else False)["_measure"]
+                 .windows[probe][field][0])
+    if abs(v - line) > 1e-3 * max(abs(v), abs(line)):
+        warnings.warn(
+            f"res.{field}({probe!r}) on engine='dsed': the stored rows do not resolve this "
+            f"expression (it reads {v:.6g} from the rows' pieces and {line:.6g} from "
+            f"the line between them): only one reading, a sum of readings and a product of "
+            f"two are exact between rows. Read the factors separately, pass a dt that "
+            f"resolves the waveform, or leave the grid option out.",
+            RuntimeWarning, stacklevel=4)
+
+
 def _stat(res, probe: str, field: str, t0, t1) -> float:
     refuse_decimated(res, f"res.{'minmax' if field in ('min', 'max') else field}({probe!r})")
     a, b = _window(res, t0, t1, (field, probe))
@@ -1779,11 +1817,14 @@ def _stat(res, probe: str, field: str, t0, t1) -> float:
     _refuse({}, [rec], *_window(res, None, None), tail=end_band(res))
     v = None
     if getattr(res, "_interval_sq_fn", None) is not None:   # engine='dsed': exact inside a row
-        from ._dsed_dispatch import exact_window
+        from ._dsed_dispatch import exact_product_window, exact_window
         v = exact_window(res, probe, field, a, b)
+        if v is None:   # a product of two readings on a grid run
+            v = exact_product_window(res, probe, field, a, b)
     if v is None:
         v = float(record_result(res, [rec], flips=True, sq="rms" if field == "rms" else False)["_measure"]
                   .windows[probe][field][0])
+        _warn_unresolved_expression(res, rec, probe, field, v)
     if field in ("integral", "avg"):   # impulses too (an impulse has no finite RMS: left out)
         q = _impulse_term(res, probe, a, b)
         src = 0.0 if q else _source_power_impulse(res, probe, a, b)

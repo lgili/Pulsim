@@ -56,6 +56,7 @@
 #include "pulsim/dsed/design_batch.hpp"
 #include "pulsim/dsed/period_thermal.hpp"
 #include "pulsim/ir/circuit.hpp"
+#include "pulsim/sim/options.hpp"
 #include "pulsim/analysis/cancellation.hpp"
 #include "pulsim/dsed/step_controller.hpp"
 #include "pulsim/dsed/stiffness_detector.hpp"
@@ -2391,7 +2392,7 @@ void init_module(py::module_& m) {
            bool mode_lcp_gauge_settle,
            Real mode_guard_h_e,
            bool mode_guard_refuse,
-           int settle_round_cap, Real diode_law_rel,
+           int settle_round_cap, Real diode_law_rel, std::optional<Real> chatter_floor,
            std::vector<Real> tick_periods,
            std::vector<Real> tick_offsets,
            std::vector<py::object> tick_fns,
@@ -2567,6 +2568,15 @@ void init_module(py::module_& m) {
             sim.set_event_projection(enable_event_projection);
             sim.set_settle_round_cap(settle_round_cap);
             sim.set_diode_law_check(diode_law_rel);
+            // a test knob (None: two locator resolutions); NaN read as the default and
+            // inf refused every real ring, so a value must be a finite time > 0
+            if (chatter_floor) {
+                if (!(std::isfinite(*chatter_floor) && *chatter_floor > Real{0}))
+                    throw pulsim::sim::OptionsError("chatter_floor",
+                        "chatter_floor must be a finite time > 0 in seconds (or None: two "
+                        "locator resolutions); got " + py::repr(py::float_(*chatter_floor)).cast<std::string>());
+                sim.set_chatter_advance_floor(*chatter_floor);
+            }
             if (output_rtol > Real{0}) sim.set_output_rule(output_rtol, atol, output_cap, output_budget);
             sim.set_fixed_step(fixed_step);
             sim.set_output_grid(dt_out);   // 17.1: 0 = off
@@ -2805,6 +2815,8 @@ void init_module(py::module_& m) {
             }
             d["exact"] = exact_report_dict(adapter, res.n_predicate_evals);
             d["exact"].cast<py::dict>()["n_alloc_steady"] = res.n_alloc_steady;   // 3.3
+            d["exact"].cast<py::dict>()["n_start_probes"] = res.n_start_probes;
+            d["exact"].cast<py::dict>()["n_start_probe_hits"] = res.n_start_probe_hits;
             if (!adapter.gauge_nodes().empty()) d["gauge_nodes"] = py::cast(adapter.gauge_nodes());
             if (mode_shadow_h_e > Real{0}) {
                 d["mode_shadow"] = mode_shadow_dict(res.mode_shadow, diode_names,
@@ -2824,6 +2836,7 @@ void init_module(py::module_& m) {
                 gd["repairs"] = g.repairs;
                 gd["settle_caps"] = g.settle_caps;
                 gd["confirmed"] = g.confirmed;
+                gd["deferred"] = g.deferred;
                 gd["repair_times"] = g.repair_times;
                 gd["repair_diodes"] = g.repair_diodes;
                 gd["repair_violations"] = g.repair_violations;
@@ -2858,6 +2871,7 @@ void init_module(py::module_& m) {
         py::arg("mode_guard_refuse") = false,
         py::arg("settle_round_cap") = 64,
         py::arg("diode_law_rel") = Real{1e-3},
+        py::arg("chatter_floor") = py::none(),
         py::arg("tick_periods") = std::vector<Real>{},
         py::arg("tick_offsets") = std::vector<Real>{},
         py::arg("tick_fns") = std::vector<py::object>{},

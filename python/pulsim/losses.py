@@ -2135,7 +2135,10 @@ def impulse_losses(builder, result, *, t_from: Optional[float] = None,
     a record counts when its step starts inside ``[t_from, t_to)`` (the rule
     of the switching events). Engines without records give ``{}``. The exact
     engine's ``start_projection`` record (a given initial state the start mode
-    cannot keep) is caused by no device and is not booked here. A record
+    cannot keep) is booked like any capacitor-loop closure when it names the
+    ON switches / diodes the charge went through (``rec.devices``: a declared
+    C_oss across a switch that is ON at t = 0); without devices it is caused
+    by none and is not booked here. A record
     that carries per-device shares (``rec.energies``; ``engine='dsed'``: a
     projected collapse split by each switch / diode's law; ``pwl``: a
     capacitor loop closed inside one step through one series path, split by
@@ -2154,7 +2157,8 @@ def impulse_losses(builder, result, *, t_from: Optional[float] = None,
     lo = -np.inf if t_from is None else float(t_from)
     hi = np.inf if t_to is None else float(t_to)
     for rec in getattr(result, "reinit_records", None) or []:
-        if not (lo <= float(rec.t) < hi) or getattr(rec, "kind", "") == "start_projection":
+        if not (lo <= float(rec.t) < hi) or (
+                getattr(rec, "kind", "") == "start_projection" and not rec.devices):
             continue
         # dsed's per-device split of a projected collapse; the rest of dW is the cause's
         shares = dict(zip(getattr(rec, "energy_devices", None) or (),
@@ -3323,7 +3327,7 @@ def device_loss_summary(
     # A branch-form element always carries the category (0 J when nothing
     # was booked to it): its conduction is ~0 by construction, so leaving
     # the key out would read as "not computed".
-    has_records = any(getattr(r, "kind", "") != "start_projection"
+    has_records = any(getattr(r, "kind", "") != "start_projection" or r.devices
                       for r in getattr(result, "reinit_records", None) or ())
     if has_records or any(e.get("form") == "branch" for e in summary):
         for entry in summary:

@@ -2188,6 +2188,31 @@ def _largest_stored_energy(res, builder) -> float:
     return w
 
 
+def _warn_start_projection(res, builder, r0) -> None:
+    """The exact engine discarded a declared start state (a capacitor declared
+    across a switch that is ON at t = 0: its 'start_projection' record): one
+    warning naming the states and the energy, by the cut records' rule (above
+    IMPULSE_ENERGY_FRACTION of the largest stored energy). on_impulse='warn'
+    says it through its own warning, 'error' refuses the run."""
+    if not r0.dW > IMPULSE_ENERGY_FRACTION * _largest_stored_energy(res, builder):
+        return
+    dev = r0.devices[0] if r0.devices else ""
+    # a node shared by two capacitors is labelled "Chi, Clo": each device once
+    names = list(dict.fromkeys(n for s in r0.states for n in str(s).split(", ")))
+    _planning.emit("start_projection",
+        f"simulate(engine='dsed'): the declared start state of "
+        f"{', '.join(repr(s) for s in names)} is not a state of the start mode "
+        f"(a mode faster than the engine resolves holds it: a capacitor across a "
+        f"switch or diode that conducts at t = {r0.t:g}); it was discarded at the "
+        f"start (moved by up to {r0.projection_gap:.6g}) and {r0.dW:.6g} J left the "
+        f"circuit there"
+        + (f", booked to '{dev}' as an impulse" if dev else "")
+        + ". Row 0 holds the state after it; pwl and trbdf2 store the declared "
+        "state and integrate the discharge. Declare a consistent start to avoid "
+        "it. See res.reinit_records[0].",
+        UserWarning, stacklevel=4)
+
+
 def _warn_impulse_energy(res, builder, on_impulse, pwl=False) -> None:
     """A cut-set record destroys energy (dW = L i^2 / 2 of the current it
     cuts): warned once per run by that energy, whatever dt, under
@@ -2199,8 +2224,10 @@ def _warn_impulse_energy(res, builder, on_impulse, pwl=False) -> None:
     27 % of the total at T/5000); said only there."""
     if on_impulse == "error":
         return
-    cuts = [r for r in (getattr(res, "reinit_records", None) or ())
-            if r.kind == "cut_set" and r.dW > 0]
+    recs = list(getattr(res, "reinit_records", None) or ())
+    if on_impulse == "record" and recs and recs[0].kind == "start_projection":
+        _warn_start_projection(res, builder, recs[0])   # dsed only writes the kind
+    cuts = [r for r in recs if r.kind == "cut_set" and r.dW > 0]
     if not cuts:
         return
     w_max = _largest_stored_energy(res, builder)
