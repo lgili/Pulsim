@@ -3208,6 +3208,12 @@ private:
             }
         const int slot = 1 - bx_last_;   // the older one
         Vector& b = bx_buf_[slot];
+        // both buffers are sized by the first build: the other one's first use must not
+        // allocate (rhs_into's zero-allocation contract, test_zero_alloc)
+        if (const auto nb = static_cast<Index>(pool_.state_size(graph_)); bx_buf_[1 - slot].size() != nb) {
+            bx_buf_[1 - slot].setZero(nb);
+            bx_valid_[1 - slot] = false;
+        }
         // step::SourceAccumulator (refactor-unified-transient-stepper
         // group 1): the per-kind dense passes' sums bit for bit on a zeroed
         // buffer (DECISIONS 21); b_extra_fn last, as before.
