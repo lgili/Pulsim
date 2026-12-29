@@ -84,7 +84,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   A forward converter with coupling 0.99999 and a snubbed rectifier was refused by the
   end-of-run diode-law check ("D1 ... is ON while carrying -2.23e-02 A at t = 1.297e-09 s"):
   D1's first 1.28 ns half-wave lay inside the first 3.9 ns interval. It now runs with the
-  `dt=1e-9` run's events (12150) and readings (average output within 3e-12).
+  `dt=1e-9` run's events (12150 over 100 µs; 1124 over the test's 20 µs, 13232 over 200 µs)
+  and readings (average output within 3e-12).
 - A Python test now reaches the C++ chatter give-up (`ConvergenceError`, `kind="chatter"`)
   through `pulsim._dsed_dispatch.CHATTER_FLOOR`, a test knob for the guard's no-advance
   floor (default: two locator resolutions, unchanged); a resumed run keeps its burst count.

@@ -905,6 +905,69 @@ def exact_window(res, probe: str, field: str, a: float, b: float):
     return float(_np.sqrt(max(acc[1], 0.0) / (b - a)))
 
 
+def exact_product_window(res, probe: str, field: str, a: float, b: float):
+    """engine='dsed' on a grid (dt, dt_out, output_rtol=0): ``integral`` / ``avg`` over
+    [a, b] of a product of two different affine readings, ``X*Y`` (``v(k)*i(L)``), from the
+    exact flow. Inside a row interval the mode is fixed and both factors are affine in the
+    state, so the mean of the product is ``sx sy E[Lx Ly] + sx oy E[Lx] + ox sy E[Ly] + ox oy``
+    with the forms' exact interval means (native ``interval_sq``, one pass over the rows
+    the window touches, cut at its bounds). The row pieces match each reading's own mean
+    and mean square, not their product: a series RLC (5 MHz, Q 10) read 5.80x its
+    capacitor's energy over 1.3 us at output_rtol=0 (two rows), silently. None where it
+    does not apply (another expression, a reading without the flow's forms, a row the
+    flow does not reach); a run without a grid option keeps its row pass (the output rule
+    places its rows)."""
+    from . import _pulsim
+    from . import _recorders as _rec
+    from ._result_views import states_as_array
+    builder = getattr(res, "_builder", None)
+    if (getattr(res, "_interval_sq_fn", None) is None or builder is None or not (b > a)
+            or field not in ("integral", "avg") or getattr(res, "_sq_nogrid", False)):
+        return None
+    atoms = list(_pulsim._probe_atoms(probe))
+    if len(atoms) != 2 or sorted(probe.replace(" ", "").split("*")) != sorted(atoms) or any(
+            "," in x for x in atoms):
+        return None
+    t = _np.asarray(res.times, dtype=float)
+    if not (t[0] <= a and b <= t[-1]):
+        return None
+    forms = []
+    for x in atoms:
+        aff = x[0] == "v" or (x[0] == "i" and (
+            _rec._descriptor(builder, x[2:-1]) or {}).get("kind") in _rec._MEAN_KINDS)
+        af = _atom_forms(builder, res, x, aff)
+        if af is None or af[0] != "a":
+            return None
+        forms.append(af[2])
+    ka, kb = int(_np.searchsorted(t, a, "right")), int(_np.searchsorted(t, b, "left"))
+    k = _np.arange(max(ka, 1), kb + 1)
+    hs = _np.minimum(t[k], b) - t[k - 1]
+    k, hs = k[hs > 0], hs[hs > 0]
+    if not k.size:
+        return None
+    fl = list(dict.fromkeys(forms))
+    prods = [[fl.index(forms[0]), fl.index(forms[1])], [fl.index(forms[0])], [fl.index(forms[1])]]
+    shape = states_as_array(res).shape
+
+    def area(k, hs):   # the product's integral over the first hs of each interval k
+        laws = [_law(res, shape, x, f, k) for x, f in zip(atoms, forms)]
+        got = res._interval_sq_fn([list(f) for f in fl], prods,
+                                  [(int(i), float(h)) for i, h in zip(k, hs)])
+        if any(lw is None for lw in laws) or got is None or len(got[0]) != k.size:
+            return None
+        E = _np.asarray(got[2], dtype=float)
+        (sx, ox), (sy, oy) = laws
+        v = float(_np.sum(hs * (sx * sy * E[:, 0] + sx * oy * E[:, 1] + ox * sy * E[:, 2] + ox * oy)))
+        return v if _np.isfinite(v) else None
+    v = area(k, hs)
+    if v is not None and a > t[k[0] - 1]:   # less the part of the first interval before a
+        head = area(k[:1], _np.array([a - t[k[0] - 1]]))
+        v = None if head is None else v - head
+    if v is None:
+        return None
+    return v if field == "integral" else v / (b - a)
+
+
 def _row_map(t, t0, t1):
     """(rows, sel): interval ``sel[j]`` of (t0, t1) is ``(t[rows[j]-1], t[rows[j]]]`` (a row
     stored twice keeps its first)."""
@@ -1310,9 +1373,30 @@ SETTLE_ROUND_CAP = 64
 # Relative threshold of the kernel's diode-law check (0 turns it off: tests that
 # isolate another refusal).
 DIODE_LAW_REL = 1e-3
-# The chatter guard's no-advance floor in seconds, a finite time > 0 (None: two locator
-# resolutions): a test knob; other values are refused (OptionsError, option 'chatter_floor').
+# The chatter guard's no-advance floor in seconds, a finite time > 0 and at most the run's
+# length (None: two locator resolutions): a test knob; other values are refused (OptionsError,
+# option 'chatter_floor').
 CHATTER_FLOOR = None
+
+
+def _chatter_floor(t_run: float):
+    """CHATTER_FLOOR checked: a real number (not a bool, which Python reads as 1 s; not a
+    string, which the binding answered with a raw TypeError), finite, > 0, and at most the
+    run's length -- a floor above it refuses every ring of the run as chatter, the harm
+    infinity is refused for."""
+    import math
+    f = CHATTER_FLOOR
+    if f is None:
+        return None
+    ok = isinstance(f, (int, float)) and not isinstance(f, bool) and math.isfinite(f) and f > 0
+    if not ok or f > t_run:
+        raise _options_error(
+            "chatter_floor",
+            f"chatter_floor must be a finite time > 0 in seconds (or None: two locator "
+            f"resolutions); got {f!r}"
+            + (f", which is longer than the run ({t_run:g} s): every ring of it would be "
+               f"refused as chatter" if ok else ""))
+    return float(f)
 # The output rule's sample budget per run (cut steps; output_rtol): past it the rule stops
 # cutting, with diagnostics['output_grid']['output_budget_t'] and one RuntimeWarning.
 OUTPUT_BUDGET = 2_000_000
@@ -1910,7 +1994,7 @@ def run_dsed_from_builder(
             store_every=opts.store_every, event_log=False,
             trust_no_edge=_trust_no_edge(dt, _rec, feed_slot, _n_diodes),
             settle_round_cap=SETTLE_ROUND_CAP, diode_law_rel=DIODE_LAW_REL,
-            chatter_floor=CHATTER_FLOOR,
+            chatter_floor=_chatter_floor(t_window),
             loop_feed=feed_slot.feed,
             t_offset=float(opts.t_start or 0.0) if resume_from is None else 0.0,
             **({"fixed_step": True} if fixed_step else {}),

@@ -60,10 +60,13 @@ def test_the_default_floor_does_not_refuse_that_ring():
         pass
 
 
-@pytest.mark.parametrize("bad", [float("nan"), float("inf"), -float("inf"), 0.0, -1e-9])
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), -float("inf"), 0.0, -1e-9,
+                                 "1e-9", True, 1e300, 2e-8])
 def test_a_floor_that_is_no_finite_positive_time_is_refused_by_name(monkeypatch, bad):
     # NaN used to read as the default and inf refused the real ring above as chatter:
-    # the knob takes a finite time > 0 or None
+    # the knob takes a finite time > 0 or None. A string gave a raw TypeError, True read
+    # as 1 s, and a floor above the run's length (1e300, or 2e-8 s on this 1e-8 s run)
+    # refuses every ring as infinity does: all refused by the option's name.
     monkeypatch.setattr(D, "CHATTER_FLOOR", bad)
     with pytest.raises(p.OptionsError) as ei:
         p.simulate(_rectifier_500mhz(), t_end=1e-8, engine="dsed")

@@ -1446,7 +1446,8 @@ that lost such blips on long steps are fixed (the review's four lossy runs now t
 `dt=1e-9` count). Wave 68 (2026-12-28): the forward converter with coupling 0.99999 and a
 snubber, refused by the end-of-run diode-law check without `dt` (its first 1.28 ns
 rectifier half-wave sat inside the first 3.9 ns scan interval after a start just past the
-threshold), now runs with the `dt=1e-9` run's 12150 events.
+threshold), now runs with the `dt=1e-9` run's events (12150 over 100 µs, 1124 over 20 µs,
+13232 over 200 µs).
 
 A half-bridge LLC with body diodes and 1 nF snubbers across the rectifier diodes (the
 standing battery's `llc`, 0.5 ms) is still refused on `dsed` by the end-of-run diode-law
