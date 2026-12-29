@@ -1134,6 +1134,23 @@ def time_weighted_rms(y: np.ndarray, times: np.ndarray,
     return float(np.sqrt(max(sq, 0.0) / span))
 
 
+def end_band(result) -> float:
+    """How far past its last row a window end on ``result`` is still read (to that row,
+    with a warning): less than one ``dt`` of a fixed-step (``pwl``) run, whose off-grid
+    ``t_end`` stops at the last grid point. The run's own ``dt`` (the final snapshot's
+    grid), never the spacing of the last two stored rows (``store_every`` and event rows
+    change it: a dsed run's last stored step was 0.986 ms of 1 ms). 0 for ``trbdf2`` /
+    ``dsed``, which end at ``t_end``, and where the result does not say."""
+    if getattr(result, "engine_used", None) != "pwl":
+        return 0.0
+    try:
+        dt = float(result.final_snapshot.grid_dt)
+    except (AttributeError, TypeError, ValueError):
+        return 0.0
+    # (1 - 1e-9): an end computed as last + dt lands an ulp either side of it; it is refused
+    return dt * (1.0 - 1e-9) if np.isfinite(dt) and dt > 0.0 else 0.0
+
+
 class TimeWindow:
     """The part ``[t_from, t_to]`` of a run, applied to per-sample
     arrays (``device_loss_summary`` / ``device_thermal_summary``).
@@ -1173,7 +1190,7 @@ class TimeWindow:
 
     def __init__(self, times, t_from=None, t_to=None, *,
                  span: "tuple[float, float] | None" = None,
-                 what: str = "device_loss_summary"):
+                 what: str = "device_loss_summary", band: float = 0.0):
         t = np.asarray(times, dtype=float)
         self.times_full = t
         n = int(t.size)
@@ -1203,9 +1220,10 @@ class TimeWindow:
             a = lo_span
         if hi_span < b <= hi_span + tol:
             b = hi_span
-        elif hi_span == float(t[-1]) and hi_span < b < hi_span + float(t[-1] - t[-2]):
-            # pwl's off-grid tail (t_end 0.1 at dt 3e-6 stops at 0.099999): the last row,
-            # told once; one step or more past it is refused below
+        elif a < hi_span == float(t[-1]) and hi_span < b < hi_span + band:
+            # pwl's off-grid tail (t_end 0.1 at dt 3e-6 stops at 0.099999; ``band``:
+            # end_band, one dt of that run, 0 on the other engines): the last row, told
+            # once; a dt or more past it, or a window that starts past it, is refused below
             warnings.warn(
                 f"{what}: window end {b!r} is past the last row {hi_span!r}; read to "
                 f"{hi_span!r}", UserWarning, stacklevel=3)

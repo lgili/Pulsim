@@ -2484,7 +2484,7 @@ def device_loss_summary(
     states = _states_as_array(result)
     times = _times_as_array(result)
     win = _views.TimeWindow(times, t_from, t_to, span=span,
-                            what="device_loss_summary")
+                            what="device_loss_summary", band=_views.end_band(result))
     times_w = win.times
     T = win.span if times.size > 1 else 1.0
 

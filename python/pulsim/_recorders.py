@@ -529,8 +529,9 @@ def _check_device_atoms(builder, r: "Recorder", p: str, atoms,
 def _refuse(kw: dict, recs: "list[Recorder]", t_start: float,
             t_end: float, tail: "float | None" = None) -> None:
     """``tail``: a reading of a stored result (res.avg ...): a window must also end
-    less than ``tail`` (the last step) past ``t_end``; a run's recorder window may
-    end after it (reported open)."""
+    by ``t_end`` (``_window`` has already read an end less than ``tail`` past it, a
+    pwl run's one dt, as ``t_end``); a run's recorder window may end after it
+    (reported open)."""
     from . import _pulsim
     for r in recs:
         if r.keep not in ("every", "decimate", "none", "times"):
@@ -562,11 +563,12 @@ def _refuse(kw: dict, recs: "list[Recorder]", t_start: float,
         for k, (a, b) in enumerate(r.windows):
             # a window may end after t_end: it is reported open (NaN) and a
             # run resumed from final_snapshot continues it (task 0b.7)
-            if not (t_start <= a < b and a < t_end and (tail is None or b < t_end + tail)):
+            if not (t_start <= a < b and a < t_end and (tail is None or b <= t_end)):
                 raise ValueError(
                     f"recorder {r.name!r}: windows[{k}] = ({a!r}, {b!r}) "
                     f"must satisfy t_start <= t0 < t1 and t0 < t_end "
-                    + ("" if tail is None else f"and t1 < t_end + one step ({tail!r} s) ")
+                    + ("" if tail is None else "and t1 <= t_end " if not tail else
+                       f"and t1 < t_end + one step ({tail!r} s) ")
                     + f"([{t_start!r}, {t_end!r}])")
         if r.period is not None and not (np.isfinite(r.period)
                                          and r.period > 0):
@@ -1464,23 +1466,38 @@ def _simulate_selected(simulate, kw: dict, sel, rest) -> Any:
 
 # ---- measures on the result (add-probes-and-recorders D3, section 4) ----
 
-def _window(res, t0, t1):
+def _window(res, t0, t1, what=None):
     t = np.asarray(res.times, dtype=float)
     if t.size < 2:
         raise ValueError("result: fewer than two samples, nothing to measure")
-    b = float(t[-1]) if t1 is None else float(t1)
-    h = float(t[-1] - t[-2])
-    # a t1 past the last row read NaN with no error. Within 1e-6 of the last step it is
-    # that row (pwl's grid band: a t_end summed from dt lands 2.5e-9*dt past it); within
-    # one step (pwl's off-grid tail: t_end 0.1 at dt 3e-6 stops at 0.099999) it is clamped
-    # to it with one warning; further out _refuse(tail=) refuses it with the other windows
-    if t[-1] < b < t[-1] + h:
-        if b - t[-1] > 1e-6 * h:
-            warnings.warn(
-                f"window end {b!r} is past the last row {float(t[-1])!r}; read to "
-                f"{float(t[-1])!r}", UserWarning, stacklevel=4)
-        b = float(t[-1])
-    return (float(t[0]) if t0 is None else float(t0), b)
+    last = float(t[-1])
+    a = float(t[0]) if t0 is None else float(t0)
+    b = last if t1 is None else float(t1)
+    # a t1 past the last row read NaN with no error. On a pwl result (end_band: its own dt,
+    # not the last stored spacing) within 1e-6*dt it is that row (the grid band: a t_end
+    # summed from dt lands 2.5e-9*dt past it) and within one dt (the off-grid tail: t_end
+    # 0.1 at dt 3e-6 stops at 0.099999) it is read to that row with a warning, once per
+    # result, call site and reading (the readers' own catch_warnings blocks reset Python's
+    # once-per-line registry: three calls warned three times). trbdf2 / dsed end at t_end:
+    # round-off only (1e-9 of the span). Anything else, and a window that starts past the
+    # last row, is left for _refuse(tail=): the error shows the numbers as given.
+    if a < last < b:
+        from ._result_views import end_band
+        band = end_band(res)
+        if b - last <= max(1e-6 * band, 1e-9 * (last - float(t[0]))):
+            b = last
+        elif b - last < band:
+            import sys
+            f = sys._getframe(3)   # the line that called res.avg / rms / integral
+            key = (f.f_code.co_filename, f.f_lineno, what, b)
+            seen = res.__dict__.setdefault("_window_warned", set())
+            if key not in seen:
+                seen.add(key)
+                warnings.warn(
+                    f"window end {b!r} is past the last row {last!r}; read to {last!r}",
+                    UserWarning, stacklevel=4)
+            b = last
+    return (a, b)
 
 
 def _at_or_after(t: float, edge: float, a: float, b: float) -> bool:
@@ -1750,10 +1767,10 @@ def refuse_decimated(res, what: str) -> None:
 
 def _stat(res, probe: str, field: str, t0, t1) -> float:
     refuse_decimated(res, f"res.{'minmax' if field in ('min', 'max') else field}({probe!r})")
-    a, b = _window(res, t0, t1)
+    a, b = _window(res, t0, t1, (field, probe))
     rec = Recorder("_measure", [probe], keep="none", windows=[(a, b)])
-    t = np.asarray(res.times, dtype=float)
-    _refuse({}, [rec], *_window(res, None, None), tail=float(t[-1] - t[-2]))
+    from ._result_views import end_band
+    _refuse({}, [rec], *_window(res, None, None), tail=end_band(res))
     v = None
     if getattr(res, "_interval_sq_fn", None) is not None:   # engine='dsed': exact inside a row
         from ._dsed_dispatch import exact_window

@@ -91,3 +91,87 @@ def test_the_variable_step_engines_end_at_t_end_and_read_without_warning():
         with warnings.catch_warnings():
             warnings.simplefilter("error")
             assert math.isfinite(r.avg("v(k)", 0.05, 0.1))
+
+
+def test_the_clamp_is_pwl_only_and_the_other_engines_refuse_a_window_past_the_end():
+    """Review 2026-12-29a6 (R1): the clamp's band was the last STORED step on every engine.
+    A dsed run of 1 ms whose last stored step was 0.986 ms read a window ending at 1.49 ms
+    to 1 ms with only a warning, and device_loss_summary(t_to=) past the end stopped
+    raising. Only a pwl result has an off-grid tail, and its band is its own dt; on
+    trbdf2 / dsed only round-off (1e-9 of the span) past the last row is that row."""
+    import numpy as np
+    import pytest
+    for engine in ("trbdf2", "dsed"):
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            r = p.simulate(_rc_k(), 1e-3, engine=engine)
+        t = np.asarray(r.times)
+        last, h = float(t[-1]), float(t[-1] - t[-2])
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")   # no clamp warning either
+            for field in ("avg", "rms", "integral"):
+                f = getattr(r, field)
+                assert f("v(k)", 0.5 * last, float(np.nextafter(last, 1.0))) == f("v(k)", 0.5 * last, last)
+                with pytest.raises(ValueError, match=repr(last + 0.5 * h)):
+                    f("v(k)", 0.5 * last, last + 0.5 * h)
+            with pytest.raises(ValueError, match="outside the simulated span"):
+                p.device_loss_summary(_rc_k(), r, t_from=0.5 * last, t_to=last + 0.5 * h)
+            p.device_loss_summary(_rc_k(), r, t_from=0.5 * last, t_to=float(np.nextafter(last, 1.0)))
+
+
+def test_the_pwl_band_is_the_runs_dt_not_the_last_stored_spacing():
+    """A buck's last stored interval is an event piece (shorter than dt): the band stays dt."""
+    import numpy as np
+    import pytest
+    b = p.CircuitBuilder()
+    b.add_voltage_source("V", "in", "gnd", 12.0)
+    b.add_switch("S", "in", "sw", 1e3, 1e-9)
+    b.add_diode("D", "gnd", "sw", 1e3, 1e-9)
+    b.add_inductor("L", "sw", "o", 1e-4)
+    b.add_resistor("R", "o", "gnd", 1.0)
+    dt = 1e-6
+    fn = p.make_pwm_switch_fn(1e5, 0.5, b.switch_index_of("S"), b.graph.num_switches, 9.6e-6)   # an edge at 29.6 us
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.with_event_limits(p.simulate(b, 30.4e-6, engine="pwl", dt=dt, switch_fn=fn))
+        r0 = p.simulate(b, 30.4e-6, engine="pwl", dt=dt, switch_fn=fn)
+    t = np.asarray(r.times)
+    last = float(t[-1])
+    assert abs(last - 30e-6) < 1e-15 and float(t[-1] - t[-2]) < 0.5 * dt   # an event row at the end
+    with pytest.warns(UserWarning, match="past the last row"):
+        v = r0.avg("v(o)", 1e-5, last + 0.9 * dt)
+    assert v == r0.avg("v(o)", 1e-5, last)
+    with pytest.raises(ValueError, match="one step"):
+        r0.avg("v(o)", 1e-5, last + dt)
+    with pytest.warns(UserWarning, match="past the last row"):   # the view's rows: the band is still dt
+        p.device_loss_summary(b, r, switch_fn=fn, t_from=1e-5, t_to=last + 0.9 * dt)
+    with pytest.raises(ValueError):
+        p.device_loss_summary(b, r, switch_fn=fn, t_from=1e-5, t_to=last + dt)
+
+
+def test_a_window_that_starts_past_the_end_is_refused_with_its_own_numbers():
+    """Review 2026-12-29a6 (R4): it warned of a clamp, then raised showing the shortened end."""
+    import pytest
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(_rc_k(), 0.1, engine="pwl", dt=3e-6)
+    last = float(r.times[-1])
+    a, b = last + 1.5e-6, last + 2.1e-6
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        with pytest.raises(ValueError, match=repr(b)):
+            r.avg("v(k)", a, b)
+        with pytest.raises(ValueError, match=repr(b)):
+            p.device_loss_summary(_rc_k(), r, t_from=a, t_to=b)
+
+
+def test_the_clamp_warning_is_told_once_per_call_site():
+    """Review 2026-12-29a6 (R4): three calls from one line warned three times under the
+    default filters (the readers' own catch_warnings blocks reset Python's registry)."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(_rc_k(), 0.1, engine="pwl", dt=3e-6)
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("default")
+        vals = [r.avg("v(k)", 0.05, 0.1) for _ in range(3)]
+    assert len(w) == 1 and vals[0] == vals[1] == vals[2]

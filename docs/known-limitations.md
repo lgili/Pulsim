@@ -1576,10 +1576,12 @@ smallest step of 2.4e-9 s against 3e-8 s; the answers are the same. Measured 202
 `pwl` stops at the last whole step (`t_end=0.1` at `dt=3e-6` ends at 0.099999 s). Since
 [Unreleased] the run warns once at the start, naming the last grid point; a reading window
 (`res.avg` / `rms` / `integral` / `minmax`, `p(X)`, `device_loss_summary`'s `t_to`) that ends
-past the last row by less than one step is read to that row with one warning naming it (it
-read NaN with no error before, on 3.1.0 too), and one ending a step or more past it is refused
-(`ValueError`, as a window before the start). End the window at `res.times[-1]`, or put
-`t_end` on the grid. Measured 2026-12-19; warning 2026-12-28; window rule 2026-12-29.
+past the last row by less than one `dt` of the run is read to that row with one warning naming
+it (it read NaN with no error before, on 3.1.0 too), and one ending a `dt` or more past it is
+refused (`ValueError`, as a window before the start). This holds for `pwl` results only: a
+`trbdf2` / `dsed` result ends at `t_end`, and a window past its last row is refused. End the
+window at `res.times[-1]`, or put `t_end` on the grid. Measured 2026-12-19; warning
+2026-12-28; window rule 2026-12-29.
 
 ## dsed: round-off-decided refusals and high-node diode currents
 

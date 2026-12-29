@@ -41,10 +41,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A reading window that ends past a result's last row returned NaN with no error (`pwl`,
   `t_end` 0.1 at dt 3e-6 ends at 0.099999: `res.avg("v(k)", 0.05, 0.1)` → nan, on 3.1.0
   too). Now, in the shared window helpers (`res.avg` / `rms` / `integral` / `minmax`, `p(X)`,
-  `device_loss_summary`'s `t_to`): an end within 1e-6 of the last step past the last row is
-  that row (silently, the warning's band); within one step it is read to the last row with
-  one `UserWarning` naming both; a step or more past it raises the `ValueError` a window
-  before the start raises. `trbdf2` / `dsed` end at `t_end` exactly and are unaffected.
+  `device_loss_summary`'s and `device_thermal_summary`'s `t_to`), on a `pwl` result only: an
+  end within 1e-6·`dt` past the last row is that row (silently, the warning's band); less
+  than one `dt` of that run past it (the run's own `dt`, not the spacing of the last stored
+  rows) is read to the last row with a `UserWarning` naming both, told once per result and
+  calling line; one `dt` or more past it raises `ValueError`. `trbdf2` / `dsed` results end
+  at `t_end`: there a window end past the last row by more than round-off (1e-9 of the
+  span) raises `ValueError` (it read NaN before; the loss summary already raised). A window
+  that starts past the last row raises with the bounds as given, on every engine.
 - `pulsim.with_event_limits(result, collapse=True)` says that it adds nothing on a `trbdf2`
   or `dsed` result.
 
