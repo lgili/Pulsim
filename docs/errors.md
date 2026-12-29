@@ -47,6 +47,43 @@ message). The same failure outside a transient (a DC operating point on its
 own) stays a plain `RuntimeError` with the same message, so a
 `ConvergenceError` handler does not start catching topology defects.
 
+## Other exception and warning classes
+
+These are public too, but do not derive from `PulsimError` (except
+`XdevError`): catch them by their own name. Grouped by standard base.
+
+**`ValueError`** — the input is wrong; change it.
+
+| Class | Raised when | What to do |
+|---|---|---|
+| `pulsim.xdev.XdevError` (also a `PulsimError`) | `pulsim.xdev` refuses a law, a name or a model: a name that would reach generated C and is not `[A-Za-z][A-Za-z0-9_]*` or is a C keyword, a unit with other characters, a NaN default or bound | fix the named field |
+| `ControlGraphBuildError` | a control graph cannot be built: an algebraic loop, or a closed loop whose chain has continuous blocks and also ticks at a period | pass that chain as `step_observer=`; break the loop with a delay |
+| `pulsim.control.IntegratorLimitsError` | an `Integrator` with `output_min > output_max`, at its first `update()` (not at construction); a control graph refuses it when built | swap or fix the limits |
+| `pulsim.control.LookupTableError` | a `LookupTable1D` whose `xs` decrease somewhere, or whose `xs` and `ys` differ in length, at construction | sort the breakpoints |
+| `RetiredDeviceError` | a builder method whose device was retired (`add_nonlinear_diode`: its law sources power below the knee) | use the replacement the message names |
+| `pulsim.lib.PlecsImportError` | `pulsim.lib.import_plecs_xml` cannot read the file without guessing (an empty, non-numeric or non-finite value, a missing table) | fix the XML or transcribe the datasheet |
+| `pulsim.lib.ProvenanceError` | a part file has no usable `provenance` block (not a mapping, or missing `source`, `source_ref`, `retrieved`, `method`) | add the fields the message lists |
+
+**`LookupError`**
+
+| Class | Raised when | What to do |
+|---|---|---|
+| `pulsim.lib.PartNotFound` | no part file on the search path matches the name (the message lists near names), or the only match is a synthetic illustration and `allow_synthetic` is not set | import the vendor's PLECS file, add a directory to `PULSIM_PARTS_PATH`, or pass `allow_synthetic=True` knowingly |
+
+**`RuntimeError`**
+
+| Class | Raised when | What to do |
+|---|---|---|
+| `DiodeModeInconsistentError` (in `pulsim._pulsim`; catch it as `RuntimeError`) | `engine='dsed'`: a stored sample breaks the PWL diode law (an ON diode carries reverse current, or an OFF one is forward-biased past its threshold) | report it with the circuit; rerun on `engine='trbdf2'` meanwhile |
+
+**`UserWarning`** — the run finished; read the message before trusting the number.
+
+| Class | Emitted when | What to do |
+|---|---|---|
+| `ResolutionWarning` | a `pwl` run with `resolution_diagnostics` on finds that `dt` does not resolve the circuit (a large truncation estimate or a Nyquist alternation, `res.resolution`) | shorten `dt`, or drop `dt` for the variable-step engine |
+| `SourceTermWarning` | a `b_extra_fn` declares `interpolate_between_steps = True` and the run does not apply it (not `pwl`, or not every summed part declares it) | expect the function to be read at the engine's own instants |
+| `GridWarning` | an unweighted sample statistic (`.mean()` and the like) of a `Signal` whose samples are not uniform in time | use `.avg()` / `.rms()` (time-weighted), or `np.asarray(sig)` to mean the samples on purpose |
+
 ## Run diagnostics
 
 The warnings a `simulate()` call emits are also kept on its result, in
