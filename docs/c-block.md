@@ -26,7 +26,12 @@ package (`pulsim.add_c_block`, `pulsim.wire_c_blocks_from_yaml`,
 
 ## Quick start
 
-A proportional gain that reads `V(vout)` and drives a control node:
+A proportional gain that reads `V(vout)` and drives a control node. The
+inline C is compiled when `add_c_block` runs, so this needs a C compiler on
+the `PATH` (`$CC`, `cc`, `gcc` or `clang`); without one `add_c_block` raises
+`RuntimeError: c_block: no C/C++ compiler found for inline source`. Pass a
+precompiled library with `lib=`, or a Python step with `fn=` (slower, see
+[Python](#python)), instead:
 
 ```python
 import pulsim as p
@@ -95,8 +100,8 @@ step(t, dt, in[N], out[M], state)
 The step is a plain callable. Write `out` in place, or `return` a
 length-`M` sequence.
 
-`fn=` runs one Python call per block step and raises a
-`DeprecationWarning` saying so: prefer `code=` (inline C, as in the quick
+`fn=` runs one Python call per block step and warns with a
+`DeprecationWarning` saying so (the block still runs): prefer `code=` (inline C, as in the quick
 start) or `lib=` for a step the kernel runs without Python.
 
 ```python
