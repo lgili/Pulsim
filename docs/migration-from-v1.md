@@ -59,7 +59,7 @@ Performance wins (Release build, M2):
 | Control / blocks   | `SignalEvaluator` + closures      | `p.MixedDomainBlockChain` + `chain.add`  |
 | DC OP              | `circuit.dc_operating_point()`    | `p.compute_dc_op(b)`                     |
 | AC sweep           | `circuit.run_ac_sweep(freqs)`     | `p.run_ac_sweep(b, freqs)`               |
-| Frequency response | `circuit.run_fra(...)`            | `p.run_fra(b, frequencies=..., ...)`     |
+| Frequency response | `circuit.run_fra(...)`            | `pulsim.fra.run_fra(b, frequencies=..., ...)` |
 | Steady-state       | `circuit.run_periodic_shooting()` | `p.run_periodic_shooting(b, t_period)`   |
 | Harmonic spectrum  | `circuit.run_harmonic_balance()`  | `p.run_harmonic_balance(b, period)`      |
 
@@ -136,7 +136,7 @@ results are dataclasses. No hidden state on a "circuit" object.
 | `circuit.simulate(t_end, dt)`          | `p.simulate(b, t_end=…, dt=…)`                                                                         |
 | `circuit.dc_operating_point()`         | `p.compute_dc_op(b)` (Auto strategy by default)                                                        |
 | `circuit.run_ac_sweep(freqs)`          | `p.run_ac_sweep(b, frequencies=…, input_source=…, output_node=…)`                                      |
-| `circuit.run_fra(freqs, ...)`          | not in 3.x: `p.run_ac_sweep(...)` for the small-signal response                                         |
+| `circuit.run_fra(freqs, ...)`          | `from pulsim.fra import run_fra`; `run_fra(b, frequencies=…, injection_state_idx=…, injection_amplitude=…, measurements=[…])` (swept-sine, one transient per frequency; not exported as `p.run_fra`) |
 | `circuit.run_periodic_shooting(T)`     | `p.run_periodic_shooting(b, t_period=…, dt=…)`                                                         |
 | `circuit.run_harmonic_balance(T)`      | not in 3.x: `p.run_periodic_shooting(...)`, then `p.extract_phasor(t, x, f)` per harmonic                |
 | `circuit.parameter_sweep(...)`         | `p.sweep(build_fn, params={...}, ...)` (see [Sweeps](sweeps.md))                                       |
