@@ -297,7 +297,7 @@ void init_module(py::module_& m) {
     // ValueError naming the channel, the block and t (every engine stops at the first).
     static py::object nonfinite_exc =
         pulsim_error_type("NonFiniteControlError", PyExc_ValueError);
-    for (const char* a : {"channel", "block", "detail"}) {
+    for (const char* a : {"channel", "block", "detail", "drives"}) {
         nonfinite_exc.attr(a) = "";
     }
     py::register_exception_translator(
@@ -334,6 +334,7 @@ void init_module(py::module_& m) {
                 inst.attr("t") = e.t;
                 inst.attr("value") = e.value;
                 inst.attr("detail") = e.detail;
+                inst.attr("drives") = e.drives;
                 PyErr_SetObject(nonfinite_exc.ptr(), inst.ptr());
             }
         });
@@ -6900,7 +6901,17 @@ void init_module(py::module_& m) {
         "the graph that saved it. Opaque; does not pickle.");
 
     cxx_block_chain
-        .def(py::init<>())
+        .def(py::init([]() {
+            auto c = std::make_unique<BlockChain>();
+            // a non-finite value on a channel no circuit consumer reads: one warning per run
+            c->set_note_handler([](const std::string& msg) {
+                py::gil_scoped_acquire gil;
+                if (PyErr_WarnEx(PyExc_RuntimeWarning, msg.c_str(), 1) != 0) {
+                    throw py::error_already_set();
+                }
+            });
+            return c;
+        }))
         .def("size", &BlockChain::size)
         .def("reset", &BlockChain::reset)
         .def("save_state", &BlockChain::save_state,
@@ -7058,6 +7069,8 @@ void init_module(py::module_& m) {
                             "make_signal_gate: switch index out of range");
                     }
                     g.pairs.emplace_back(self.slot(ch), idx);
+                    self.note_consumer(g.pairs.back().first,
+                                       "the gate of switch index " + std::to_string(idx));
                 }
                 return g;
             }, py::arg("num_switches"), py::arg("mapping"), py::keep_alive<0, 1>(),

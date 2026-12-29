@@ -100,3 +100,62 @@ def test_the_python_helpers_refuse_too():
     pi = p.PIController(Kp=0.02, Ki=20.0, output_min=0.05, output_max=0.95)
     with pytest.raises(p.NonFiniteControlError):
         pi.update(setpoint=math.nan, measured=1.0, dt=1e-4)
+
+
+# ---- review 2026-12-29a6 (R2, R4): refused where it is USED -------------------------------
+
+def _graph_loop(b, build):
+    g = MixedDomainBlockChain(rate=Rate(T), label_time=True)
+    build(g)
+    obs = g.make_step_observer(b)
+    g._cxx_chain.set_output("duty", 0.5)
+    sw = g._cxx_chain.make_pwm_gate(b.graph.num_switches, [("duty", b.switch_index_of("Q"), T, 0.0)])
+    return ClosedLoop(switch_fn=sw, step_observer=obs, duty_history=[], error_history=[], period=T)
+
+
+def _duty_only(g):
+    g.add("cb", PythonBlock(lambda t: 0.5), inputs=dict(t="time"), output="duty")
+
+
+def _duty_and_monitor(g):   # 'eff' is 0/0 at t = 0 and drives nothing
+    _duty_only(g)
+    g.add("eff", PythonBlock(lambda t: t / t if t > 0 else math.nan), inputs=dict(t="time"),
+          output="eff")
+
+
+@pytest.mark.parametrize("engine, kw", ENGINES, ids=[e for e, _ in ENGINES])
+def test_a_nan_on_a_channel_nothing_consumes_warns_once_and_the_run_is_unchanged(engine, kw):
+    """On 94aee20b9 the monitoring channel aborted all three engines at t = 0 ("a diverged
+    controller"); before round 6 the run was byte-identical to the loop without it."""
+    import numpy as np
+    b = _buck()
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        r = p.simulate(b, 2 * T_BAD, engine=engine, closed_loops=[_graph_loop(b, _duty_and_monitor)], **kw)
+    notes = [str(x.message) for x in w if x.category is RuntimeWarning and "control:" in str(x.message)]
+    assert len(notes) == 1, notes
+    assert "channel 'eff'" in notes[0] and "t = 0 s" in notes[0] and "is nan" in notes[0]
+    b0 = _buck()
+    r0 = _run(b0, _graph_loop(b0, _duty_only), engine, kw)
+    assert np.asarray(r.states).tobytes() == np.asarray(r0.states).tobytes()
+    assert np.asarray(r.times).tobytes() == np.asarray(r0.times).tobytes()
+
+
+@pytest.mark.parametrize("engine, kw", ENGINES, ids=[e for e, _ in ENGINES])
+def test_a_nan_a_comparator_would_hide_is_refused_at_its_source(engine, kw):
+    """NaN > threshold is False: the comparator turns it into a finite duty 0. The source
+    channel reaches the PWM duty through that block, so it is refused there, stating the
+    fact and what it drives (no guess at the cause)."""
+    def build(g):
+        g.add("src", PythonBlock(lambda t: 0.3 if t < T_BAD else math.nan), inputs=dict(t="time"),
+              output="a")
+        g.add("cmp", p.Comparator(threshold=0.5), inputs=dict(input_value="channel:a"), output="duty")
+    b = _buck()
+    with pytest.raises(p.NonFiniteControlError) as ei:
+        _run(b, _graph_loop(b, build), engine, kw)
+    e = ei.value
+    assert e.block == "src" and e.channel == "a"
+    assert e.t == pytest.approx(T_BAD, abs=2 * T)   # two control periods: the tick lands on the engine's grid
+    assert "PWM duty of switch index 0" in e.drives and "it drives" in str(e)
+    assert "diverged" not in str(e)
+

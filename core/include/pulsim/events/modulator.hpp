@@ -111,7 +111,7 @@ struct CarrierPwm {
 
     void apply(Real t, topology::SwitchStateMask& m) const {
         const Real d = duty_at(t);
-        // A NaN duty (a diverged controller) held the switch OFF and +inf ON: refused
+        // A NaN duty held the switch OFF and +inf ON: refused
         if (!std::isfinite(d)) [[unlikely]] refuse_duty(d, t);
         const auto p = pwm_phase::cycle_position(t, phase, T);
         if (ls < 0) {

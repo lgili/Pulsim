@@ -963,6 +963,16 @@ public:
         return j;
     }
 
+    /// A circuit consumer of slot `s` the chain does not hold itself (a gate built on
+    /// its signals): `what` names it in a refusal ("the gate of switch index 2").
+    void note_consumer(Index s, std::string what) {
+        if (s >= 0) consumers_.push_back({s, std::move(what)});
+    }
+    /// Called once per run with the note of the first non-finite value on a channel
+    /// that reaches no circuit consumer (the binding warns); the note stays readable.
+    void set_note_handler(std::function<void(const std::string&)> f) { note_fn_ = std::move(f); }
+    [[nodiscard]] const std::string& nonfinite_note() const noexcept { return nonfinite_note_; }
+
     /// A controlled source driven by signal `name`: b_extra[row] +=
     /// gain * value (the value the sinks see, after compute_delay).
     void add_source_sink(const std::string& name, Index row, Real gain) {
@@ -1182,6 +1192,7 @@ public:
     void reset() {
         for (auto& b : blocks_) if (b.reset) b.reset();
         std::fill(ctx_.sig.begin(), ctx_.sig.end(), Real{0});
+        nonfinite_note_.clear();
         b_extra_map_.clear();
         clear_recordings();
         n_evals_ = 0;
@@ -1446,6 +1457,13 @@ public:
         return &duties_.back().second;
     }
 
+    /// A gate read a value that is no number on slot `s` (set from outside the blocks).
+    [[noreturn]] void refuse_gate(Index s, Index idx, Real t, Real v) const {
+        throw events::NonFiniteControlError(
+            s >= 0 ? slot_names_[static_cast<Size>(s)] : std::string{}, "", t, v,
+            "gate signal of switch index " + std::to_string(idx));
+    }
+
     /// Value of slot `s` (sinks resolved to a slot at build time).
     [[nodiscard]] Real signal(Index s) const noexcept {
         return ctx_.at(s);
@@ -1624,24 +1642,87 @@ private:
         return Real{1e-9} * g.period;
     }
 
-    /// Block i's step, refusing the first value it writes that is no finite number
-    /// (NaN, +-inf), naming the channel, the block and t; a block refusing its own
-    /// state (a PI integrator) is named here.
+    /// Block i's step. A value it writes that is no finite number (NaN, +-inf) is
+    /// refused where it is USED: when its channel reaches a circuit consumer (a gate,
+    /// a PWM duty, a controlled source), directly or through the blocks that read it
+    /// (a comparator or a clamp would turn it into a finite wrong value), naming the
+    /// channel, the block, t and what it drives. A channel that reaches none (a
+    /// monitoring quantity, 0/0 at t = 0) is noted once per run and the run goes on.
+    /// A block refusing its own state (a PI integrator) is judged by its outputs.
     void step_checked_(Size i) {
         try {
             blocks_[i].step(ctx_);
         } catch (const events::NonFiniteControlError& e) {
             if (!e.block.empty()) throw;
-            throw events::NonFiniteControlError(e.channel, blocks_[i].name, ctx_.t, e.value, e.detail);
+            nonfinite_(i, Index{-1}, e.value, e.detail);
         }
         for (const Index s : blocks_[i].writes) {
             if (s < 0) continue;
             const Real v = ctx_.sig[static_cast<Size>(s)];
-            if (!std::isfinite(v)) [[unlikely]] {
-                throw events::NonFiniteControlError(slot_names_[static_cast<Size>(s)], blocks_[i].name,
-                                                    ctx_.t, v, "output");
+            if (!std::isfinite(v)) [[unlikely]] nonfinite_(i, s, v, "output");
+        }
+    }
+
+    /// Per slot, 1 + the index in live_what_ of a circuit consumer it reaches (0: none).
+    /// Rebuilt when the graph or its consumers changed; only a non-finite value asks.
+    void live_slots_() {
+        const std::array<Size, 5> sig{blocks_.size(), duties_.size(), sinks_.size(),
+                                      consumers_.size(), slot_names_.size()};
+        if (sig == live_sig_ && live_.size() == slot_names_.size()) return;
+        live_sig_ = sig;
+        live_.assign(slot_names_.size(), Size{0});
+        live_what_.clear();
+        const auto mark = [&](Index s, const std::string& what) {
+            if (s < 0 || static_cast<Size>(s) >= live_.size() || live_[static_cast<Size>(s)]) return;
+            live_what_.push_back(what);
+            live_[static_cast<Size>(s)] = live_what_.size();
+        };
+        for (const auto& c : consumers_) mark(c.slot, c.what);
+        for (const auto& d : duties_) mark(d.first, "a PWM duty");
+        for (const auto& k : sinks_) mark(k.slot, "a controlled source");
+        // a block with no declared output acts by a side effect (it writes b_extra, it
+        // calls Python), and a continuous block is part of the circuit's equations
+        for (const auto& b : blocks_) {
+            if (!b.writes.empty() && !b.cont_desc) continue;
+            for (const Read& r : b.reads) mark(r.slot, "block '" + b.name + "'");
+        }
+        for (bool changed = true; changed;) {
+            changed = false;
+            for (const auto& b : blocks_) {
+                Size w = 0;
+                for (const Index s : b.writes)
+                    if (s >= 0 && live_[static_cast<Size>(s)]) w = live_[static_cast<Size>(s)];
+                if (!w) continue;
+                for (const Read& r : b.reads) {
+                    if (r.slot < 0 || live_[static_cast<Size>(r.slot)]) continue;
+                    live_[static_cast<Size>(r.slot)] = w;
+                    changed = true;
+                }
             }
         }
+    }
+
+    /// Block i wrote the non-finite `v` on slot `s` (-1: it refused its own state).
+    void nonfinite_(Size i, Index s, Real v, const std::string& detail) {
+        live_slots_();
+        const auto& blk = blocks_[i];
+        Size w = s >= 0 ? live_[static_cast<Size>(s)] : Size{0};
+        if (s < 0) {
+            for (const Index o : blk.writes)
+                if (o >= 0 && live_[static_cast<Size>(o)]) w = live_[static_cast<Size>(o)];
+        }
+        const std::string ch = s >= 0 ? slot_names_[static_cast<Size>(s)] : std::string{};
+        if (w || (s < 0 && blk.writes.empty())) {
+            throw events::NonFiniteControlError(ch, blk.name, ctx_.t, v, detail,
+                                                w ? live_what_[w - 1] : std::string{});
+        }
+        if (!nonfinite_note_.empty()) return;
+        nonfinite_note_ = std::format(
+            "control: the {} of block '{}'{} is {} at t = {:.12g} s. It reaches no switch gate, "
+            "PWM duty or controlled source, so the run goes on; told once per run (later "
+            "non-finite values on unused channels are not listed).",
+            detail, blk.name, ch.empty() ? std::string{} : " on channel '" + ch + "'", v, ctx_.t);
+        if (note_fn_) note_fn_(nonfinite_note_);
     }
 
     void sync_duties() noexcept {
@@ -1968,6 +2049,13 @@ private:
     std::vector<Real> pub_;
     std::deque<std::pair<Index, events::DutyRegister>> duties_;   // PWM legs
     std::vector<Sink> sinks_;
+    struct Consumer { Index slot; std::string what; };
+    std::vector<Consumer> consumers_;        // gates built on the chain's signals
+    std::vector<Size> live_;                 // live_slots_
+    std::vector<std::string> live_what_;
+    std::array<Size, 5> live_sig_{};
+    std::function<void(const std::string&)> note_fn_;
+    std::string nonfinite_note_;             // the run's first unused non-finite value
     std::uint64_t n_calls_ = 0;
     // require_continuous_bound: the run that last synced the continuous
     // part, the run that last called the chain, and its first instant
@@ -2049,13 +2137,17 @@ make_chain_switch_fn(BlockChain& chain, Size num_switches,
     std::vector<std::pair<Index, Index>> pairs;
     for (const auto& [ch, idx] : channel_to_switch) {
         pairs.emplace_back(chain.slot(ch), idx);
+        chain.note_consumer(pairs.back().first, "the gate of switch index " + std::to_string(idx));
     }
     auto* chain_ptr = &chain;
-    return [chain_ptr, num_switches, pairs](Real /*t*/) {
+    return [chain_ptr, num_switches, pairs](Real t) {
         topology::SwitchStateMask mask{num_switches};
         for (const auto& [s, idx] : pairs) {
-            if (chain_ptr->sink_value(s) > Real{0.5}) {
+            const Real v = chain_ptr->sink_value(s);
+            if (v > Real{0.5}) {
                 mask.set(static_cast<Size>(idx), true);
+            } else if (!(v <= Real{0.5})) [[unlikely]] {   // NaN read as OFF before
+                chain_ptr->refuse_gate(s, idx, t, v);
             }
         }
         return mask;
@@ -2085,6 +2177,7 @@ struct ChainPwmGate {
             }
         }
         this->chain = &chain;
+        chain.note_consumer(slot, "the PWM duty of switch index " + std::to_string(idx));
         legs.push_back(events::CarrierPwm{period, phase, chain.duty_register(slot), idx});
         leg_slots.push_back(slot);
     }
@@ -2122,8 +2215,11 @@ struct ChainSignalGate {
         chain->require_continuous_bound(t);
         topology::SwitchStateMask mask{num_switches};
         for (const auto& [s, idx] : pairs) {
-            if (chain->sink_value(s) > Real{0.5}) {
+            const Real v = chain->sink_value(s);
+            if (v > Real{0.5}) {
                 mask.set(static_cast<Size>(idx), true);
+            } else if (!(v <= Real{0.5})) [[unlikely]] {   // NaN read as OFF before
+                chain->refuse_gate(s, idx, t, v);
             }
         }
         return mask;

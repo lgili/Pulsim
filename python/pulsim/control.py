@@ -103,8 +103,8 @@ def pwm_on(t: float, period: float, duty: float, phase: float = 0.0) -> bool:
     if not math.isfinite(duty):   # NaN read as OFF and inf as ON before: refused
         from ._pulsim import NonFiniteControlError  # type: ignore[import-not-found]
         e = NonFiniteControlError(
-            f"control: the PWM duty is {duty} at t = {t:.12g} s (a diverged controller or "
-            f"a NaN / inf reference); to hold a switch off, give the duty 0.")
+            f"control: the PWM duty is {duty} at t = {t:.12g} s; the run is stopped rather "
+            f"than reading it as OFF / ON. To hold a switch off, give the duty 0.")
         e.t, e.value, e.detail = float(t), float(duty), "PWM duty"
         raise e
     x = (t - phase) / period

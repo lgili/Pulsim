@@ -1269,6 +1269,7 @@ class NonFiniteControlError(ValueError, PulsimError):
     block: typing.ClassVar[str] = ''
     channel: typing.ClassVar[str] = ''
     detail: typing.ClassVar[str] = ''
+    drives: typing.ClassVar[str] = ''
 class SwitchStateMask:
     """
     Bit-vector identifying the on/off state of every switching branch. Construct with the total number of switches the cache enumerates (use `graph.num_switches`); then call `.set(i, True)` to flip individual bits.
