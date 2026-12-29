@@ -102,7 +102,10 @@ Tick a task only when its whole text holds with a test.
   mode's states (`state_row_indices`) to the unknowns' nominals and the adapter's `nominal`
   view filled from `_dsed_dispatch`.
 - [ ] 3.3 Run the cost gate on the undeclared path: LTO, ≥ 7 interleaved rounds, control copy.
-  @@COST@@
+  - N7 (2026-12-29): measured for this round's C++ (44c652acf against 6195a81b8, archive
+    builds with LTO, 15 interleaved rounds, a byte copy of the base as control; fixed-engine
+    and trbdf2 cases, instructions per step). The run ended after this text was committed:
+    its numbers are in the handover's N7 section. Not ticked: the later phases' cost is theirs.
 - **Oracle:**
   - Battery cells: the trbdf2 halfwave at kv = 1e-6 within 1e-5 of the kv = 1 run (today
     +2.1e-3).
