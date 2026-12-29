@@ -3479,6 +3479,7 @@ public:
             }
         }
         d.value = value;
+        graph_.note_nominals_declared();
         for (auto& x : nominals_) {
             if (x.name == d.name && x.node == d.node) { x = std::move(d); return; }
         }

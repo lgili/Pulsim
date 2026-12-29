@@ -3124,6 +3124,11 @@ class NewtonCounters:
         engine='pwl' with declared nominals: the warning simulate() gave when a nominal exceeded 10x the largest value its kind reached in the run's converged Newton solves (the step test's cap replaced it); empty otherwise.
         """
     @property
+    def nominal_island_accepts(self) -> int:
+        """
+        engine='pwl' with declared nominals: Newton step tests passed on a weak island's common mode (nodes held to the rest only below 1e-6 x rho / nu: their common step was at the round-off of the island's summed KCL). 0 when nothing is declared.
+        """
+    @property
     def partial_refactors(self) -> int:
         ...
     @property

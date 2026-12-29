@@ -146,6 +146,16 @@ inline void warn_removed_in_4_0(const char* msg) {
     }
 }
 
+// add-variable-nominal-and-units: a raw kernel entry takes a graph and no circuit, so the
+// nominals declared on its builder (set_nominal) do not reach the run. Said, not dropped.
+inline void warn_nominals_unread(const pulsim::topology::Graph& graph, const char* who) {
+    if (!graph.nominals_declared()) return;
+    const std::string msg = std::string{who} + ": this circuit declares nominal values "
+        "(set_nominal), which this raw kernel entry does not read: the run uses the absolute "
+        "tolerances. simulate() and Simulation read them.";
+    if (PyErr_WarnEx(PyExc_UserWarning, msg.c_str(), 1) != 0) throw py::error_already_set();
+}
+
 void init_module(py::module_& m) {
     m.doc() = "Pulsim kernel — PWL state-space cache, "
               "trapezoidal companion, Newton, and the "
@@ -3726,6 +3736,10 @@ void init_module(py::module_& m) {
         .def_readonly("partial_refactors",
                       &solver::NewtonCounters::partial_refactors)
         .def_readonly("lm_attempts", &solver::NewtonCounters::lm_attempts)
+        .def_readonly("nominal_island_accepts", &solver::NewtonCounters::nominal_island_accepts,
+            "engine='pwl' with declared nominals: Newton step tests passed on a weak island's "
+            "common mode (nodes held to the rest only below 1e-6 x rho / nu: their common step was "
+            "at the round-off of the island's summed KCL). 0 when nothing is declared.")
         .def_readonly("nominal_cap_note", &solver::NewtonCounters::nominal_cap_note,
             "engine='pwl' with declared nominals: the warning simulate() gave when a nominal "
             "exceeded 10x the largest value its kind reached in the run's converged Newton "
@@ -5825,6 +5839,7 @@ void init_module(py::module_& m) {
            std::vector<bool> tick_catch_ups,
            std::vector<std::int32_t> tick_slots,
            blockchain::BlockChain* cont_chain) {
+            warn_nominals_unread(graph, "run_transient");
             // add-unified-event-queue group 5: Python tick sources, which
             // the kernel's queue schedules (source j calls tick_fns[j]).
             // a graph's queue tick (CxxChainTick) runs in C++, no GIL
@@ -7977,6 +7992,7 @@ void init_module(py::module_& m) {
            device::DevicePath device_path, int mode_selection, int integrator,
            int roundoff_floor, bool trace_forced, bool refine_probe_solves,
            Real interp_tol, blockchain::BlockChain* cont_chain, bool edge_limits) {
+            warn_nominals_unread(graph, "run_transient_trbdf2");
             solver::BExtraFn b_extra_fn;
             std::function<Real(Real)> unused_next_jump;  // trbdf2 lands its ticks
             resolve_b_extra(b_extra_obj, b_extra_fn, unused_next_jump);
@@ -8185,6 +8201,7 @@ void init_module(py::module_& m) {
            std::optional<ShouldContinueFn> should_continue_arg,
            std::optional<std::shared_ptr<streaming::LiveRing>> live_ring_arg,
            py::object resume_from) {
+            warn_nominals_unread(graph, "run_transient_with_chain");
             const pwl::NonlinearRefreshFn nl_refresh = transient_refresh(
                 graph, pool, enable_nonlinear_refresh, "pwl");
             // The declarations run_transient reads (a native schedule's

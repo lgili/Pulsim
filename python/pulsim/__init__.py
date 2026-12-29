@@ -5263,6 +5263,9 @@ def _run_pwl(plan):
         if step_observer is not None and not (_plan._kernel_ticks
                                               or _plan._queue_groups) \
         else None
+    if cxx_chain is not None and _via_sim \
+            and _run_circuit.nominal_tables()[0]:
+        cxx_chain = None  # declared nominals: the object's run reads them
     if cxx_chain is not None and _via_sim:  # the raw chain entry point
         if cache is None:  # (a hook's run keeps the object's cache/builder)
             cache = _new_pwl_cache(builder, _run_circuit, dt)

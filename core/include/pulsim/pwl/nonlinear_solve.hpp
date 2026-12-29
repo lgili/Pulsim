@@ -95,6 +95,13 @@ struct NewtonWorkspace {
     std::vector<Real> dx_kind_now;       // per kind: max |x_j| of the iterate under test
     std::vector<Real> dx_kind_peak;      // per kind: max |x_j| over the run's converged solves
     bool dx_scale_evaluated = false;     // the nominal test ran at least once
+    // With dx_scale: per node row, the conductance at or below which a coupling does not hold
+    // the node (1e-6 * rho_k / nu_k, tasks 4.2's rule): newton_nominal_island_dx_ok.
+    Vector dx_weak_g;
+    std::uint64_t island_cm_accepts = 0; // step tests passed on an island's common mode
+    std::vector<Index> cm_up, cm_ref, cm_cnt;   // scratch of that test
+    std::vector<Real> cm_s, cm_a, cm_g, cm_r;
+    std::vector<char> cm_need;
 
     // Counters, monotonic over the workspace's life.
     std::uint64_t solves         = 0;   // solve_with_newton_b_extra calls
@@ -120,6 +127,7 @@ struct NewtonWorkspace {
         c.lm_attempts = lm_attempts;
         c.lm_floor_accepts = lm_floor_accepts;
         c.lm_plain_retakes = lm_plain_retakes;
+        c.nominal_island_accepts = island_cm_accepts;
         c.iterations_per_solve = std::move(iterations_per_solve);
         return c;
     }
@@ -533,13 +541,140 @@ inline bool newton_direct_form_iterate(
     return false;
 }
 
+/// The declared-nominal step test where the per-unknown one fails on node voltages only
+/// (add-variable-nominal-and-units 5.2 / 4.2). Nodes joined by couplings above the weak
+/// conductance 1e-6 * rho / nu and held to everything else only at or below it form an
+/// island (one node alone too: its row is the island's sum). Its rows sum terms R (10 S x 24 V on each side of a 0.1 Ohm resistor) that cancel
+/// to the hold's current, so its common mode is fixed to eps * R / G at best (G its hold: 3e-9 S
+/// of OFF devices gives ~7e-5 V) and Newton's step along it is that round-off at every
+/// iteration: 3.4 % of a DCM boost stage's solves spent the 50-iteration budget there. An
+/// island's common step c passes when the whole step changes the island's summed KCL by at
+/// most kOmega * eps * R (that sum, the one equation that fixes c, cannot tell the two
+/// iterates apart; a neighbouring island's c enters it through the weak couplings) and
+/// |c| <= 1e-4 of its kind's magnitude; every node of the island then takes the per-unknown
+/// test on its step less c. Islands are read from the iteration's own Jacobian (w.J), so a
+/// conducting device, a capacitor to ground or a source holds its nodes and the plain test
+/// stands.
+PULSIM_HOOKS_NOINLINE inline bool newton_nominal_island_dx_ok(
+    NewtonWorkspace& w, const Vector& x, const Vector& dx, Real alpha, Real tol_dx, Index nn) {
+    // a sum of the island's rows rounds within eps * R; measured on that stage: |c| up to
+    // 3.5 eps R / G over 20 ms (2.5e-4 V)
+    constexpr Real kOmega = Real{16};
+    constexpr Real kEps = std::numeric_limits<Real>::epsilon();
+    const sparse::Matrix& J = w.J;
+    const Index n = dx.size();
+    if (nn < 2 || nn > n || J.rows() != n || J.cols() != n || w.dx_weak_g.size() != n) return false;
+    const auto un = static_cast<std::size_t>(nn);
+    const auto at = [](Index i) { return static_cast<std::size_t>(i); };
+    auto& up = w.cm_up;   // union-find over the nodes; nn = ground
+    up.resize(un + 1);
+    for (Index i = 0; i <= nn; ++i) up[at(i)] = i;
+    const auto root = [&](Index i) {
+        while (up[at(i)] != i) i = up[at(i)] = up[at(up[at(i)])];
+        return i;
+    };
+    const auto join = [&](Index a, Index b) { up[at(root(a))] = root(b); };
+    auto& s = w.cm_s;         // per row: the sum of its node-column entries (a uniform shift's effect)
+    auto& sa = w.cm_a;        // per row: the sum of their magnitudes
+    auto& first = w.cm_ref;   // per branch row: the first node column it reads
+    auto& own = w.cm_r;       // per branch row: |its own current's coefficient|
+    s.assign(at(n), Real{0});
+    sa.assign(at(n), Real{0});
+    first.assign(at(n), Index{-1});
+    own.assign(at(n), Real{0});
+    for (Index c = nn; c < n; ++c) {
+        for (sparse::Matrix::InnerIterator it(J, c); it; ++it) {
+            if (it.row() == c) own[at(c)] = std::abs(it.value());
+        }
+    }
+    for (Index c = 0; c < nn; ++c) {
+        for (sparse::Matrix::InnerIterator it(J, c); it; ++it) {
+            const Index r = it.row();
+            const Real v = it.value();
+            if (v == Real{0}) continue;
+            if (r >= nn) {
+                // A branch equation ties the nodes it reads: rigidly (a source: no own current
+                // in it), or through the conductance |v| / own. An inductor's is h / 2L: on a
+                // 1e-10 s sub-step it is 1e-8 S and the inductor is a current source between
+                // two islands, whose levels differ by (2L / h) x the current's round-off.
+                if (own[at(r)] != Real{0} && !(std::abs(v) > w.dx_weak_g[c] * own[at(r)])) continue;
+                s[at(r)] += v;
+                sa[at(r)] += std::abs(v);
+                if (first[at(r)] < 0) first[at(r)] = c;
+                else join(first[at(r)], c);
+            } else {
+                s[at(r)] += v;
+                if (r != c && std::abs(v) > w.dx_weak_g[r]) join(r, c);
+            }
+        }
+    }
+    for (Index r = 0; r < n; ++r) {   // a row that a uniform shift changes holds its nodes
+        if (r < nn) {
+            if (std::abs(s[at(r)]) > w.dx_weak_g[r]) join(r, nn);
+        } else if (first[at(r)] >= 0 && std::abs(s[at(r)]) > Real{1e-9} * sa[at(r)]) {
+            join(first[at(r)], nn);
+        }
+    }
+    auto& cnt = w.cm_cnt;
+    auto& ref = w.cm_ref;   // (`first` is done: the same scratch)
+    auto& need = w.cm_need;
+    cnt.assign(un + 1, Index{0});
+    ref.assign(un + 1, Index{-1});
+    need.assign(un + 1, char{0});
+    const Index gr = root(nn);
+    for (Index k = 0; k < nn; ++k) {
+        const Index r = root(k);
+        if (r != gr && cnt[at(r)]++ == 0) ref[at(r)] = k;
+    }
+    const auto lim = [&](Index k) {
+        return tol_dx * std::min(w.dx_scale[k], Real{10} * std::max(Real{1},
+            w.dx_kind_now[w.dx_kind[at(k)]]));
+    };
+    bool any = false;
+    for (Index k = 0; k < n; ++k) {
+        if (std::abs(alpha * dx[k]) < lim(k)) continue;
+        if (k >= nn) return false;
+        const Index r = root(k);
+        if (r == gr) return false;
+        need[at(r)] = 1;
+        any = true;
+    }
+    if (!any) return true;
+    auto& dF = w.cm_g;   // per island: the change of its summed KCL under the step
+    auto& R = w.cm_r;    // per island: the magnitudes its rows sum
+    dF.assign(un + 1, Real{0});
+    R.assign(un + 1, Real{0});
+    for (Index c = 0; c < n; ++c) {
+        const Real xc = std::abs(x[c]), dc = alpha * dx[c];
+        for (sparse::Matrix::InnerIterator it(J, c); it; ++it) {
+            if (it.row() >= nn) continue;
+            const Index rr = root(it.row());
+            if (!need[at(rr)]) continue;
+            R[at(rr)] += std::abs(it.value()) * xc;
+            dF[at(rr)] += it.value() * dc;
+        }
+    }
+    for (Index k = 0; k < nn; ++k) {
+        const Index r = root(k);
+        if (!need[at(r)]) continue;
+        const Real c = alpha * dx[ref[at(r)]];
+        if (!(std::abs(alpha * dx[k] - c) < lim(k))) return false;   // the step inside the island
+        if (k != ref[at(r)]) continue;
+        if (!(std::abs(c) <= Real{1e-4} * std::max(Real{1}, w.dx_kind_now[w.dx_kind[at(k)]]))
+            || !(std::abs(dF[at(r)]) <= kOmega * kEps * R[at(r)])) return false;
+    }
+    ++w.island_cm_accepts;
+    return true;
+}
+
 /// The declared-nominal step test (NewtonWorkspace::dx_scale): every unknown within
 /// tol_dx * max(1, nu_k), nu_k capped at 10x the largest magnitude of the iterate's unknowns
 /// of the same kind (voltages by voltages, currents by currents), so a nominal declared far
-/// too large loosens the test to 1e-8 of its kind's own scale at most. Out of line and called
-/// only when dx_scale is set: the undeclared path runs none of it.
+/// too large loosens the test to 1e-8 of its kind's own scale at most; node voltages that
+/// fail it may pass as a weak island's common mode (newton_nominal_island_dx_ok, `nn` nodes).
+/// Out of line and called only when dx_scale is set: the undeclared path runs none of it.
 PULSIM_HOOKS_NOINLINE inline bool newton_nominal_dx_ok(
-    NewtonWorkspace& w, const Vector& x, const Vector& dx, Real alpha, Real tol_dx) {
+    NewtonWorkspace& w, const Vector& x, const Vector& dx, Real alpha, Real tol_dx, Index nn) {
     const Index n = dx.size();
     if (w.dx_scale.size() != n || n == 0 || x.size() != n
         || w.dx_kind.size() != static_cast<std::size_t>(n)) return false;
@@ -549,11 +684,14 @@ PULSIM_HOOKS_NOINLINE inline bool newton_nominal_dx_ok(
         m = std::max(m, std::abs(x[k]));
     }
     w.dx_scale_evaluated = true;
+    bool node_fails = false;
     for (Index k = 0; k < n; ++k) {
         const Real cap = Real{10} * std::max(Real{1}, w.dx_kind_now[w.dx_kind[static_cast<std::size_t>(k)]]);
-        if (!(std::abs(alpha * dx[k]) < tol_dx * std::min(w.dx_scale[k], cap))) return false;
+        if (std::abs(alpha * dx[k]) < tol_dx * std::min(w.dx_scale[k], cap)) continue;
+        if (k >= nn) return false;
+        node_fails = true;
     }
-    return true;
+    return !node_fails || newton_nominal_island_dx_ok(w, x, dx, alpha, tol_dx, nn);
 }
 
 /// With declared nominals: the largest |x_k| per kind over the run's converged solves
@@ -1229,7 +1367,10 @@ inline void solve_with_newton_in_place(
         }
         // The absolute step test, or the declared-nominal one (newton_nominal_dx_ok).
         const bool dx_ok = last_dx_norm < tol_dx
-            || (w.dx_scale.size() != 0 && newton_nominal_dx_ok(w, x, dx, alpha, tol_dx));
+            || (w.dx_scale.size() != 0
+                // (the island rule reads w.J: only for a step solved with that J, not LM's J + lambda I)
+                && newton_nominal_dx_ok(w, x, dx, alpha, tol_dx,
+                                        last_step_plain ? static_cast<Index>(graph.num_nodes()) : Index{0}));
         if (dx_ok && last_res_norm < tol_res) {
             if (roundoff != nullptr) roundoff->consecutive = 0;
             if (w.dx_scale.size() != 0) newton_nominal_record_peak(w, x);
