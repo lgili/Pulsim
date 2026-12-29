@@ -38,10 +38,16 @@ def test_product_of_two_readings_is_the_capacitor_energy(kw, probe):
 
 def test_window_bounds_inside_a_row_interval():
     a, b = 0.37e-6, 0.81e-6   # both inside the single row interval of output_rtol=0
-    ref = _run()               # no grid option: rows placed by the output rule
-    want = 0.5 * C * (float(ref.at("v(k)", b)) ** 2 - float(ref.at("v(k)", a)) ** 2)
+    # the closed form (underdamped step response from rest): 1.8965239794096895e-09 J
+    w0, al = 1.0 / np.sqrt(L * C), np.sqrt(L / C) / Q / (2 * L)
+    wd = np.sqrt(w0 * w0 - al * al)
+
+    def v(t):
+        return 10.0 * (1 - np.exp(-al * t) * (np.cos(wd * t) + al / wd * np.sin(wd * t)))
+
+    want = 0.5 * C * (v(b) ** 2 - v(a) ** 2)
     got = float(_run(output_rtol=0.0).integral("v(k)*i(L)", a, b))
-    assert got == pytest.approx(want, rel=1e-5)
+    assert got == pytest.approx(want, rel=1e-6)
 
 
 def test_another_expression_the_rows_do_not_resolve_warns():

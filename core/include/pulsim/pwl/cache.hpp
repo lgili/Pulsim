@@ -1167,7 +1167,17 @@ public:
             DenseMatrix PGas = P * Gas;
             if (ns > 0) {
                 DenseMatrix S = Gsa * PGas - Gss, GsaP = Gsa * P;
-                if (d == 0 && na > 0) {   // regular G_aa: the solves refined as above
+                // The solves refined as above, for a rank-deficient G_aa too (d > 0: an
+                // inductor cut-set, a floating group). P is an explicit (pseudo-)inverse:
+                // P·G_as cancels the group's common mode (1/g_tie) down to its differential
+                // part, so it carries g_in·eps·g_in/g_tie of rounding into S. Unrefined at
+                // d > 0, a 1e6 S ON diode in a group tied by 1 MΩ put ±100 S on the row of
+                // a 100 µF ‖ 5 Ω capacitor (−0.2 S): the mode had an eigenvalue of
+                // +1.16e6 /s and an ideal LLC (L_r in series with the primary) read 6277 V
+                // for 28.5 V. The iteration x += P·(r − G_aa·x) contracts by eps·cond per
+                // pass on the row space P spans (the left-null part of r is P's kernel), and
+                // a column that does not contract keeps its plain value, as before.
+                if (na > 0) {
                     Vector xb = Vector::Zero(na), Sb = Vector::Zero(ns);
                     refine_schur_(Gaa.sparseView(), Gas.sparseView(), Gsa.sparseView(),
                                   Gss.sparseView(), Vector::Zero(na), Vector::Zero(ns),
