@@ -1460,7 +1460,7 @@ Wave 69 (2026-12-29) found the path: the settle keeps D3 OFF; the default mode g
 (`guard_check_`) judges that mode on its own trajectory, sees D3 forward-biased before its
 first horizon (100 h_e) and lets the complementarity selection turn D3 ON at the event.
 On the settled mode D3 crosses V_f by itself 1.064 ps later, a crossing the scan locates
-(a run with the guard off takes it there; average output 31.78344479 V vs 31.78344494 V
+(a test-only run with the guard's step h_e set to 0 takes it there; average output 31.78344479 V vs 31.78344494 V
 with the repair). The repair is premature; its cure in the guard's horizon rule is open.
 
 ## `dsed` losses on an output grid

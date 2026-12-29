@@ -43,12 +43,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   sources since the wave-66 scan start inside the band: every step start read each diode
   predicate's significance bound, rebuilding the source vector about five times per diode.
   The bound now reads each time once (engine CPU vs the pushed head, 9 interleaved
-  rounds: bridge 1.45x -> 1.10x, three-phase rectifier 1.72x -> 1.14x; the remaining cost
+  rounds: bridge 1.45x -> 1.10-1.15x, three-phase rectifier 1.72x -> 1.14x; the remaining cost
   is the bound's own reads, open); same steps, events and rows. `res.exact` gains `n_start_probes` / `n_start_probe_hits` (the scan's start probe).
 - `pulsim._dsed_dispatch.CHATTER_FLOOR` (a test knob) is `None` by default and takes only a
   finite time > 0; NaN, infinities, zero and negative values are refused with an
-  `OptionsError` naming `chatter_floor` (NaN used to mean the default and 1e300 refused a
-  real ring as chatter).
+  `OptionsError` naming `chatter_floor` (NaN used to mean the default and an infinite floor
+  refused every real ring as chatter).
 
 ### Fixed (wave 68, exact engine)
 
