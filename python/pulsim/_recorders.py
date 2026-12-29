@@ -1780,11 +1780,31 @@ def _stat(res, probe: str, field: str, t0, t1) -> float:
                   .windows[probe][field][0])
     if field in ("integral", "avg"):   # impulses too (an impulse has no finite RMS: left out)
         q = _impulse_term(res, probe, a, b)
+        src = 0.0 if q else _source_power_impulse(res, probe, a, b)
+        q += src
         if q:
             v += q if field == "integral" else q / (b - a)
-        if getattr(res, "reinit_records", None):
+        if getattr(res, "reinit_records", None) and not src:
             _warn_excluded_impulse(res, probe, field, v * (b - a) if field == "avg" else v, a, b)
     return v
+
+
+def _source_power_impulse(res, probe: str, a: float, b: float) -> float:
+    """``p(V)`` of a voltage source: the charge a re-initialisation puts through it in
+    zero time, at the source's (held) voltage. ``i(V)`` and ``v(a)*i(V)`` read it;
+    ``p(V)`` left it out (10 V onto 1 uF: -1.0e-4 J read for -2.0e-4 J)."""
+    m = _POWER_PROBE.match(probe)
+    builder = getattr(res, "_builder", None)
+    if m is None or builder is None or not getattr(res, "reinit_records", None):
+        return 0.0
+    name = m.group(1)
+    d = _descriptor(builder, name) or {}
+    if d.get("kind") != "voltage_source":
+        return 0.0
+    n1, n2 = next(x.terminals for x in builder.devices() if x.name == name)
+    g1, g2 = (k < 0 for k in d["nodes"][:2])
+    v = f"v({n1})" if g2 else f"(0-v({n2}))" if g1 else f"(v({n1})-v({n2}))"
+    return _impulse_term(res, f"{v}*i({name})", a, b)
 
 
 def _warn_excluded_impulse(res, probe: str, field: str, e_read: float, a: float, b: float) -> None:
@@ -1835,7 +1855,12 @@ def result_avg(self, probe: str, t0=None, t1=None) -> float:
     the capacitor's dump: :func:`_diode_state.dump_right_limits`), which the
     in-loop window keeps (``p(D1)`` of a flyback with 10 pF across its
     secondary: 6 % apart). ``p()`` and nonlinear devices keep the
-    line (O(h^2)). A window bound inside an interval that has a mean
+    line (O(h^2)): the product's samples joined by a line, where the product
+    of a linear ``v`` and ``i`` is a parabola (per step ``-h/6 * dv * di``:
+    ``p(Q1)`` of a pulsed buck at ``dt`` = 1e-7 reads +2.35e-5, +1.47e-6 at
+    ``dt``/4). :func:`pulsim.device_loss_summary` integrates ``i^2`` of the
+    linear current exactly (+5.3e-8 there), as ``res.rms("i(Q1)")**2 * R_on``
+    does: take a device's conduction loss from those. A window bound inside an interval that has a mean
     (a decimated run's merged interval, an exact-engine interval) cuts
     that interval's pieces: interpolated, not its exact part (store_every
     = 100 read up to 6e-2 off at such a bound; dsed 7e-6 to 2.3e-4). A device

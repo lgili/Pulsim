@@ -652,9 +652,9 @@ def with_event_limits(result, collapse: bool = False):
     collapses inside the step after an event: snubbed boost (``dt`` = T/400,
     a 100 nF or 1 nF capacitor across the diode) diode charge +10.5 % /
     +15.4 % (the 700 A right limit at turn-on decays in 0.1 ns / 1 ps),
-    ``res.avg`` −8.0e-4 / −1.0e-5 against KCL (the same as the exact
-    engine: the turn-on's ``capacitor_loop`` charge is in
-    ``reinit_records`` only). Also +3.25e-4 on a 325 V / 1 mΩ bridge's
+    ``res.avg`` −8.1e-8 / −2.2e-7 against KCL (it adds the turn-on's
+    ``capacitor_loop`` charge from ``reinit_records``; −8.0e-4 / −1.0e-5
+    before it did). Also +3.25e-4 on a 325 V / 1 mΩ bridge's
     diode charge at ``dt`` = 1 µs (``res.avg``: −3e-12). Without the
     restart rule the two agree (snubbed boost: both +6.8e-12). On
     ``trbdf2`` ``res.avg`` itself starts each step at a diode event's
