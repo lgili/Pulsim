@@ -1844,6 +1844,8 @@ SimulationResult.integral = _rec_mod.result_integral  # type: ignore[attr-define
 SimulationResult.minmax = _rec_mod.result_minmax      # type: ignore[attr-defined]
 SimulationResult.at = _rec_mod.result_at              # type: ignore[attr-defined]
 SimulationResult.device_output = _rec_mod.result_device_output  # type: ignore[attr-defined]
+from . import _units as _units_mod  # noqa: E402
+_units_mod.install(SimulationResult)  # res.unit, res.state_units, record .units
 
 
 class DerivedReadings:
