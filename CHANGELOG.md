@@ -25,7 +25,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   within 1e-12 above 1 is rounding and is read as +-1 without a word, in `add_transformer`
   and `add_inductor_coupling` alike; `add_inductor_coupling` now takes the sign range of
   `add_transformer`, `[-1, 1]` (a negative `k` is the second winding reversed; it refused
-  `k < 0` by convention only, with "reverse one winding" as the advice). A PWM voltage
+  `k < 0` by convention only, with "reverse one winding" as the advice;
+  `add_multi_winding_transformer` keeps `[0, 1]` per pair, its matrix being checked as a
+  whole). A PWM voltage
   source with `frequency <= 0` is refused (a flat 0 V before); its duty outside `[0, 1]`
   follows the PWM factories: ONE `UserWarning` per build naming the device, and the source
   is held at its high (duty > 1) or low (duty < 0) level, as it always was.
@@ -48,16 +50,22 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     it reaches a consumer still infinite, naming the block that produced it; and where it
     would be KEPT: a block with memory (integrator, PI / PID, filter, differentiator,
     delay, sample-and-hold, ...) on the way to a consumer whose stored state takes a
-    non-finite value is refused at that tick, naming the producer. (One tick of +inf into
+    non-finite value is refused at the tick it stores it, naming the producer, whether the
+    value came from a block of the same pass, a slower rate group, or `set_channel`. (One
+    tick of +inf into
     `Integrator -> Limiter` left the state at inf for the rest of the run and the duty
     pinned at 0.9, v(out) 24.8 V, without a word.) A block that clamps its own state and
-    stays finite goes on (`Integrator(max=0.9)`, `RateLimiter`).
+    stays finite goes on (`Integrator(max=0.9)`, `RateLimiter`). Not seen (see
+    `docs/known-limitations.md`): state a Python or C block keeps for itself, and a block
+    whose own state overflows from finite inputs (its infinite output is judged where it
+    is used).
   - A kernel `PwmGenerator` block's duty / frequency input is a PWM duty like a registered
     one: an inf duty held the switch ON silently, where Python's `pwm_on(inf)` refuses.
   - **`g.get(name)`: where the read is made decides what it is.** Made while a Python
     switch function runs, it decides a gate: the channel counts as used from then on and a
     non-finite value raises there, naming the block (a NaN read as `g.get('gs') > 0.5` held
-    the switch OFF, v(out) 3.35 V for 10.5 V). Made from a step observer, after the run or
+    the switch OFF, v(out) 3.35 V for 10.5 V); on every engine, and also when `simulate()`
+    combines that function with a loop's or a C block's gate. Made from a step observer, after the run or
     at top level it is monitoring: it never refuses and marks nothing, so logging a
     0/0-at-start efficiency with `get()` runs byte-identical to not logging it.
   - A channel no consumer reads (a monitoring quantity that is 0/0 at t = 0) does not stop
@@ -105,6 +113,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the window lost the charge (−1.5e-5 J for −1.15e-4 J; the stored row at the step holds
   the value before it) and a grounded pulse / PWM source across a capacitor raised
   `UnsupportedError`, even with its edge at t = 0, where it is the DC source (1.2e-4 J).
+  A source the control graph drives (`drive_source`, a C block's `v` wire) follows the same
+  convention on `pwl`, read from the first stored row after the instant.
   `pwl` and `trbdf2`; `dsed` still refuses a capacitor loop closed by a time-varying source.
 - `steady_state_stats` kept its two-limit view alive while `res.avg` / `res.rms` built
   theirs (`boost_realistic_mosfet_v14`, 50 001 rows with 1.28 M restart sub-steps: peak RSS

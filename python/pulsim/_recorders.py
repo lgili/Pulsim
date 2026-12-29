@@ -1875,7 +1875,17 @@ def _source_power_impulse(res, probe: str, a: float, b: float) -> float:
         return _impulse_term(res, f"{v}*i({name})", a, b)
     # off ground both nodes jump with the charge; the voltage across a DC source does not
     dv = np.asarray(res.v(n1)) - np.asarray(res.v(n2))
-    return float(dv[0]) * _impulse_term(res, f"i({name})", a, b)
+    if np.ptp(dv) <= 1e-9 * np.max(np.abs(dv)):
+        return float(dv[0]) * _impulse_term(res, f"i({name})", a, b)
+    # a source the control graph drives (drive_source, a C block's 'v' wire) is a
+    # 'voltage_source' whose value steps at a tick: the same convention, its value after the
+    # instant, here the first stored row past it (-1.5e-5 J read for -1.15e-4 J).
+    # shortcut: with store_every > 1, or a source moved again before that row, the row's value
+    t = np.asarray(res.times, dtype=float)
+    return float(sum(dv[min(int(np.searchsorted(t, float(r.t), side="right")), len(t) - 1)] * float(c)
+                     for r in res.reinit_records if _in_window(float(r.t), a, b)
+                     for dev, c in zip(r.devices, list(getattr(r, "charges", None) or ()))
+                     if dev == name and np.isfinite(c)))
 
 
 def _warn_excluded_impulse(res, probe: str, field: str, e_read: float, a: float, b: float) -> None:

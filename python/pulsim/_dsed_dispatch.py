@@ -1797,6 +1797,8 @@ def run_dsed_from_builder(
     # Eagerly resolve the initial mask so any extractor failure
     # (floating cap, nonlinear device, etc.) surfaces NOW rather than
     # mid-simulation.
+    # shortcut: called from Python, so a graph get() inside is a monitoring read here (the
+    # engine's own calls are gate reads); route it through the kernel if a t = 0 value matters
     initial_mask = sf(0.0)   # the engine's clock (simulate() shifts the gate)
     if resume_from is not None:
         initial_mask = SwitchStateMask(builder.graph.num_switches)

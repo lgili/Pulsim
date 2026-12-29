@@ -183,3 +183,26 @@ def test_a_stepping_source_delivers_its_charge_at_its_value_after_the_step(kind,
         r = p.simulate(_pulse_onto_c(kind, floating), _T1, engine=engine, **kw)
         e = -float(r.integral("p(P)"))
     assert e == pytest.approx(_E_SOURCE[(kind, floating)], rel=1e-3)
+
+
+@pytest.mark.parametrize("floating, exact", [(False, 10 * _C * 10 + 100 / _R * 1e-4),
+                                             (True, 10 * _C * 10 + 10 * 15 / _R * 1e-4)])
+def test_a_graph_driven_source_that_steps_reads_the_same_convention(floating, exact):
+    """A source the control graph drives is a plain 'voltage_source' whose value steps at a
+    tick (0 -> 10 V at 1e-4 s here): off ground it read -1.5e-5 J for -1.15e-4 J.
+    (`pwl`; on `trbdf2` such a step leaves no record: docs/known-limitations.md.)"""
+    b = p.CircuitBuilder()
+    lo = "gnd"
+    if floating:
+        b.add_voltage_source("V1", "m", "gnd", 5.0)
+        lo = "m"
+    b.add_capacitor("C1", "a", "gnd", _C, c0=0.0)
+    b.add_resistor("R1", "a", "gnd", _R)
+    ch = p.MixedDomainBlockChain(rate=p.Rate(1e-4))
+    ch.add("g", p.Gain(k=1e5), inputs=dict(x="time"), output="y")
+    ch.drive_source(b, "y", ("v", "a", lo))
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(b, _T1, engine="pwl", dt=1e-7, step_observer=ch.make_step_observer(b))
+        e = -float(r.integral(f"p({b._graph_driven[0]})"))
+    assert e == pytest.approx(exact, rel=1e-3)

@@ -262,7 +262,7 @@ def test_a_pwm_source_inside_zero_to_one_builds_without_a_word():
 
 @pytest.mark.parametrize("sign", [1.0, -1.0])
 def test_a_coupling_one_rounding_error_above_one_is_one(sign):
-    """Second review: 1 + 2e-16 (0.1 * 10, a square root of a ratio) is rounding, read as +-1
+    """Second review: 1 + 4e-16 (0.1 * 10, a square root of a ratio) is rounding, read as +-1
     in both builders; 1 + 1e-9 is a value and is refused, naming device 'T' and 'k'."""
     k = sign * (1.0 + 4e-16)
     r1 = p.simulate(_xfmr(k), 2e-4, engine="pwl", dt=1e-6)

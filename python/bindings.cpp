@@ -5191,7 +5191,11 @@ void init_module(py::module_& m) {
                     s.follows_controller = true;
                     cpp_fns.emplace_back(std::move(s));
                 } else {
-                    cpp_fns.emplace_back(fn.cast<SwitchScheduleFn>());
+                    // a Python part of the combination is a Python switch function still
+                    cpp_fns.emplace_back([f = fn.cast<SwitchScheduleFn>()](Real t) {
+                        const pulsim_bindings_common::InSwitchFn in_fn;
+                        return f(t);
+                    });
                 }
             }
             py::object out = py::cast(sources::make_combined_switch_fn(

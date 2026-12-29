@@ -430,3 +430,61 @@ def test_a_non_finite_duty_into_a_pwm_block_is_refused(engine, kw, bad):
     with pytest.raises(p.NonFiniteControlError) as ei:
         _run(b, loop, engine, kw)
     assert ei.value.block == "src" and ei.value.channel == "a"
+
+
+@pytest.mark.parametrize("engine, kw", ENGINES, ids=[e for e, _ in ENGINES])
+def test_a_get_in_a_switch_function_combined_with_a_loop_gate_decides_a_gate(engine, kw):
+    """Own review: simulate() combines a loop's gate with the user's switch_fn in the kernel
+    (make_combined_switch_fn), a path that called the Python function outside the guard: its
+    get() was a monitoring read there and the NaN held Q2 OFF under the one-time note."""
+    b = _buck()
+    b.add_switch("Q2", "in", "x", 1e2, 1e-9)
+    b.add_resistor("R2", "x", "gnd", 100.0)
+    g = MixedDomainBlockChain(rate=Rate(T), label_time=True)
+    _duty_only(g)
+    g.add("flag", PythonBlock(lambda t: 1.0 if t < T_BAD else math.nan), inputs=dict(t="time"), output="gs")
+    obs = g.make_step_observer(b)
+    g._cxx_chain.set_output("duty", 0.5)
+    n, i2 = b.graph.num_switches, b.switch_index_of("Q2")
+    gate = g._cxx_chain.make_pwm_gate(n, [("duty", b.switch_index_of("Q"), T, 0.0)])
+
+    def sw(t):
+        m = p.SwitchStateMask(n)
+        m.set(i2, g.get("gs") > 0.5)
+        return m
+
+    loop = ClosedLoop(switch_fn=gate, step_observer=obs, duty_history=[], error_history=[], period=T)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        with pytest.raises(p.NonFiniteControlError, match=r"get\('gs'\)") as ei:
+            p.simulate(b, 2 * T_BAD, engine=engine, closed_loops=[loop], switch_fn=sw, **kw)
+    assert ei.value.block == "flag"
+
+
+@pytest.mark.parametrize("how", ["set_channel", "slower_rate"])
+@pytest.mark.parametrize("engine, kw", ENGINES, ids=[e for e, _ in ENGINES])
+def test_an_infinity_that_arrives_from_outside_the_pass_is_not_kept_either(engine, kw, how):
+    """Own review: the state counts were taken at the first non-finite WRITE of a pass, after
+    the integrator had already stored a value that came from a set_channel or from a slower
+    rate group's earlier tick: Integrator -> Limiter stayed silent again. The watch starts
+    where the value first appears and lasts until it is gone."""
+    b = _buck()
+    g = MixedDomainBlockChain(rate=Rate(T), label_time=True)
+    if how == "slower_rate":
+        g.add("src", PythonBlock(lambda t: math.inf if abs(t - T_BAD) < T else 0.0), inputs=dict(t="time"),
+              output="a", rate=Rate(2 * T))
+    g.add("m", p.control.Integrator(1.0), inputs=dict(x="channel:a", dt="dt"), output="i")
+    g.add("lim", p.control.Limiter(0.05, 0.9), inputs=dict(x="channel:i"), output="duty")
+    obs0 = g.make_step_observer(b)
+    g._cxx_chain.set_output("duty", 0.5)
+    sw = g._cxx_chain.make_pwm_gate(b.graph.num_switches, [("duty", b.switch_index_of("Q"), T, 0.0)])
+
+    def obs(t, x):
+        if how == "set_channel":   # held over one control period, so that a tick reads it
+            g._cxx_chain.set_channel("a", math.inf if T_BAD <= t < T_BAD + 1.5 * T else 0.0)
+        obs0(t, x)
+
+    loop = ClosedLoop(switch_fn=sw, step_observer=obs, duty_history=[], error_history=[], period=T)
+    with pytest.raises(p.NonFiniteControlError) as ei:
+        _run(b, loop, engine, kw)
+    assert "stored state of block 'm'" in ei.value.drives and ei.value.channel == "a"

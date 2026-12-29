@@ -395,6 +395,7 @@ public:
     }
 
     PyMask operator()(Real t) const {
+        const pulsim_bindings_common::InSwitchFn in_fn;   // a graph get() made here decides a gate
         return PyMask{fn_(t)};
     }
 
@@ -2105,6 +2106,7 @@ void init_module(py::module_& m) {
                 // Generic Python fallback (Bridge.11 path).
                 py::gil_scoped_acquire gil;
                 if (n_python_calls) ++*n_python_calls;
+                const pulsim_bindings_common::InSwitchFn in_fn;
                 return fn_(t).cast<SSM>();
             }();
             if (check_width_) {
