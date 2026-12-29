@@ -412,7 +412,7 @@ void init_module(py::module_& m) {
             },
             "(nominal, row_nominal): one nominal per unknown (state layout, "
             "CircuitBuilder.state_var_names()) and one per residual row, both "
-            "empty when nothing is declared. No engine reads them yet.")
+            "empty when nothing is declared. Read by engine='pwl' (its Newton step test) only.")
         .def("scope_of", [](const Circuit& c, std::string_view n) {
                 return std::string{c.lowered().scope_path(c.scope_of(n))};
             }, py::arg("name"),

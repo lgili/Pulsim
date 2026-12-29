@@ -129,7 +129,10 @@ for name, (value, _reason) in pulsim.suggest_nominals(b).items():
     b.set_nominal(name, value)
 ```
 
-In this release nominals are stored only (`nominal_of`, YAML `nominals:`,
-the circuit's `value_hash`); no engine reads them, so every number is the
-same with or without them. A later release scales the solver's tolerances
-by them.
+In this release one engine reads them: `engine='pwl'` widens its Newton step
+test per unknown to `tol_newton_dx * max(1, nominal)` (capped at 10x the
+circuit's largest value), so a 400 V node accepts a 4e-7 V step where the
+absolute test asks for 1e-9 V. A nominal at or below 1 changes nothing; the DC
+operating point keeps its absolute test. The other engines read nothing yet
+(`nominal_of`, YAML `nominals:` and the `value_hash` carry them); a later
+release scales their tolerances too.

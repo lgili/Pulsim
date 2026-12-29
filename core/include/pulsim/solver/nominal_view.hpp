@@ -3,7 +3,7 @@
 // add-variable-nominal-and-units 2.2 (design 5.2): the per-unknown nominal
 // `nu` and per-residual-row nominal `rho` an engine may read
 // (`ir::Circuit::nominal()` / `row_nominal()`). Empty = the undeclared path.
-// Phase 2 adds the view only: no engine reads it yet.
+// Read by the fixed engine's Newton step test (5.2, run_transient.hpp).
 
 #include "pulsim/numeric/types.hpp"
 

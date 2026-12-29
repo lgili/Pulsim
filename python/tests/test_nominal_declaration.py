@@ -1,8 +1,8 @@
 """Declaring nominal values (add-variable-nominal-and-units 2.1-2.3).
 
-``CircuitBuilder.set_nominal`` stores a magnitude per unknown; in this phase
-nothing reads it, so every number is unchanged (the battery's control test
-pins bit-identity on four engines). Here: validation, spellings, the value
+``CircuitBuilder.set_nominal`` stores a magnitude per unknown; the fixed
+engine's Newton step test reads it (5.2: test_newton_nominal_scaling.py), the
+other engines do not (the battery's control test pins bit-identity on them). Here: validation, spellings, the value
 hash, YAML both ways, the lowered tables and the rho rule, carrying by name
 through a winding / saturable core, and ``suggest_nominals``.
 """

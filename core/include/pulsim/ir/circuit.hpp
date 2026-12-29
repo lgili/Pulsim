@@ -353,6 +353,8 @@ public:
     /// when nothing is declared. No engine consumes them yet.
     [[nodiscard]] std::span<const Real> nominal() const { return tables_().nominal; }
     [[nodiscard]] std::span<const Real> row_nominal() const { return tables_().row_nominal; }
+    /// Any nominal declared, without filling the lazy tables (a run reads the tables only then).
+    [[nodiscard]] bool has_nominals() const noexcept { return !d_->lowered.nominals().empty(); }
     /// The declared nominal of a node / device (`"v(out)"`, `"i(L1)"` too), or none.
     [[nodiscard]] std::optional<Real> nominal_of(std::string_view name) const {
         return d_->lowered.nominal_of(name);

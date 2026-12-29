@@ -379,7 +379,7 @@ struct SimulationOptions {
     }
 
     /// add-variable-nominal-and-units 2.2: declared nominals (empty: the
-    /// undeclared path). No consumer yet.
+    /// undeclared path). Read by run_transient's Newton step test (5.2).
     NominalView nominal{};
 };
 

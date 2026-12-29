@@ -204,6 +204,8 @@ def grade(circuit, engine, kz, kv):
 
 # Measured on the 2026-12-28 build (feat/nominal-phase2, nominals stored
 # only): the failing cells and what they read. A cell not listed passes.
+# N5 (2026-12-29): the fixed engine's nominal step test (5.2) cured the pwl
+# buck_l1 cells at kv = 1e4 (P_D +5.61e-4 / +3.40e-4 at kz = 1e-3 / 1).
 MEASURED: "dict[tuple, str]" = {
     # decided at round-off: 0 rejects unperturbed, 52 on 15 of 61 fuzz seeds (tools/fuzzplug.py)
     ('thermal_rc', 'trbdf2', 1e+06, 1e4): 'rejects 52 vs 0 at an ulp perturbation (round-off)',
@@ -251,8 +253,6 @@ MEASURED: "dict[tuple, str]" = {
     ('bridge', 'dsed', 1e+06, 1e-06): 'refused: UnsupportedError: dsed at t = 4.456483993e-05 s: th',
     ('bridge', 'dsed', 1e+06, 1): 'refused: UnsupportedError: dsed at t = 4.456483993e-05 s: th',
     ('bridge', 'dsed', 1e+06, 10000): 'refused: UnsupportedError: dsed at t = 4.456483993e-05 s: th',
-    ('buck_l1', 'pwl', 0.001, 10000): 'P_D +5.61e-04 rel',
-    ('buck_l1', 'pwl', 1, 10000): 'P_D +3.40e-04 rel',
     ('buck_l1', 'pwl', 1e+06, 1e-06): 'vo -4.90e-04 rel; iL_rms -4.83e-04 rel; P_D -4.17e-04 rel',
     ('buck_l1', 'trbdf2', 0.001, 1e-06): 'rejects 0 vs 7',
     ('buck_l1', 'trbdf2', 0.001, 10000): 'rejects 10 vs 7',
@@ -358,11 +358,14 @@ def test_failure_kind_check_catches_a_crash_and_a_moved_drift():
                                      "refused: UnsupportedError: dsed at t = 4.456483993e-05 s: th")
 
 
-@pytest.mark.parametrize("circuit,engine", [(c, e) for c in CIRCUITS for e in _engines(c)])
+@pytest.mark.parametrize("circuit,engine",
+                         [(c, e) for c in CIRCUITS for e in _engines(c) if e != "pwl"])
 def test_declared_nominals_change_no_number(circuit, engine):
-    """The undeclared-path control: declaring nominals stores them only, so
-    every time and state of a run is bit-identical to the same run without
-    them (at the battery's extreme level and at the base)."""
+    """The undeclared-path control: on the engines that do not read nominals
+    yet, declaring them changes nothing, so every time and state of a run is
+    bit-identical to the same run without them (at the battery's extreme
+    level and at the base). The fixed engine reads them in its Newton step
+    test (5.2): test_newton_nominal_scaling.py."""
     for kz, kv in ((1.0, 1.0), (1e6, 1e-6)):
         try:
             *_, a = run_cell(circuit, engine, kz, kv, nominals=False)

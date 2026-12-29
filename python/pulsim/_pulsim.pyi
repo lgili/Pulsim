@@ -4530,7 +4530,7 @@ class Circuit:
         """
     def nominal_tables(self) -> tuple[list[float], list[float]]:
         """
-        (nominal, row_nominal): one nominal per unknown (state layout, CircuitBuilder.state_var_names()) and one per residual row, both empty when nothing is declared. No engine reads them yet.
+        (nominal, row_nominal): one nominal per unknown (state layout, CircuitBuilder.state_var_names()) and one per residual row, both empty when nothing is declared. Read by engine='pwl' (its Newton step test) only.
         """
     def parameters(self) -> list[Parameter]:
         """

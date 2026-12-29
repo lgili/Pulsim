@@ -427,6 +427,13 @@ Otherwise use (b) with the per-variable branch out of line (`PULSIM_STEP_DRIVER`
   **excluded**. It keeps its absolute 1e-9 test even with nominals declared. A floor keeps a
   tightened test reachable: `tol·ν_k` is never below `4·eps·max(|x_k|, ν_k)` (the existing
   round-off acceptance N4/N5, applied per unknown).
+  N5 (2026-12-29, first slice, fixed engine only): the test is `|dx_k| < tol_dx·min(max(1, ν_k),
+  10·max(1, ‖x‖∞))`, an alternative to the absolute test (never tighter, so the floor is moot),
+  `rel = tol_dx` as above. The accepted error is at most `|dx|·q/(1−q)` for a contraction rate
+  q: N4 measured q ≈ 0.54 (16 iterations from 2.7e-5 to 1.44e-9 V) on the six-step drive, so
+  ≤ 1.2·tol·ν = 4.7e-7 V on a 400 V node (1.2e-9 of it). The 10·‖x‖∞ cap is the answer to a
+  nominal declared far too large: the residual tests alone did not hold a floating island's
+  common mode (4e8 on 400 V nodes moved its peak 515 → 409 V without the cap).
 - **Bands (E*, R*, D4–D11).** The literal `1` in `1e-8·(1 + |s|)` becomes ν_k of that state.
   The `1` in `g_off/g_on·(1 + …)` becomes ν_v of the device's anode. `CircuitScale` gains
   per-port vectors `vscale_p`, `iscale_p`, used in place of the global pair when given. The

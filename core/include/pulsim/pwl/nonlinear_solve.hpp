@@ -86,6 +86,11 @@ struct NewtonWorkspace {
     // Opt-in (the transient engines' run workspaces): after a failed line search, later
     // searches of that solve may take 32 halvings instead of 8. See the backtrack in solve_with_newton_in_place.
     bool deep_backtrack = false;
+    // Opt-in (the fixed engine's run workspace, add-variable-nominal-and-units 5.2): one
+    // max(1, nu_k) per unknown from declared nominals; the step test then also passes when
+    // every |dx_k| < tol_dx * min(dx_scale_k, 10 * max(1, ||x||_inf)). Empty (nothing
+    // declared, every other caller): the absolute ||dx||_inf < tol_dx alone, bit for bit.
+    Vector dx_scale;
 
     // Counters, monotonic over the workspace's life.
     std::uint64_t solves         = 0;   // solve_with_newton_b_extra calls
@@ -1184,7 +1189,18 @@ inline void solve_with_newton_in_place(
                 }
             }
         }
-        if (last_dx_norm < tol_dx && last_res_norm < tol_res) {
+        // The declared-nominal step test (NewtonWorkspace::dx_scale): each unknown within
+        // tol_dx * max(1, nu_k), nu_k capped at 10x the iterate's largest magnitude, so a
+        // nominal declared far too large loosens the test to 1e-8 of the circuit's own scale
+        // at most (a cap only: never looser than the declared nu_k).
+        const auto nominal_dx_ok = [&]() -> bool {
+            if (w.dx_scale.size() != dx.size() || dx.size() == 0) return false;
+            const Real cap = Real{10} * std::max(Real{1}, x.cwiseAbs().maxCoeff());
+            return ((alpha * dx).cwiseAbs().array()
+                    < tol_dx * w.dx_scale.array().min(cap)).all();
+        };
+        const bool dx_ok = last_dx_norm < tol_dx || nominal_dx_ok();
+        if (dx_ok && last_res_norm < tol_res) {
             if (roundoff != nullptr) roundoff->consecutive = 0;
             return;
         }
@@ -1206,8 +1222,9 @@ inline void solve_with_newton_in_place(
         // assembled RHS terms, which is what the residual is a
         // difference OF. This can only make runs that used to abort succeed;
         // it never loosens the dx criterion, which is the one that
-        // says the ANSWER stopped moving.
-        if (last_dx_norm < tol_dx) {
+        // says the ANSWER stopped moving (dx_ok: the absolute test, or the
+        // declared-nominal one above).
+        if (dx_ok) {
             const Real scale = std::max({
                 Real{1},
                 x.size() == 0 ? Real{0} : x.cwiseAbs().maxCoeff(),

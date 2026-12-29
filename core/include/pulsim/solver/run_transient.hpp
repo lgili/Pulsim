@@ -975,6 +975,15 @@ inline SimulationResult run_transient(
     pwl::PwlSegment retry_seg;                      // off-nominal-dt companion
     pwl::NewtonWorkspace newton_ws;   // one Newton analysis per pattern per run
     newton_ws.deep_backtrack = true;  // buck_igbt's step 2-cycle at 7.8e-6 s (nonlinear_solve.hpp)
+    // add-variable-nominal-and-units 5.2: declared nominals widen each unknown's Newton step
+    // test to tol_dx * max(1, nu_k) (NewtonWorkspace::dx_scale); the DC point keeps its own
+    // absolute test. Out of line: it runs once.
+    [&]() PULSIM_STEP_DRIVER {
+        if (opts.nominal.nu.size() == state_size) {
+            newton_ws.dx_scale = Eigen::Map<const Vector>(opts.nominal.nu.data(),
+                static_cast<Index>(state_size)).cwiseMax(Real{1});
+        }
+    }();
     const sparse::Matrix* sens_J_lin = nullptr;   // the last Newton solve's J_lin
     // add-parameter-sensitivities group 5: the stage recurrence (step/
     // sensitivity.hpp); off (no params) it is one test per step.

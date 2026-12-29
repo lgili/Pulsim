@@ -130,6 +130,13 @@ Tick a task only when its whole text holds with a test.
   `|r_r| < tol_res·ρ_r`, and the `4·eps·max(|x_k|,ν_k)` floor (N1–N6, N10). Turn it on at the
   pwl transient step and the trbdf2 stage solves only when nominals are declared. The DC
   cascade (N9) stays absolute.
+  - partial (N5, 2026-12-29): the step test only, on the fixed engine only
+    (`NewtonWorkspace::dx_scale`, filled by `run_transient` from the declared nu): a step also
+    passes when every `|dx_k| < tol_dx·min(max(1, ν_k), 10·max(1, ‖x‖∞))` (never tighter than
+    today; nothing declared or every ν ≤ 1: bit for bit). Pinned by
+    `test_newton_nominal_scaling.py` (the floating-island stall, ν ≤ 1 identity, a 1e6x nominal,
+    the DC chain untouched). Missing: the per-row residual test `|r_r| < tol_res·ρ_r`, the
+    `4·eps·max(|x_k|, ν_k)` floor (moot while the test only widens), the trbdf2 stage solves.
 - [ ] 5.3 The trbdf2 "unresolvable" test becomes per node (N11).
 - [ ] 5.4 Run the device × range matrix: MOSFET L1, IGBT, Shockley, Lauritzen, saturable
   inductor, at nA, µA, A and kA, with nominals from `suggest_nominals`. Grade each reading
