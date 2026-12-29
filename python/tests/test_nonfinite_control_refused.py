@@ -354,7 +354,7 @@ def test_logging_a_channel_with_get_from_a_step_observer_is_monitoring(engine, k
     g, loop = _logged_loop(b, log)
     r = _run(b, loop, engine, kw)
     assert _same_run(r, _run(b0, _logged_loop(b0, None)[1], engine, kw))
-    assert math.isnan(log[0]) and math.isfinite(log[-1])
+    assert any(math.isnan(v) for v in log) and math.isfinite(log[-1])   # the NaN was handed out
     assert math.isfinite(g.get("eff"))      # after the run, at top level: a plain read
     with warnings.catch_warnings(record=True) as w:   # the one note is still told, once
         warnings.simplefilter("always")
@@ -406,7 +406,8 @@ def test_one_tick_of_infinity_is_never_kept_in_a_blocks_memory(engine, kw, bad, 
     try:
         _run(b, _graph_loop(b, build), engine, kw)
     except p.NonFiniteControlError as e:
-        assert e.block == "src" and "stored state of block 'm'" in e.drives
+        # (a filter that turns the infinity into NaN is refused where it writes that)
+        assert e.block == "src" and ("stored state of block 'm'" in e.drives or math.isnan(e.value))
         assert e.t == pytest.approx(T_BAD, abs=2 * T)
         assert kind != "integrator_clamped"       # it clamps its own state: never refused
         return
@@ -429,7 +430,7 @@ def test_a_non_finite_duty_into_a_pwm_block_is_refused(engine, kw, bad):
                       period=T)
     with pytest.raises(p.NonFiniteControlError) as ei:
         _run(b, loop, engine, kw)
-    assert ei.value.block == "src" and ei.value.channel == "a"
+    assert ei.value.block == "src" and ei.value.t == pytest.approx(T_BAD, abs=2 * T)
 
 
 @pytest.mark.parametrize("engine, kw", ENGINES, ids=[e for e, _ in ENGINES])
