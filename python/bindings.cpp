@@ -941,7 +941,17 @@ void init_module(py::module_& m) {
               py::arg("name"),
               "Look up or create a node by name. "
               "\"gnd\" / \"GND\" / \"0\" alias to ground.")
-        .def("set_nominal", &builder::CircuitBuilder::set_nominal,
+        .def("set_nominal",
+              [](builder::CircuitBuilder& b, std::string_view name, Real value,
+                 std::optional<Real> through) {
+                  try {
+                      b.set_nominal(name, value, through);
+                  } catch (const NetlistError&) {
+                      throw;
+                  } catch (const std::invalid_argument& e) {   // a value, or through= on a device
+                      throw sim::OptionsError("set_nominal", e.what());
+                  }
+              },
               py::arg("name"), py::arg("value"), py::kw_only(),
               py::arg("through") = py::none(),
               "Declare the magnitude of one unknown: a node's across value "
@@ -949,9 +959,10 @@ void init_module(py::module_& m) {
               "a device's state (\"L1\" or \"i(L1)\": an inductor or source "
               "current; an add_winding winding carries no state: set its nodes). through= sets a node's KCL-row scale (default: "
               "the largest declared current nominal incident on it, else "
-              "value x 1 S). engine='pwl' reads it in its transient Newton step test (tol_newton_dx x max(1, value) per unknown); other engines do not. "
-              "ValueError for a value that is not finite and > 0, ground, or a "
-              "name that is both a node and a device; NetlistError for an "
+              "value x 1 S). engine='pwl' reads it in its transient Newton step test (tol_newton_dx x max(1, value) per unknown); other engines do not; nothing declared, nothing changes. "
+              "OptionsError (a ValueError) for a value outside 1e-30 .. 1e30 "
+              "(non-finite, zero, negative, subnormal) or through= on a device; "
+              "NetlistError for ground, a name that is both a node and a device, an "
               "unknown name or a device without a state (set it on its nodes). "
               "A second call on the same name replaces the first. "
               "pulsim.suggest_nominals(builder) proposes values.")

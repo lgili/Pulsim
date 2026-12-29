@@ -3443,7 +3443,7 @@ public:
 
     /// add-variable-nominal-and-units 2.1: a declared magnitude of one
     /// unknown (stored by canonical name, so a renumbering keeps it). Phase 2
-    /// stores it only: no engine reads it yet, and no number changes.
+    /// stores it; the fixed engine's transient Newton step test reads it (5.2).
     struct Nominal {
         std::string name;    // canonical node or device name
         bool node = true;    // a node's across value, else a device's state branch
@@ -3456,10 +3456,11 @@ public:
     /// a name that is both a node and a device, and a device without a state
     /// branch (by name). A second call on the same name replaces the first.
     void set_nominal(std::string_view name, Real value, std::optional<Real> through = std::nullopt) {
-        const auto bad = [](Real x) { return !(std::isfinite(x) && x > Real{0}); };
+        // 1e-30 .. 1e30: also refuses subnormals; a magnitude outside is a typing mistake
+        const auto bad = [](Real x) { return !(std::isfinite(x) && x >= Real{1e-30} && x <= Real{1e30}); };
         if (bad(value) || (through && bad(*through))) {
             throw std::invalid_argument(std::format(
-                "set_nominal(\"{}\", {}{}): a nominal is a finite magnitude > 0", name, value,
+                "set_nominal(\"{}\", {}{}): a nominal is a magnitude between 1e-30 and 1e30", name, value,
                 through ? std::format(", through={}", *through) : std::string{}));
         }
         auto d = nominal_target_(name);
@@ -3565,7 +3566,7 @@ private:
         std::optional<Index> n, b;
         if (want != 'i') {
             if (is_ground_alias_(key)) {
-                throw std::invalid_argument(std::format(
+                throw NetlistError("", std::string{key}, std::format(
                     "{}(\"{}\"): ground is the reference and takes no nominal", who, name));
             }
             try { n = node_id_of(key); } catch (const std::out_of_range&) {}
@@ -3574,11 +3575,11 @@ private:
             try { b = branch_id_of(key); } catch (const std::out_of_range&) {}
         }
         if (n && *n == topology::Graph::ground()) {   // an alias of ground
-            throw std::invalid_argument(std::format(
+            throw NetlistError("", std::string{key}, std::format(
                 "{}(\"{}\"): ground is the reference and takes no nominal", who, name));
         }
         if (n && b) {
-            throw std::invalid_argument(std::format(
+            throw NetlistError(std::string{key}, std::string{key}, std::format(
                 "{1}(\"{0}\"): \"{0}\" is both a node and a device; spell "
                 "\"v({0})\" or \"i({0})\"", key, who));
         }

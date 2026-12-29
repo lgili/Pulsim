@@ -467,7 +467,10 @@ public:
         solver::SimulationResult res;
         if (plan_.engine == Engine::FixedTrap) {
             auto so = to_simulation_options(opts_);
-            if (circuit_.has_nominals()) so.nominal = {circuit_.nominal(), circuit_.row_nominal()};
+            if (circuit_.has_nominals()) {
+                so.nominal = {circuit_.nominal(), circuit_.row_nominal(),
+                              circuit_.nominal_kind(), circuit_.nominal_unit()};
+            }
             so.b_extra_linear = b_linear_;
             so.t_start = t_cursor_;
             so.t_end = t;

@@ -982,6 +982,14 @@ inline SimulationResult run_transient(
         if (opts.nominal.nu.size() == state_size) {
             newton_ws.dx_scale = Eigen::Map<const Vector>(opts.nominal.nu.data(),
                 static_cast<Index>(state_size)).cwiseMax(Real{1});
+            // no kinds given (a raw caller): one kind, the whole iterate
+            newton_ws.dx_kind.assign(state_size, 0);
+            if (opts.nominal.kind.size() == state_size) {
+                newton_ws.dx_kind.assign(opts.nominal.kind.begin(), opts.nominal.kind.end());
+            }
+            const std::size_t n_kinds = std::size_t{1} + *std::ranges::max_element(newton_ws.dx_kind);
+            newton_ws.dx_kind_now.assign(n_kinds, Real{0});
+            newton_ws.dx_kind_peak.assign(n_kinds, Real{0});
         }
     }();
     const sparse::Matrix* sens_J_lin = nullptr;   // the last Newton solve's J_lin
@@ -10426,24 +10434,39 @@ inline SimulationResult run_transient(
     // add-variable-nominal-and-units 5.2: a declared nominal the cap overrode at every solve
     // was in effect ignored; say which (simulate() warns with the note). Out of line: once.
     [&]() PULSIM_STEP_DRIVER {
-        if (newton_ws.dx_scale.size() == 0 || newton_ws.dx_scale_x_peak <= Real{0}) return;
-        const Real cap = Real{10} * std::max(Real{1}, newton_ws.dx_scale_x_peak);
+        auto& w = newton_ws;
+        if (w.dx_scale.size() == 0 || !w.dx_scale_evaluated) return;
+        const auto cap_of = [&](Index k) {
+            return Real{10} * std::max(Real{1}, w.dx_kind_peak[w.dx_kind[static_cast<std::size_t>(k)]]);
+        };
         Index worst = kInvalidIndex;
         Size n_over = 0;
-        for (Index k = 0; k < newton_ws.dx_scale.size(); ++k) {
-            if (newton_ws.dx_scale[k] <= cap) continue;
+        for (Index k = 0; k < w.dx_scale.size(); ++k) {
+            if (w.dx_scale[k] <= cap_of(k)) continue;
             ++n_over;
-            if (worst == kInvalidIndex || newton_ws.dx_scale[k] > newton_ws.dx_scale[worst]) worst = k;
+            if (worst == kInvalidIndex || w.dx_scale[k] / cap_of(k) > w.dx_scale[worst] / cap_of(worst)) {
+                worst = k;
+            }
         }
         if (worst == kInvalidIndex) return;
+        const auto info = pwl::describe_row(graph, pool, worst);
+        const std::string who = info.kind == pwl::RowKind::NodeVoltage
+            ? std::format("v({})", graph.node(worst).name)
+            : info.kind == pwl::RowKind::SourceCurrent || info.kind == pwl::RowKind::InductorCurrent
+                ? std::format("i({})", std::string{graph.branch_name(info.index)})
+                : info.label;
+        const auto uw = static_cast<std::size_t>(worst);
+        const std::string u = opts.nominal.unit.size() == state_size && !opts.nominal.unit[uw].empty()
+            ? std::format(" {}", opts.nominal.unit[uw]) : std::string{};
+        const Real peak = w.dx_kind_peak[w.dx_kind[uw]];
         result.newton.nominal_cap_note = std::format(
-            "simulate(engine='pwl'): the nominal declared on the {} ({:.6g}) is more than 10x "
-            "the largest magnitude any Newton iterate of this run reached ({:.6g}): its step "
-            "test used the cap tol_newton_dx x {:.6g} at every solve, never the nominal{}. "
-            "Check the nominal against the run's peak (pulsim.suggest_nominals proposes values).",
-            pwl::describe_row(graph, pool, worst).label, newton_ws.dx_scale[worst],
-            newton_ws.dx_scale_x_peak, cap,
-            n_over > 1 ? std::format(" ({} more unknown(s) likewise)", n_over - 1) : std::string{});
+            "simulate(engine='pwl'): nominal {:.6g}{} declared for {}, but no unknown of its kind "
+            "exceeded {:.6g}{} in any Newton iterate of this run: its step test used the cap "
+            "(10x that) at every solve, so the declared value was not used; declare about "
+            "{:.0e}{}.{}",
+            w.dx_scale[worst], u, who, peak, u, std::max(Real{1}, peak), u,
+            n_over > 1 ? std::format(" {} more declared nominal(s) were likewise unused.", n_over - 1)
+                       : std::string{});
     }();
     if (sens.on()) result.sensitivity = sens.take_trace();
     if (lt) lt->write(result);

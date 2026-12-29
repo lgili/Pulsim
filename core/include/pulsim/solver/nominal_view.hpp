@@ -7,13 +7,17 @@
 
 #include "pulsim/numeric/types.hpp"
 
+#include <cstdint>
 #include <span>
+#include <string_view>
 
 namespace pulsim::solver {
 
 struct NominalView {
     std::span<const Real> nu;    // one per unknown (state layout)
     std::span<const Real> rho;   // one per residual row
+    std::span<const std::uint8_t> kind;      // per unknown: like-with-like group of the cap
+    std::span<const std::string_view> unit;  // per unknown: its unit ("" unknown)
     [[nodiscard]] bool empty() const noexcept { return nu.empty(); }
 };
 

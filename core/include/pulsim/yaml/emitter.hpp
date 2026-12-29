@@ -1009,6 +1009,8 @@ struct YamlIo {
             if (nm["through"]) through = real(nm["through"], who, "through");
             try {
                 b.set_nominal(target, real(nm["value"], who, "value"), through);
+            } catch (const NetlistError&) {
+                throw;
             } catch (const std::invalid_argument& e) {
                 fail("nominals", e.what());
             }

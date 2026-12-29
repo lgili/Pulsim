@@ -2211,18 +2211,21 @@ namespace detail {
     // (set_nominal's spellings; `through=` only from Python or the IR document)
     if (const YAML::Node nm = circuit["nominals"]) {
         if (!nm.IsMap()) {
-            throw std::runtime_error("yaml::load_string: 'circuit.nominals:' must be a map "
-                                     "of node / device name to a magnitude");
+            throw NetlistError("", "", "yaml::load_string: 'circuit.nominals:' must be a map "
+                                       "of node / device name to a magnitude");
         }
         for (const auto& kv : nm) {
             const auto name = kv.first.as<std::string>();
             try {
                 loaded.builder.set_nominal(name, kv.second.as<Real>());
+            } catch (const NetlistError& e) {
+                throw NetlistError(e.device(), e.node(),
+                                   std::string{"yaml::load_string: circuit.nominals: "} + e.what());
             } catch (const std::invalid_argument& e) {
-                throw std::runtime_error(std::string{"yaml::load_string: circuit.nominals: "} + e.what());
+                throw NetlistError("", "", std::string{"yaml::load_string: circuit.nominals: "} + e.what());
             } catch (const YAML::Exception&) {
-                throw std::runtime_error("yaml::load_string: circuit.nominals: \"" + name +
-                                         "\" must be a number");
+                throw NetlistError("", "", "yaml::load_string: circuit.nominals: \"" + name +
+                                           "\" must be a number");
             }
         }
     }

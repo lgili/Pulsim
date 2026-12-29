@@ -25,13 +25,24 @@ def _rl():
     return b
 
 
-@pytest.mark.parametrize("value", [0.0, -1.0, math.nan, math.inf])
-def test_value_must_be_finite_and_positive(value):
+@pytest.mark.parametrize("value", [0.0, -1.0, math.nan, math.inf, -math.inf, 5e-324,
+                                   1e-31, 1e31, 1e300])
+def test_value_must_be_a_plausible_magnitude(value):
+    """Non-finite, zero, negative, subnormal and absurd magnitudes (outside 1e-30 .. 1e30:
+    typing mistakes) are refused with the typed options error."""
     b = _rl()
-    with pytest.raises(ValueError, match="finite magnitude > 0"):
+    with pytest.raises(p.OptionsError, match="between 1e-30 and 1e30"):
         b.set_nominal("out", value)
-    with pytest.raises(ValueError, match="finite magnitude > 0"):
+    with pytest.raises(p.OptionsError, match="between 1e-30 and 1e30"):
         b.set_nominal("out", 1.0, through=value)
+    assert b.nominal_of("out") is None
+
+
+def test_the_magnitude_bounds_themselves_are_accepted():
+    b = _rl()
+    b.set_nominal("out", 1e-30)
+    b.set_nominal("L1", 1e30)
+    assert (b.nominal_of("out"), b.nominal_of("L1")) == (1e-30, 1e30)
 
 
 def test_refusals_name_what_is_wrong():
@@ -42,19 +53,19 @@ def test_refusals_name_what_is_wrong():
         b.set_nominal("zz", 1.0)
     with pytest.raises(p.NetlistError, match="named \"L1\""):
         b.set_nominal("v(L1)", 1.0)   # v() names a node
-    with pytest.raises(ValueError, match="ground is the reference"):
+    with pytest.raises(p.NetlistError, match="ground is the reference"):
         b.set_nominal("gnd", 1.0)
     b.set_alias("REF", node="gnd", branch=None)   # an alias of ground is ground
-    with pytest.raises(ValueError, match="ground is the reference"):
+    with pytest.raises(p.NetlistError, match="ground is the reference"):
         b.set_nominal("REF", 1.0)
-    with pytest.raises(ValueError, match="ground is the reference"):
+    with pytest.raises(p.NetlistError, match="ground is the reference"):
         b.nominal_of("REF")
-    with pytest.raises(ValueError, match="through= is a node's residual scale"):
+    with pytest.raises(p.OptionsError, match="through= is a node's residual scale"):
         b.set_nominal("L1", 1.0, through=2.0)
     b.add_resistor("out2", "out", "gnd", 1.0)
     b.add_inductor("x", "out", "x", 1e-3)
     b.add_resistor("Rx", "x", "gnd", 1.0)
-    with pytest.raises(ValueError, match='both a node and a device; spell "v\\(x\\)" or "i\\(x\\)"'):
+    with pytest.raises(p.NetlistError, match='both a node and a device; spell "v\\(x\\)" or "i\\(x\\)"'):
         b.set_nominal("x", 1.0)
     b.set_nominal("v(x)", 3.0)
     b.set_nominal("i(x)", 4.0)
@@ -116,7 +127,7 @@ def test_netlist_yaml_takes_a_nominals_map():
     b = p.load_yaml_string(text)
     b = getattr(b, "builder", b)
     assert (b.nominal_of("a"), b.nominal_of("L1")) == (10.0, 2.0)
-    with pytest.raises(RuntimeError, match="no state"):
+    with pytest.raises(p.NetlistError, match="no state"):
         p.load_yaml_string(text.replace('"i(L1)": 2', "R1: 2"))
 
 
