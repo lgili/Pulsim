@@ -110,6 +110,7 @@ inline std::function<pulsim::Real(pulsim::Real)> py_next_edge(const pybind11::ob
     return [fn = obj.attr("next_edge_after").cast<std::function<pulsim::Real(pulsim::Real)>>()](
                pulsim::Real t) {
         try {
+            const InSwitchFn in_fn;   // the oracle decides the gate's edges: a gate read too
             return fn(t);
         } catch (const py::cast_error&) {
             throw std::invalid_argument(

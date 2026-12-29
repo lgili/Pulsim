@@ -924,6 +924,7 @@ public:
             const Index sl = cont_sg_.cont_slot_ids[i];
             if (sl >= 0 && static_cast<Size>(sl) < ctx_.sig.size()) {
                 ctx_.sig[static_cast<Size>(sl)] = cont_vals[i];
+                if (!std::isfinite(cont_vals[i])) [[unlikely]] watch_on_();
                 if (static_cast<Size>(sl) < pub_.size()) {
                     pub_[static_cast<Size>(sl)] = cont_vals[i];
                 }
@@ -1788,20 +1789,19 @@ private:
     /// clamps its own state and ends finite goes on. Run after the updates of every pass
     /// while `watch_` is set: from the first non-finite value written by a block or set on
     /// a channel (watch_on_ takes every block's count there, before anything can have
-    /// stored it; a block's limits may be +-inf by design) until no signal, published
-    /// value or state holds one, so a value that arrives from an earlier pass, another
-    /// rate group or a later block is seen too.
+    /// stored it; a block's limits may be +-inf by design) until no signal or published
+    /// value a consumer can reach holds one, so a value that arrives from an earlier pass,
+    /// another rate group or a later block is seen too.
     /// shortcut: not seen: the producer's own state in the step it first writes the value
     /// (an integrator overflowing from finite inputs; its output is judged where it is
     /// used), and a block whose start sentinel (SampleHold's t0 = -inf) is replaced by the
-    /// bad value in one step. Give such a state its own check if either bites.
+    /// bad value in one step; a state restored non-finite from a snapshot. Give such a
+    /// state its own check if one bites.
     void stored_check_() {
         live_slots_();
-        bool any = false;
         for (Size i = 0; i < blocks_.size(); ++i) {
             const auto& b = blocks_[i];
             if (!b.nonfin || i >= stored_base_.size() || !(b.nonfin() > stored_base_[i])) continue;
-            any = true;
             Size w = 0;
             for (const Index s : b.writes)
                 if (s >= 0 && live_[static_cast<Size>(s)]) w = live_[static_cast<Size>(s)];
@@ -1826,8 +1826,15 @@ private:
                 "the stored state of block '" + b.name + "' (a value kept in memory is used on "
                 "every later tick), on the way to " + live_what_[w - 1]);
         }
-        for (const Real v : ctx_.sig) any = any || !std::isfinite(v);
-        for (const Real v : pub_) any = any || !std::isfinite(v);
+        // only what a consumer can reach keeps the watch: a monitoring channel that stays
+        // NaN (and a monitoring block's state) must not cost a check on every later pass
+        bool any = false;
+        for (Size k = 0; k < live_.size(); ++k) {
+            if (live_[k] && (!std::isfinite(ctx_.sig[k]) || (k < pub_.size() && !std::isfinite(pub_[k])))) {
+                any = true;
+                break;
+            }
+        }
         watch_ = any;
     }
 

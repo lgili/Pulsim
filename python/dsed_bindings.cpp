@@ -401,6 +401,7 @@ public:
 
     Real next_edge_after(Real t) const {
         if (has_nea_) {
+            const pulsim_bindings_common::InSwitchFn in_fn;
             return nea_attr_(t).cast<Real>();
         }
         return search_.next_edge(
@@ -2123,6 +2124,7 @@ void init_module(py::module_& m) {
             if (has_nea_) {
                 py::gil_scoped_acquire gil;
                 if (n_python_calls) ++*n_python_calls;
+                const pulsim_bindings_common::InSwitchFn in_fn;
                 return nea_attr_(t).cast<Real>();
             }
             // No oracle: sample the poll window (GateSampler).
