@@ -25,7 +25,7 @@ import pulsim as p
 DSED_E_S, DSED_E_D, DSED_Q = 0.22866406375681853, 0.02286640636538183, 0.011521352595503605
 
 
-def _bank(parallel=False, rx=False):
+def _bank(parallel=False, rx=False, rl=False):
     b = p.CircuitBuilder()
     b.add_voltage_source("V", "in", "gnd", 100.0)
     b.add_resistor("Rc", "in", "a", 1.0)
@@ -34,6 +34,8 @@ def _bank(parallel=False, rx=False):
     if rx:   # an explicit series resistor between S and D
         b.add_resistor("Rx", "b", "m", 5e-3)
         b.add_diode("D", "m", "c", 1e3, 1e-9)
+        if rl:   # a branch point at m the series pass cannot pass
+            b.add_resistor("Rl", "m", "gnd", 50.0)
     else:
         b.add_diode("D", "b", "c", 1e3, 1e-9)
     if parallel:
@@ -182,3 +184,13 @@ def test_a_window_to_a_summed_t_end_reads_a_number():
         r = p.simulate(b, s, engine="pwl", dt=dt)
     assert r.avg("v(x)", 0.0, s) == r.avg("v(x)")
     assert math.isfinite(r.integral("v(x)", 0.0, s))
+
+
+def test_a_loop_the_series_pass_cannot_close_is_not_booked():
+    """Review of wave 64a-6: Rl 50 Ohm from m to ground stopped the series pass at Rx; S
+    and Rx then shared all of dW (S 0.1653 J, Rx 0.0826 J) and D got nothing (dsed 0.157 /
+    0.0785 / 0.0157 J). An open end (a node without a capacitor whose named charges do not
+    balance) now leaves the record unbooked: dW stays the cause's."""
+    _, _, r = _bank(rx=True, rl=True)
+    rec = _closure(r)
+    assert list(rec.energies) == []

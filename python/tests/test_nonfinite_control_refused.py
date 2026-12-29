@@ -92,8 +92,9 @@ def test_a_finite_loop_still_runs():
 
 
 def test_the_python_helpers_refuse_too():
-    with pytest.raises(p.NonFiniteControlError):
-        p.control.pwm_on(0.0, T, math.nan)
+    with pytest.raises(p.NonFiniteControlError) as ei:
+        p.control.pwm_on(2e-3, T, math.nan)
+    assert ei.value.t == 2e-3 and math.isnan(ei.value.value) and ei.value.detail == "PWM duty"
     with pytest.raises(p.NonFiniteControlError):
         p.DutyRegister(0.5).write(math.inf, 0.0)
     pi = p.PIController(Kp=0.02, Ki=20.0, output_min=0.05, output_max=0.95)

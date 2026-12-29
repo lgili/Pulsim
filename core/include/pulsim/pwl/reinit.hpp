@@ -175,8 +175,11 @@ void list_source_charges(It first, It last, const topology::Graph& graph, const 
 /// leaves out: it is carried through such nodes here, so the resistor and the devices
 /// beyond it are named and share too (S 10 mΩ + Rx 5 mΩ + D 1 mΩ: dsed 0.1569 / 0.0785 /
 /// 0.0157 J). Otherwise (parallel paths, an undecided NaN charge, a Newton device, no
-/// resistance in the loop, a diode with a forward drop V_f) `energies` stays empty: the
-/// share is not derived and dW stays with the cause (dsed's inexact-split convention).
+/// resistance in the loop, a diode with a forward drop V_f, a path that does not close:
+/// a node without a capacitor where the named charges do not balance) `energies` stays
+/// empty: the share is not derived and dW stays with the cause (dsed's inexact-split
+/// convention). shortcut: the series pass starts from a device loop_charges gave a
+/// charge; S wired from its capacitor-less node gets 0 there and the loop stays unbooked.
 template <class Mask>
 void list_loop_shares(solver::ReinitRecord& rec, const topology::Graph& graph,
                       const DevicePool& pool, const std::vector<Real>& q_in, const Mask& m) {
@@ -186,6 +189,7 @@ void list_loop_shares(solver::ReinitRecord& rec, const topology::Graph& graph,
     using SK = DevicePool::StoredKind;
     const auto resistor = [&](Index b) { return pool.is_registered(b) && pool.kind_of(b) == SK::Resistor; };
     std::vector<Real> q = q_in;
+    bool closed = true;
     {   // the series chain through two-branch nodes (no capacitor there: it would be a third)
         const auto imp = loop_impulsive(graph, pool, m);
         const Index nn = graph.num_nodes();
@@ -212,10 +216,28 @@ void list_loop_shares(solver::ReinitRecord& rec, const topology::Graph& graph,
                 }
             }
         }
+        // the path must close: at a node without a capacitor the charges in and out balance
+        // (a device past a branch point the pass cannot reach left S and Rx sharing all dW,
+        // D nothing: S 0.1653 J for dsed's 0.157); open: named, not booked
+        for (Index n = 0; n < nn && closed; ++n) {
+            Real sum = 0, mag = 0;
+            bool cap = false;
+            for (const Index b : at[static_cast<Size>(n)]) {
+                if (pool.is_registered(b)) {
+                    const auto kd = pool.kind_of(b);
+                    cap = cap || kd == SK::Capacitor || kd == SK::NonlinearCapacitor;
+                }
+                const Real c = q[static_cast<Size>(b)];
+                if (!std::isfinite(c) || c == Real{0}) continue;
+                sum += graph.branch(b).from == n ? c : -c;
+                mag = std::max(mag, std::abs(c));
+            }
+            closed = cap || !(std::abs(sum) > Real{0.05} * mag);
+        }
     }
     std::vector<Index> bs;
     std::vector<Real> rs;
-    bool ok = true;
+    bool ok = closed;
     Real q0 = 0, rsum = 0;
     for (Index b = 0; b < graph.num_branches(); ++b) {
         const Real c = q[static_cast<Size>(b)];
