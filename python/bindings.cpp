@@ -7446,12 +7446,57 @@ void init_module(py::module_& m) {
                     for (Size i = 0; i < in.size(); ++i) {
                         args[k0 + i] = py::float_(resolve(in[i], c));
                     }
-                    py::object r = (*f)(*args);
+                    py::object r;
+                    try {
+                        r = (*f)(*args);
+                    } catch (py::error_already_set& e) {
+                        // a Python block refusing a non-finite value of its own (a
+                        // PIController subclass): as the kernel's error, so the graph
+                        // names the block, t and what it drives (it read t = nan, block '')
+                        if (!e.matches(nonfinite_exc)) throw;
+                        const py::object ex = e.value();
+                        const auto attr = [&](const char* a, py::object dflt) {
+                            return py::hasattr(ex, a) ? py::object(ex.attr(a)) : dflt;
+                        };
+                        const auto detail = py::str(attr("detail", py::str(""))).cast<std::string>();
+                        Real val = std::numeric_limits<Real>::quiet_NaN();
+                        try {
+                            val = attr("value", py::float_(val)).cast<Real>();
+                        } catch (const py::cast_error&) {}
+                        throw events::NonFiniteControlError(
+                            "", "", c.t, val, detail.empty() ? std::string("value") : detail);
+                    }
+                    // a callback returning None or a string: named, with what it returned
+                    // (it was an untyped "Unable to cast Python instance" abort)
+                    const auto bad_return = [&]() {
+                        std::string nm = "<callable>";
+                        if (py::hasattr(*f, "__qualname__")) {
+                            nm = py::str(f->attr("__qualname__")).cast<std::string>();
+                        }
+                        return std::invalid_argument(
+                            "PythonBlock callback '" + nm + "' returned "
+                            + py::repr(r).cast<std::string>() + " ("
+                            + py::str(py::type::of(r).attr("__name__")).cast<std::string>()
+                            + ") at t = " + std::format("{:.12g}", c.t) + " s: it must return "
+                            + (out.size() == 1 ? std::string("a float")
+                                               : std::to_string(out.size()) + " floats"));
+                    };
                     if (out.size() == 1) {
-                        c.put(out[0], r.cast<Real>());
+                        if (py::isinstance<py::str>(r)) throw bad_return();
+                        try {
+                            c.put(out[0], r.cast<Real>());
+                        } catch (const py::cast_error&) {
+                            throw bad_return();
+                        }
                         return;
                     }
-                    const auto v = r.cast<std::vector<Real>>();
+                    std::vector<Real> v;
+                    try {
+                        if (py::isinstance<py::str>(r)) throw py::cast_error("str");
+                        v = r.cast<std::vector<Real>>();
+                    } catch (const py::cast_error&) {
+                        throw bad_return();
+                    }
                     if (v.size() != out.size()) {
                         // std::invalid_argument crosses the kernel's run
                         // loop as itself (ValueError), a py::value_error

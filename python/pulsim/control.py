@@ -198,9 +198,10 @@ class PIController:
             from ._pulsim import NonFiniteControlError  # type: ignore[import-not-found]
             e = NonFiniteControlError(
                 f"control: the PIController integrator state is {new_int} (setpoint "
-                f"{setpoint}, measured {measured}): a NaN / inf input; refused rather than "
-                f"held at a limit.")
-            e.t, e.value, e.detail = math.nan, float(new_int), "integrator state"   # no clock here
+                f"{setpoint}, measured {measured}); refused rather than held at a limit.")
+            # no clock here: a control graph re-raises it with the block's name, t and what it drives
+            e.t, e.value = math.nan, float(new_int)
+            e.detail = f"PIController integrator state (setpoint {setpoint}, measured {measured})"
             raise e
 
         # Commit.

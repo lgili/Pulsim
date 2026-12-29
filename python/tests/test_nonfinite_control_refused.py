@@ -159,3 +159,34 @@ def test_a_nan_a_comparator_would_hide_is_refused_at_its_source(engine, kw):
     assert "PWM duty of switch index 0" in e.drives and "it drives" in str(e)
     assert "diverged" not in str(e)
 
+
+class _MyPI(p.PIController):   # a subclass runs through the Python-block adapter
+    pass
+
+
+@pytest.mark.parametrize("engine, kw", ENGINES, ids=[e for e, _ in ENGINES])
+def test_a_python_pi_refusal_carries_the_time_and_the_block(engine, kw):
+    """It read t = nan and block '' (the Python class has no clock)."""
+    b = _buck()
+    pi = _MyPI(Kp=0.02, Ki=20.0, output_min=0.05, output_max=0.95)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        loop = p.control.bind_pi_to_switch(b, pi=pi, measured="out", setpoint=math.nan, switch="Q",
+                                           freq=1 / T)
+        with pytest.raises(p.NonFiniteControlError) as ei:
+            p.simulate(b, 2 * T_BAD, engine=engine, closed_loops=[loop], **kw)
+    e = ei.value
+    assert math.isfinite(e.t) and 0.0 <= e.t <= 2 * T
+    assert e.block and "integrator state" in e.detail and "PWM duty" in e.drives
+
+
+@pytest.mark.parametrize("bad", [None, "0.5"], ids=["none", "str"])
+@pytest.mark.parametrize("engine, kw", ENGINES, ids=[e for e, _ in ENGINES])
+def test_a_callback_returning_no_number_is_a_named_value_error(engine, kw, bad):
+    """It was an untyped "Unable to cast Python instance of type ..." abort."""
+    def my_duty(t):
+        return 0.5 if t < T_BAD else bad
+    b = _buck()
+    with pytest.raises(ValueError, match=r"my_duty' returned (None|'0\.5') \((NoneType|str)\)"):
+        _run(b, _graph_loop(b, lambda g: g.add("cb", PythonBlock(my_duty), inputs=dict(t="time"),
+                                               output="duty")), engine, kw)
