@@ -105,6 +105,10 @@ public:
         DenseMatrix recover_from_state;         // n_mna × n_state
         Vector recover_const;                   // n_mna
         DenseMatrix recover_from_b;             // n_mna × n_mna
+        // ContinuousLTI::recover_*_lo: the map's low parts in a mode whose reduction was
+        // refined, else empty (refine_full_into)
+        DenseMatrix recover_from_state_lo{}, recover_from_b_lo{};
+        Vector recover_const_lo{};
         // v2.0 Phase 3 items 2-3 — the mode's exact stepper (see
         // exact_lti.hpp). For a DC-driven circuit it decomposes A
         // itself. For a SINE-driven one (item 3) it decomposes the
@@ -2063,6 +2067,59 @@ public:
         return full;
     }
 
+    /// A stored row rounded once from the mode's double-double map (wave 71): where the
+    /// mode's reduction was refined, `out` (the plain recovery at (t, x), sources read
+    /// `left_by` to the left) is replaced by (R + R_lo)·x + (r + r_lo) + (R_b + R_b_lo)·b(t),
+    /// every product and sum error-free and the total rounded once. The plain sums cancel
+    /// 1/g_off-sized entries (an inductor cut-set held by g_off: 20 A·1e9 V/A down to 36 V),
+    /// which left ±2e-6 V on a node and, times g_on = 1 kS, 2 mA on the current of an ON
+    /// diode (psfb_full_bridge_zvs: KCL at the rectifier node 2.1e-3 A; 3e-11 A with this).
+    /// False (row untouched) in any other mode, with a gauge island or a ramp source.
+    /// Only the stored rows read it: the guards and the propagation keep the plain map.
+    bool refine_full_into(Real t, const Vector& x, Eigen::Ref<Vector> out,
+                          Real left_by = Real{0}) const {
+        const LTIEntry* ep = plain_entry_;
+        if (ep == nullptr) {
+            ensure_current_resolved_();
+            ep = current_entry_;
+        }
+        const LTIEntry& e = *ep;
+        const auto m = e.recover_from_state.rows();
+        const auto n = e.recover_from_state.cols();
+        if (e.recover_from_state_lo.rows() != m || e.recover_from_state_lo.cols() != n || n == 0
+            || e.recover_const_lo.size() != m || e.recover_from_b_lo.rows() != m
+            || e.recover_from_b_lo.cols() != e.recover_from_b.cols() || !e.gauges.empty()
+            || e.has_cont_time_ramp || x.size() != n || out.size() != m)
+            return false;
+        const Vector* b = has_dynamic_sources_ ? &build_time_varying_b_extra_(t, left_by) : nullptr;
+        if (b != nullptr && b->size() != e.recover_from_b.cols()) return false;
+        const auto acc = [](Real& s, Real& c, Real a, Real v) {   // s + c += a·v, error-free
+            const Real p = a * v;
+            const Real pe = std::fma(a, v, -p);
+            const Real u = s + p;
+            const Real bp = u - s;
+            c += (s - (u - bp)) + (p - bp) + pe;
+            s = u;
+        };
+        for (Eigen::Index i = 0; i < m; ++i) {
+            Real s = e.recover_const[i], c = e.recover_const_lo[i];
+            for (Eigen::Index j = 0; j < n; ++j) {
+                acc(s, c, e.recover_from_state(i, j), x[j]);
+                c += e.recover_from_state_lo(i, j) * x[j];
+            }
+            if (b != nullptr) {
+                for (Eigen::Index k = 0; k < b->size(); ++k) {
+                    const Real v = (*b)[k];
+                    if (v == Real{0}) continue;
+                    acc(s, c, e.recover_from_b(i, k), v);
+                    c += e.recover_from_b_lo(i, k) * v;
+                }
+            }
+            out[i] = s + c;
+        }
+        return true;
+    }
+
     /// recover_full written into `out` (sized n_mna) with recover_full's own
     /// sums, bit for bit: recover_full_into adds the source share inside its
     /// product and so rounds differently on a circuit with time-varying sources.
@@ -3409,6 +3466,10 @@ private:
         entry.recover_from_state = std::move(rec_s_aug);
         entry.recover_const = std::move(rec_c_aug);
         entry.recover_from_b = std::move(rec_b_aug);
+        // the augmented map has no low parts (refine_full_into then leaves the row)
+        entry.recover_from_state_lo.resize(0, 0);
+        entry.recover_const_lo.resize(0);
+        entry.recover_from_b_lo.resize(0, 0);
 
         for (Index i = 0; i < n_c; ++i) {
             const auto& st = csg.states[static_cast<Size>(i)];
@@ -3478,6 +3539,9 @@ private:
                 entry.recover_from_state = std::move(lti.recover_from_state);
                 entry.recover_const = std::move(lti.recover_const);
                 entry.recover_from_b = std::move(lti.recover_from_b);
+                entry.recover_from_state_lo = std::move(lti.recover_from_state_lo);
+                entry.recover_const_lo = std::move(lti.recover_const_lo);
+                entry.recover_from_b_lo = std::move(lti.recover_from_b_lo);
                 entry.state_mass = std::move(lti.state_mass);
                 entry.constraint_K = std::move(lti.constraint_K);
                 entry.constraint_k = std::move(lti.constraint_k);
@@ -3530,6 +3594,9 @@ private:
                 std::move(lti.recover_const),
                 std::move(lti.recover_from_b),
             };
+            entry.recover_from_state_lo = std::move(lti.recover_from_state_lo);
+            entry.recover_const_lo = std::move(lti.recover_const_lo);
+            entry.recover_from_b_lo = std::move(lti.recover_from_b_lo);
             entry.state_mass = std::move(lti.state_mass);
             entry.constraint_K = std::move(lti.constraint_K);
             entry.constraint_k = std::move(lti.constraint_k);

@@ -418,7 +418,9 @@ public:
                               const sparse::Matrix& Gsa, const sparse::Matrix& Gss,
                               const Vector& ba, const Vector& bs, Solve&& solve,
                               DenseMatrix& X, Vector& xb, DenseMatrix& Ginv,
-                              DenseMatrix& S, Vector& Sb, DenseMatrix& GsaGinv) {
+                              DenseMatrix& S, Vector& Sb, DenseMatrix& GsaGinv,
+                              DenseMatrix* X_lo = nullptr, Vector* xb_lo = nullptr,
+                              DenseMatrix* Ginv_lo = nullptr) {
         const auto na = Gaa.rows();
         const auto ns = Gsa.rows();
         // s + c += a·b, product and sum both error-free
@@ -486,6 +488,8 @@ public:
             out = ps + pc;
         };
         DenseMatrix Xr(na, X.cols()), Gr(na, na), Sr(ns, S.cols()), Pr(ns, na);
+        // what the rounding to one double drops (refined − rounded), for the row maps
+        DenseMatrix Xl(na, X.cols()), Gl(na, na);
         Vector xbr, Sbr, hi, lo, col, r;
         for (Eigen::Index j = 0; j < X.cols(); ++j) {
             r.setZero(na);
@@ -493,6 +497,7 @@ public:
             hi = X.col(j);
             refine(r, hi, lo);
             Xr.col(j) = hi + lo;
+            Xl.col(j) = (hi - Xr.col(j)) + lo;
             col = -Gss_d.col(j);
             product(hi, lo, col);
             Sr.col(j) = col;
@@ -500,6 +505,7 @@ public:
         hi = xb;
         refine(ba, hi, lo);
         xbr = hi + lo;
+        const Vector xbl = (hi - xbr) + lo;
         Sbr = -bs;
         product(hi, lo, Sbr);
         for (Eigen::Index j = 0; j < na; ++j) {
@@ -508,6 +514,7 @@ public:
             hi = Ginv.col(j);
             refine(r, hi, lo);
             Gr.col(j) = hi + lo;
+            Gl.col(j) = (hi - Gr.col(j)) + lo;
             col.setZero(ns);
             product(hi, lo, col);
             Pr.col(j) = col;
@@ -524,12 +531,47 @@ public:
               || moved(xb, xbr) || moved(Ginv, Gr))) {
             return;
         }
+        if (X_lo != nullptr) *X_lo = std::move(Xl);
+        if (xb_lo != nullptr) *xb_lo = xbl;
+        if (Ginv_lo != nullptr) *Ginv_lo = std::move(Gl);
         X = std::move(Xr);
         xb = std::move(xbr);
         Ginv = std::move(Gr);
         S = std::move(Sr);
         Sb = std::move(Sbr);
         GsaGinv = std::move(Pr);
+    }
+
+    /// exact − `plain` of the product (A + A_lo)·(B + B_lo) (the lo·lo term left out), each
+    /// entry summed error-free (fma + TwoSum): the low part of a recovery map whose high part
+    /// `plain` keeps the bits it always had. A null low factor is zero.
+    static DenseMatrix product_lo_(const DenseMatrix& A, const DenseMatrix* A_lo,
+                                   const DenseMatrix& B, const DenseMatrix* B_lo,
+                                   const DenseMatrix& plain) {
+        DenseMatrix out(plain.rows(), plain.cols());
+        const auto acc = [](Real& s, Real& c, Real a, Real b) {
+            const Real p = a * b;
+            const Real pe = std::fma(a, b, -p);
+            const Real t = s + p;
+            const Real bp = t - s;
+            c += (s - (t - bp)) + (p - bp) + pe;
+            s = t;
+        };
+        for (Eigen::Index i = 0; i < out.rows(); ++i) {
+            for (Eigen::Index j = 0; j < out.cols(); ++j) {
+                Real s = Real{0}, c = Real{0};
+                for (Eigen::Index k = 0; k < A.cols(); ++k) {
+                    const Real a = A(i, k), b = B(k, j);
+                    if (a != Real{0} && b != Real{0}) acc(s, c, a, b);
+                    if (A_lo != nullptr && (*A_lo)(i, k) != Real{0} && b != Real{0})
+                        acc(s, c, (*A_lo)(i, k), b);
+                    if (B_lo != nullptr && a != Real{0} && (*B_lo)(k, j) != Real{0})
+                        acc(s, c, a, (*B_lo)(k, j));
+                }
+                out(i, j) = (s - plain(i, j)) + c;
+            }
+        }
+        return out;
     }
 
     // -------------------------------------------------------------
@@ -608,6 +650,15 @@ public:
         DenseMatrix energy_weight;              // n_state × n_state
         std::vector<std::string> constraint_devices;
         std::vector<std::string> state_labels;
+        // The low parts of the recovery map of a mode whose reduction had to be refined
+        // (refine_schur_ replaced its operators): the map is (recover_* + recover_*_lo), each
+        // sum rounded once by the reader (dsed's stored rows). A cut-set held only by g_off
+        // (two inductors in series through an ON diode) has map entries of 1/g_off whose
+        // rounding, times g_on, was 2 mA of a 20 A diode current (psfb_full_bridge_zvs).
+        // Empty for every other mode.
+        DenseMatrix recover_from_state_lo{};
+        Vector recover_const_lo{};
+        DenseMatrix recover_from_b_lo{};
     };
 
     /// The device names of an MNA row for a re-initialisation record, as the
@@ -1165,6 +1216,7 @@ public:
             // f(x, u) = Af·x + Fs·u_s + Fa·u_a
             DenseMatrix Af(ns, ns), Fs(ns, ns), Fa(ns, na);
             DenseMatrix PGas = P * Gas;
+            DenseMatrix PGas_lo, P_lo;   // filled where the refinement replaced the operators
             if (ns > 0) {
                 DenseMatrix S = Gsa * PGas - Gss, GsaP = Gsa * P;
                 // The solves refined as above, for a rank-deficient G_aa too (d > 0: an
@@ -1183,13 +1235,25 @@ public:
                     refine_schur_(Gaa.sparseView(), Gas.sparseView(), Gsa.sparseView(),
                                   Gss.sparseView(), Vector::Zero(na), Vector::Zero(ns),
                                   [&](const Vector& r, Vector& o) { o = P * r; },
-                                  PGas, xb, P, S, Sb, GsaP);
+                                  PGas, xb, P, S, Sb, GsaP, &PGas_lo, nullptr, &P_lo);
                 }
                 Af = mlu.solve(S);
                 Fs = -mlu.inverse();
                 Fa = mlu.solve(GsaP);
             }
             DenseMatrix Rax = -PGas, Ras = DenseMatrix::Zero(na, ns), Raa = -P;
+            const bool with_lo = PGas_lo.size() > 0 && P_lo.size() > 0;
+            DenseMatrix Rax_lo, Raa_lo;
+            if (with_lo) {
+                Rax_lo = -PGas_lo;
+                Raa_lo = -P_lo;
+            }
+            // a + b − s, for s = the rounded sum the code below forms (TwoSum's error term)
+            const auto sum_err = [](const DenseMatrix& a, const DenseMatrix& b,
+                                    const DenseMatrix& s) -> DenseMatrix {
+                const DenseMatrix bp = s - a;
+                return (a - (s - bp)) + (b - bp);
+            };
             DenseMatrix K(d, ns);
             Vector kc = Vector::Zero(d);
             const Vector u_const = Tg.transpose() * b_orig;
@@ -1254,9 +1318,14 @@ public:
                 // step takes K·Π from O(u) to O(u²).
                 Pi -= MinvGsaN * hlu.solve(K * Pi);
                 // a gains N·μ, μ = H⁻¹K·f
+                const DenseMatrix Rax0 = with_lo ? Rax : DenseMatrix(), Raa0 = with_lo ? Raa : DenseMatrix();
                 Rax += N * (G * Af);
                 Ras = N * (G * Fs);
                 Raa += N * (G * Fa);
+                if (with_lo) {
+                    Rax_lo += sum_err(Rax0, N * (G * Af), Rax);
+                    Raa_lo += sum_err(Raa0, N * (G * Fa), Raa);
+                }
                 Af = Pi * Af;
                 Fs = Pi * Fs;
                 Fa = Pi * Fa;
@@ -1322,12 +1391,32 @@ public:
             DenseMatrix rs = Tg * Y;
             DenseMatrix rb = Tg * Yb * Tg.transpose();
             Vector rc = rb * b_orig;
+            DenseMatrix rs_lo, rb_lo;
+            Vector rc_lo;
+            if (with_lo) {
+                DenseMatrix Y_lo = DenseMatrix::Zero(n, ns), Yb_lo = DenseMatrix::Zero(n, n);
+                for (int i = 0; i < na; ++i) {
+                    Y_lo.row(arows[static_cast<Size>(i)]) = Rax_lo.row(i);
+                    for (int j = 0; j < na; ++j)
+                        Yb_lo(arows[static_cast<Size>(i)], arows[static_cast<Size>(j)]) = Raa_lo(i, j);
+                }
+                const DenseMatrix TgD = Tg, TgT = Tg.transpose();
+                rs_lo = product_lo_(TgD, nullptr, Y, &Y_lo, rs);
+                const DenseMatrix Z = TgD * Yb;
+                const DenseMatrix Z_lo = product_lo_(TgD, nullptr, Yb, &Yb_lo, Z);
+                rb_lo = product_lo_(Z, &Z_lo, TgT, nullptr, rb);
+                const DenseMatrix bm = b_orig;
+                rc_lo = product_lo_(rb, &rb_lo, bm, nullptr, DenseMatrix(rc)).col(0);
+            }
             ContinuousLTI out{std::move(Af), std::move(b_red), std::move(srows), std::move(scap),
                               std::move(Bp), std::move(rs), std::move(rc), std::move(rb),
                               std::move(smass), {}, {}, {}, {}, {}};
             out.constraint_K = std::move(K);
             out.constraint_k = std::move(kc);
             out.energy_weight = std::move(E);
+            out.recover_from_state_lo = std::move(rs_lo);
+            out.recover_const_lo = std::move(rc_lo);
+            out.recover_from_b_lo = std::move(rb_lo);
             for (const Index r : out.state_row_indices)
                 out.state_labels.push_back(record_label_(r));
             // devices as pwl names them: the branch rows (switches, sources,
@@ -1652,6 +1741,9 @@ public:
         for (int i = 0; i < n_state; ++i) {
             rec_state(state_rows[i], i) = Real{1};   // the scatter
         }
+        // ContinuousLTI::recover_*_lo (a refined mode only)
+        DenseMatrix rec_state_lo, rec_b_lo;
+        Vector rec_const_lo;
 
         if (n_alg > 0) {
             auto solver = sparse::make_default_solver();
@@ -1732,7 +1824,20 @@ public:
             DenseMatrix Gsa_Ginv = Gsa_sp * Ginv;
             refine_schur_(Gaa_sp, Gas_sp, Gsa_sp, Gss_sp, b_a_v, b_s,
                           [&](const Vector& r, Vector& o) { solver->solve(r, o); },
-                          Ginv_Gas, Ginv_ba, Ginv, Schur_G, Schur_b, Gsa_Ginv);
+                          Ginv_Gas, Ginv_ba, Ginv, Schur_G, Schur_b, Gsa_Ginv,
+                          &rec_state_lo, &rec_const_lo, &rec_b_lo);
+            if (rec_state_lo.size() > 0) {   // scattered to full width, with the map's sign
+                const DenseMatrix Xl = std::move(rec_state_lo), Gl = std::move(rec_b_lo);
+                const Vector xl = std::move(rec_const_lo);
+                rec_state_lo = DenseMatrix::Zero(n_mna, n_state);
+                rec_const_lo = Vector::Zero(n_mna);
+                rec_b_lo = DenseMatrix::Zero(n_mna, n_mna);
+                for (int i = 0; i < n_alg; ++i) {
+                    rec_state_lo.row(alg_rows[i]) = -Xl.row(i);
+                    rec_const_lo[alg_rows[i]] = -xl[i];
+                    for (int j = 0; j < n_alg; ++j) rec_b_lo(alg_rows[i], alg_rows[j]) = -Gl(i, j);
+                }
+            }
             for (int j = 0; j < n_alg; ++j) {
                 B.col(alg_rows[j]) = Gsa_Ginv.col(j);
             }
@@ -1767,6 +1872,15 @@ public:
         // vector back out — x_original = T·y.
         if (!t_is_identity) {
             B = B * T.transpose();
+            if (rec_state_lo.size() > 0) {
+                const DenseMatrix Tt = T.transpose(), Z = T * rec_b;
+                const DenseMatrix Z_lo = product_lo_(T, nullptr, rec_b, &rec_b_lo, Z);
+                const DenseMatrix rb_new = T * rec_b * T.transpose();
+                rec_state_lo = product_lo_(T, nullptr, rec_state, &rec_state_lo, T * rec_state);
+                const DenseMatrix rc_m = rec_const, rc_lo_m = rec_const_lo, rc_new = T * rec_const;
+                rec_const_lo = product_lo_(T, nullptr, rc_m, &rc_lo_m, rc_new).col(0);
+                rec_b_lo = product_lo_(Z, &Z_lo, Tt, nullptr, rb_new);
+            }
             rec_state = T * rec_state;
             rec_const = T * rec_const;
             rec_b     = T * rec_b * T.transpose();
@@ -1889,6 +2003,7 @@ public:
                 return E;
             }(),
             {}, std::move(labels),
+            std::move(rec_state_lo), std::move(rec_const_lo), std::move(rec_b_lo),
         };
     }
 

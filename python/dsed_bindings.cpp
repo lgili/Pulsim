@@ -518,6 +518,13 @@ py::array_t<double> reconstruct_full_states(
     for (py::ssize_t j = 0; j < n_mna; ++j) {
         ptr[j] = first[j];
     }
+    // a refined mode's row is rounded once from its double-double map (refine_full_into)
+    constexpr bool kRefine = requires {
+        adapter.refine_full_into(Real{0}, xbuf, Eigen::Map<pulsim::Vector>(ptr, n_mna), Real{0});
+    };
+    if constexpr (kRefine) {
+        adapter.refine_full_into(res.times[0], xbuf, Eigen::Map<pulsim::Vector>(ptr, n_mna), Real{0});
+    }
     for (std::size_t i = 1; i < n; ++i) {
         if constexpr (requires { adapter.set_continuous_mode_signature(pulsim::Size{0}); res.step_cont_sigs; }) {
             if (use_step_csig && res.step_cont_sigs[i] != res.step_cont_sigs[i - 1]) {
@@ -551,6 +558,10 @@ py::array_t<double> reconstruct_full_states(
             for (py::ssize_t j = 0; j < n_mna; ++j) {
                 row[j] = full[j];
             }
+        }
+        if constexpr (kRefine) {   // xbuf: the state state_of(i) just returned
+            adapter.refine_full_into(res.times[i], xbuf, Eigen::Map<pulsim::Vector>(row, n_mna),
+                                     left_by(i));
         }
     }
     if constexpr (requires { adapter.set_continuous_mode_signature(pulsim::Size{0}); }) {
@@ -621,6 +632,15 @@ void reinit_records_into(AdapterT& adapter, const ResultT& res, py::dict& d) {
     d["reinit_records"] = std::move(out);
 }
 
+// A stored row of a refined mode, rounded once from its double-double map
+// (adapter.refine_full_into); every other row is left as it was written.
+template <class AdapterT, class OutT>
+void refine_row_(AdapterT& adapter, Real t, const pulsim::Vector& x, OutT&& out, Real left_by) {
+    if constexpr (requires { adapter.refine_full_into(t, x, out, left_by); }) {
+        adapter.refine_full_into(t, x, out, left_by);
+    }
+}
+
 // recover_full(t, x) into `out` (sized n_mna): bit for bit, without a heap block
 // where the adapter can (recover_full_as_into)
 template <class AdapterT, class OutT>
@@ -633,6 +653,15 @@ void recover_as_full_(AdapterT& adapter, Real t, const pulsim::Vector& x, OutT&&
     } else {
         out = adapter.recover_full(t, x);
     }
+}
+
+// recover_as_full_, then a refined mode's exact rounding: what the readers take (the
+// interval means' and products' sample points). Not for a comparison against
+// recover_full_into's plain row.
+template <class AdapterT, class OutT>
+void recover_refined_(AdapterT& adapter, Real t, const pulsim::Vector& x, OutT&& out) {
+    recover_as_full_(adapter, t, x, out);
+    refine_row_(adapter, t, x, out, Real{0});
 }
 
 template <class AdapterT, class ResultT>
@@ -749,6 +778,8 @@ void reconstruct_right_limits(AdapterT& adapter, const ResultT& res,
                 recover_as_full_(adapter, res.times[i], xs,
                                  Eigen::Map<pulsim::Vector>(sp + j * n_mna, n_mna));
             }
+            refine_row_(adapter, res.times[i], xs,
+                        Eigen::Map<pulsim::Vector>(sp + j * n_mna, n_mna), Real{0});
             for (py::ssize_t c = 0; c < n_sw; ++c) {
                 wp[j * n_sw + c] = mask.get(static_cast<pulsim::Size>(c));
             }
@@ -1285,7 +1316,7 @@ py::object interval_means_compute(AdapterT& adapter, const IntervalMeanInputs<Ma
                     adapter.exact_advance_state_into(ta, x0, Real{0.5} * h, xs);
                     const pulsim::Vector* xsr[3] = {&x0, &xs, &xe};
                     for (int g = 0; g < 3; ++g) {
-                        recover_as_full_(adapter, ta + Real{0.5} * static_cast<Real>(g) * h, *xsr[g], yg);
+                        recover_refined_(adapter, ta + Real{0.5} * static_cast<Real>(g) * h, *xsr[g], yg);
                         for (std::size_t j = 0; j < fv.size(); ++j) {
                             Real v = Real{0}, va = Real{0};
                             for (const auto& [c, w] : quad->forms[j]) {
@@ -1344,7 +1375,7 @@ py::object interval_means_compute(AdapterT& adapter, const IntervalMeanInputs<Ma
                     for (int g = 0; g < 3; ++g) {
                         const Real s = s0 + gx[g] * (s1 - s0);
                         adapter.exact_advance_state_into(ta, x0, s, xs);
-                        recover_as_full_(adapter, ta + s, xs, yg);
+                        recover_refined_(adapter, ta + s, xs, yg);
                         for (std::size_t j = 0; j < fv.size(); ++j) {
                             Real v = Real{0};
                             for (const auto& [c, w] : quad->forms[j]) {
@@ -1371,7 +1402,7 @@ py::object interval_means_compute(AdapterT& adapter, const IntervalMeanInputs<Ma
             continue;
         }
         for (int g = 0; g < 3; ++g) {
-            recover_as_full_(adapter, ta + gx[g] * h, xm, yg);
+            recover_refined_(adapter, ta + gx[g] * h, xm, yg);
             if (g == 0) rows.resize(at + static_cast<std::size_t>(yg.size()), 0.0);
             for (Eigen::Index c = 0; c < yg.size(); ++c) rows[at + static_cast<std::size_t>(c)] += gw[g] * yg[c];
         }
