@@ -218,6 +218,15 @@ parameters; that's a later concern.
 
 ### 5.1 Python (`pulsim` flat namespace)
 
+!!! note "Proposal, not the shipped API"
+    The two blocks below are the pre-implementation proposal and do not
+    run. What shipped is `p.add_mmc_arm_average(b, name=..., node_a=...,
+    node_b=..., params=p.MmcArmAverageParams(n_sm, c_sm, sm_type, v_c0),
+    m_b=...)` (a function, not a builder method; `m_b` is a float or a
+    callable of `t`) and `p.add_mmc_three_phase_dc_ac(b, dc_pos=...,
+    dc_neg=..., ac_nodes=..., n_sm=..., c_sm=..., l_b=..., m_signals=...)`
+    (no `layer=` / `modulator=`). Runnable examples: [MMC](../mmc.md).
+
 ```python
 import pulsim as p
 

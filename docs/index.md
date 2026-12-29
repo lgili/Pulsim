@@ -24,7 +24,8 @@ engine's restart rule and event split, the exact engine's output rule,
 undriven switches refused, controller ticks at their own instant), so
 fixed-step results move, mostly toward the truth: read the [3.0 release notes](release-3.0-notes.md), the
 [2.x → 3.0 migration notes](migration-3.0.md) and the
-[known limitations](known-limitations.md) before upgrading a study. The
+[known limitations](known-limitations.md) before upgrading a study. Coming
+from 3.1, read [Upgrading from 3.1](migration-3.2.md). The
 [2.0 → 2.1 notes](migration-guide.md#from-20-to-21) are kept.
 
 ## Using Pulsim with AI assistants

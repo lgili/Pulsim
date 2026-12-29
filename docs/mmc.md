@@ -100,7 +100,7 @@ plus the matching observer/`b_extra_fn`:
 
 ```python
 b = p.CircuitBuilder()
-b.add_voltage_source("Vdc", "p", "n", 1500.0)
+b.add_voltage_source("Vdc", "p", "gnd", 1500.0)  # ground the negative rail
 
 arm = p.add_mmc_arm_average(
     b, name="arm_p",
@@ -109,7 +109,7 @@ arm = p.add_mmc_arm_average(
     m_b=lambda t: 0.5 + 0.45 * math.sin(omega * t),
 )
 b.add_inductor("L_arm", "mid", "load", 750e-6)
-b.add_resistor("R_load", "load", "n", 5.0)
+b.add_resistor("R_load", "load", "gnd", 5.0)
 
 obs, bex = p.make_mmc_arm_observer(b, arm, dt=dt)
 res = p.simulate(b, t_end=0.05, dt=dt,

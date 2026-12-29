@@ -1,5 +1,7 @@
 # Migration Guide
 
+Newer guides: [Upgrading from 3.1](migration-3.2.md), [2.x to 3.0](migration-3.0.md).
+
 * [From 2.0 to 2.1](#from-20-to-21)
 * [Pre-1.0 to 1.0](#pre-10-to-10) and the 1.5 → 1.6 notes below it.
 
