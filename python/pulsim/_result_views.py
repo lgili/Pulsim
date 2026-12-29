@@ -631,7 +631,9 @@ def with_event_limits(result, collapse: bool = False):
     (a cut current through the OFF device: 3.24e9 V through 1 GOhm on a
     push-pull); ``collapse=True`` adds one more row, one ulp later, holding
     the state after it (``with_right_limits(collapse=True)``: 24.00002377 V
-    there, where ``engine='dsed'`` stores 24.0000238 V). A result without event
+    there, where ``engine='dsed'`` stores 24.0000238 V). ``collapse=True`` is a
+    ``pwl``-only row: on a ``trbdf2`` or ``dsed`` result it adds nothing (the same
+    rows and states as without it). A result without event
     limits is returned as it is. On ``trbdf2`` every gate edge, restart corner and located diode
     commutation has its right limit; the probe rows that engine stores just
     after some events are no step's end (``result.probe_rows``, carried by

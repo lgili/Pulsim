@@ -170,14 +170,49 @@ void list_source_charges(It first, It last, const topology::Graph& graph, const 
 /// `energy_devices`. When they all carry the same charge (one series path: one current
 /// through all, so E_k = R_k·∫i²) and each has a constant resistance, `energies` holds
 /// dW·R_k / ΣR (capacitor bank 10 µs, S 10 mΩ + D 1 mΩ: dsed 0.22866 / 0.022866 J).
-/// Otherwise (parallel paths, an undecided NaN charge, a Newton device, no resistance
-/// in the loop, a diode with a forward drop V_f) `energies` stays empty: the share is
-/// not derived and dW stays with the cause (dsed's inexact-split convention).
-inline void list_loop_shares(solver::ReinitRecord& rec, const topology::Graph& graph,
-                             const DevicePool& pool, const std::vector<Real>& q) {
+/// A resistor in series on that path (a node where it meets only one other resistor,
+/// switch or diode conducting under `m`) carries the same charge, which loop_charges
+/// leaves out: it is carried through such nodes here, so the resistor and the devices
+/// beyond it are named and share too (S 10 mΩ + Rx 5 mΩ + D 1 mΩ: dsed 0.1569 / 0.0785 /
+/// 0.0157 J). Otherwise (parallel paths, an undecided NaN charge, a Newton device, no
+/// resistance in the loop, a diode with a forward drop V_f) `energies` stays empty: the
+/// share is not derived and dW stays with the cause (dsed's inexact-split convention).
+template <class Mask>
+void list_loop_shares(solver::ReinitRecord& rec, const topology::Graph& graph,
+                      const DevicePool& pool, const std::vector<Real>& q_in, const Mask& m) {
     if (rec.kind != "capacitor_loop" || rec.charges.size() != rec.devices.size()) return;
     rec.energy_devices.clear();
     rec.energies.clear();
+    using SK = DevicePool::StoredKind;
+    const auto resistor = [&](Index b) { return pool.is_registered(b) && pool.kind_of(b) == SK::Resistor; };
+    std::vector<Real> q = q_in;
+    {   // the series chain through two-branch nodes (no capacitor there: it would be a third)
+        const auto imp = loop_impulsive(graph, pool, m);
+        const Index nn = graph.num_nodes();
+        std::vector<std::vector<Index>> at(static_cast<Size>(nn));
+        for (Index b = 0; b < graph.num_branches(); ++b) {
+            const auto& br = graph.branch(b);
+            if (br.from == br.to) continue;
+            for (const Index n : {br.from, br.to})
+                if (stamping::node_is_active(n) && n < nn) at[static_cast<Size>(n)].push_back(b);
+        }
+        const auto chain = [&](Index b) { return resistor(b) || imp[static_cast<Size>(b)] != 0; };
+        for (bool changed = true; changed;) {
+            changed = false;
+            for (Index n = 0; n < nn; ++n) {
+                const auto& a = at[static_cast<Size>(n)];
+                if (a.size() != 2 || !chain(a[0]) || !chain(a[1])) continue;
+                for (int s = 0; s < 2; ++s) {
+                    const Index b1 = a[static_cast<Size>(s)], b2 = a[static_cast<Size>(1 - s)];
+                    const Real c1 = q[static_cast<Size>(b1)];
+                    if (!std::isfinite(c1) || c1 == Real{0} || q[static_cast<Size>(b2)] != Real{0}) continue;
+                    const Real out = graph.branch(b1).from == n ? c1 : -c1;   // b1's charge out of n
+                    q[static_cast<Size>(b2)] = graph.branch(b2).from == n ? -out : out;
+                    changed = true;
+                }
+            }
+        }
+    }
     std::vector<Index> bs;
     std::vector<Real> rs;
     bool ok = true;
@@ -186,7 +221,9 @@ inline void list_loop_shares(solver::ReinitRecord& rec, const topology::Graph& g
         const Real c = q[static_cast<Size>(b)];
         if (c == Real{0} || pool.is_voltage_source(b)) continue;   // NaN: listed, undecided
         Real r = std::numeric_limits<Real>::quiet_NaN();
-        if (std::isfinite(c) && pool.is_registered(b)) {
+        if (std::isfinite(c) && resistor(b)) {
+            r = Real{1} / pool.resistor_params(b).G;
+        } else if (std::isfinite(c) && pool.is_registered(b)) {
             const auto kd = pool.kind_of(b);
             const bool diode = kd == DevicePool::StoredKind::Diode;
             const bool drop = diode && pool.diode_params(b).V_f != Real{0};
@@ -610,7 +647,7 @@ private:
         });
         for (const Index el : els) rec.charges.push_back(q[static_cast<Size>(el)]);
         list_source_charges(&rec, &rec + 1, graph_, pool_, q);
-        if (shares) list_loop_shares(rec, graph_, pool_, q);
+        if (shares) list_loop_shares(rec, graph_, pool_, q, m);
     }
 
     /// The element of `d` whose bit changed since the last committed mode,

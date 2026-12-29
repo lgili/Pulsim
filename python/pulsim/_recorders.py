@@ -1464,8 +1464,12 @@ def _window(res, t0, t1):
     t = np.asarray(res.times, dtype=float)
     if t.size < 2:
         raise ValueError("result: fewer than two samples, nothing to measure")
-    return (float(t[0]) if t0 is None else float(t0),
-            float(t[-1]) if t1 is None else float(t1))
+    b = float(t[-1]) if t1 is None else float(t1)
+    # a t1 within 1e-6 of the last step past the last sample is that sample (pwl's grid
+    # band: a t_end summed from dt lands 2.5e-9*dt past it and read NaN)
+    if t[-1] < b <= t[-1] + 1e-6 * (t[-1] - t[-2]):
+        b = float(t[-1])
+    return (float(t[0]) if t0 is None else float(t0), b)
 
 
 def _at_or_after(t: float, edge: float, a: float, b: float) -> bool:

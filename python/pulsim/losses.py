@@ -3321,8 +3321,10 @@ def device_loss_summary(
                       for r in getattr(result, "reinit_records", None) or ())
     if has_records or any(e.get("form") == "branch" for e in summary):
         for entry in summary:
-            if entry.get("kind") in ("switch", "diode") and (
-                    has_records or entry.get("form") == "branch"):
+            # a resistor in series on a pwl capacitor loop gets its share (ReinitRecord.energies)
+            if (entry.get("kind") in ("switch", "diode") and (
+                    has_records or entry.get("form") == "branch")) or (
+                    entry.get("kind") == "resistor" and entry.get("name") in impulses):
                 imp = impulses.pop(entry.get("name", ""), None) or {}
                 E_imp = float(imp.get("E_impulse_total", 0.0))
                 entry["E_impulse_total"] = E_imp

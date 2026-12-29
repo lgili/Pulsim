@@ -14,6 +14,7 @@ warn once, naming the excluded energy.
 
 from __future__ import annotations
 
+import math
 import warnings
 
 import pytest
@@ -24,13 +25,17 @@ import pulsim as p
 DSED_E_S, DSED_E_D, DSED_Q = 0.22866406375681853, 0.02286640636538183, 0.011521352595503605
 
 
-def _bank(parallel=False):
+def _bank(parallel=False, rx=False):
     b = p.CircuitBuilder()
     b.add_voltage_source("V", "in", "gnd", 100.0)
     b.add_resistor("Rc", "in", "a", 1.0)
     b.add_capacitor("C1", "a", "gnd", 100e-6, 100.0)
     b.add_switch("S", "a", "b", 1e2, 1e-9)
-    b.add_diode("D", "b", "c", 1e3, 1e-9)
+    if rx:   # an explicit series resistor between S and D
+        b.add_resistor("Rx", "b", "m", 5e-3)
+        b.add_diode("D", "m", "c", 1e3, 1e-9)
+    else:
+        b.add_diode("D", "b", "c", 1e3, 1e-9)
     if parallel:
         b.add_diode("D2", "b", "c", 5e2, 1e-9)
     b.add_capacitor("C2", "c", "gnd", 100e-6, 0.0)
@@ -101,3 +106,79 @@ def test_parallel_paths_name_the_devices_without_shares():
     # dW stays the cause's impulsive category, outside E_total (nothing invented)
     assert summ["S"]["E_impulse_total"] == pytest.approx(rec.dW, rel=1e-9)
     assert summ["S"]["E_total"] < 0.1 * rec.dW
+
+
+# engine='dsed' at dt 1e-8 over [0, 20 us] (review_2026-12-28a5/work/dsed.json, case sRd)
+DSED_RX = {"S": 0.1569302759541196, "Rx": 0.07846513792555977, "D": 0.015693027585111922}
+
+
+def test_a_series_resistor_in_the_loop_gets_its_share():
+    """Review 2026-12-28a5: with Rx 5 mOhm between S and D the record named S alone with
+    energies=[dW] (0.248 J, as if derived): loop_charges carries no charge through a
+    resistor, so D read 0 and was skipped. The charge is now carried through the series
+    nodes: S, Rx and D share dW 10 : 5 : 1."""
+    b, sw, r = _bank(rx=True)
+    rec = _closure(r)
+    shares = dict(zip(rec.energy_devices, rec.energies))
+    assert set(shares) == {"S", "Rx", "D"}
+    assert sum(shares.values()) == pytest.approx(rec.dW, rel=1e-12)
+    assert shares["S"] / shares["D"] == pytest.approx(10.0, rel=1e-9)
+    assert shares["Rx"] / shares["D"] == pytest.approx(5.0, rel=1e-9)
+    q = dict(zip(rec.devices, rec.charges))
+    assert q["Rx"] == pytest.approx(q["S"], rel=1e-12) and q["D"] == pytest.approx(q["S"], rel=1e-2)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        summ = {e["name"]: e for e in p.device_loss_summary(b, r, switch_fn=sw, t_to=20e-6)}
+    for name, exact in DSED_RX.items():
+        # pwl 0.15498 / 0.07749 / 0.015498 J: the loop's tau is 1/12 of the step (~1.3 % low)
+        assert summ[name]["E_impulse_total"] == pytest.approx(exact, rel=2e-2), name
+
+
+@pytest.mark.parametrize("dt", [1e-7, 3e-7, 1 / 3e6, 1e-5, 2e-5, 1e-9, 7e-8])
+def test_t_end_on_the_grid_does_not_warn(dt):
+    """Review 2026-12-28a5: the off-grid warning (1e-9*dt) fired on 10 of 217 on-grid
+    t_end built by summing dt (dt = 1/3e6, N = 12345: 2.5e-9*dt past the point). The band
+    is the engine's own split_snap*dt = 1e-6*dt. A product or a literal never warns; a sum
+    warns exactly when the engine's last grid point misses it by more than the band (past
+    ~1e6 terms a sum drifts by 1e-5..1e-3*dt: that is real; a sum short of a point by more
+    than the engine's 1e-9*dt pad makes it stop one step early: that is real too)."""
+    from pulsim import _pulsim as m
+
+    def warns(t_end):
+        with warnings.catch_warnings(record=True) as w:
+            warnings.simplefilter("always")
+            m._run_options_kw(t_end, dt, "pwl", 0.0)
+        return any("grid point" in str(x.message) for x in w)
+
+    for n in (1, 3, 10, 77, 1000, 12345, 10**5, 333333, 10**6, 1234567, 10**7):
+        assert not warns(n * dt), ("product", n)
+        if dt != 1 / 3e6:   # a typed decimal (1/3e6 has none)
+            assert not warns(float(f"{n * dt:.15g}")), ("literal", n)
+    s, k = 0.0, 0
+    for n in (10, 1000, 12345, 10**5, 10**6, 10**7):
+        while k < n:
+            s += dt
+            k += 1
+        t_last = math.floor(s / dt + 1e-9) * dt   # the engine's last grid point
+        # (a sum short of the point by > 1e-9*dt loses the engine's last step: told, rightly)
+        assert warns(s) == (s - t_last > 1e-6 * dt), ("sum", n, s / dt - n)
+        if s / dt - n > 0 and n <= 10**5:   # the review's case: 2.5e-9*dt past, dt = 1/3e6
+            assert not warns(s), ("sum", n)
+    for frac in (0.5, 1e-4, 2e-6):   # truly off the grid: told
+        assert warns((1000 + frac) * dt)
+
+
+def test_a_window_to_a_summed_t_end_reads_a_number():
+    """The summed t_end lands 2.5e-9*dt past the last sample: res.avg read NaN."""
+    b = p.CircuitBuilder()
+    b.add_voltage_source("V", "in", "gnd", 1.0)
+    b.add_resistor("R", "in", "x", 1.0)
+    b.add_capacitor("C", "x", "gnd", 1e-6, 0.0)
+    dt, s = 1 / 3e6, 0.0
+    for _ in range(12345):
+        s += dt
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")   # no off-grid warning either
+        r = p.simulate(b, s, engine="pwl", dt=dt)
+    assert r.avg("v(x)", 0.0, s) == r.avg("v(x)")
+    assert math.isfinite(r.integral("v(x)", 0.0, s))
