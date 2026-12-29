@@ -53,7 +53,7 @@ Performance wins (Release build, M2):
 
 | Concept            | v1                                | v2                                       |
 | ------------------ | --------------------------------- | ---------------------------------------- |
-| Top-level package  | `import pulsim`                   | `import pulsim.v2 as p`                  |
+| Top-level package  | `import pulsim`                   | `import pulsim as p` (`pulsim.v2` until 1.0.0) |
 | Build a circuit    | `RuntimeCircuit()` + add_*        | `p.CircuitBuilder()` + add_*             |
 | Run a transient    | `circuit.simulate(t_end)`         | `p.simulate(b, t_end, dt)`               |
 | Control / blocks   | `SignalEvaluator` + closures      | `p.MixedDomainBlockChain` + `chain.add`  |
@@ -175,7 +175,7 @@ def controller(t, x):
 ### v2 (chain style)
 
 ```python
-import pulsim.v2 as p
+import pulsim as p
 
 chain = p.MixedDomainBlockChain()
 chain.add("lpf", p.FirstOrderLowPass(tau=500e-6),
@@ -310,7 +310,7 @@ result = circuit.simulate(t_end=0.5, dt=1e-7, step_observer=control)
 ### v2
 
 ```python
-import pulsim.v2 as p
+import pulsim as p
 
 b = p.CircuitBuilder()
 b.add_voltage_source("Vin", "vin", "gnd", 24.0)
