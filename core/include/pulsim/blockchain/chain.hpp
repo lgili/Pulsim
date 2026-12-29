@@ -966,7 +966,9 @@ public:
     /// A circuit consumer of slot `s` the chain does not hold itself (a gate built on
     /// its signals): `what` names it in a refusal ("the gate of switch index 2").
     void note_consumer(Index s, std::string what) {
-        if (s >= 0) consumers_.push_back({s, std::move(what)});
+        if (s < 0) return;
+        for (const auto& c : consumers_) if (c.slot == s && c.what == what) return;
+        consumers_.push_back({s, std::move(what)});
     }
     /// Called once per run with the note of the first non-finite value on a channel
     /// that reaches no circuit consumer (the binding warns); the note stays readable.

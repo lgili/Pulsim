@@ -190,3 +190,31 @@ def test_a_callback_returning_no_number_is_a_named_value_error(engine, kw, bad):
     with pytest.raises(ValueError, match=r"my_duty' returned (None|'0\.5') \((NoneType|str)\)"):
         _run(b, _graph_loop(b, lambda g: g.add("cb", PythonBlock(my_duty), inputs=dict(t="time"),
                                                output="duty")), engine, kw)
+
+
+@pytest.mark.parametrize("engine, kw", ENGINES, ids=[e for e, _ in ENGINES])
+def test_a_duty_read_by_a_python_switch_function_is_a_consumer(engine, kw):
+    """The round's own review: bind_pi_to_duty_callable hands the duty to the caller's
+    switch function, which the first liveness rule did not see: a NaN set-point ran on with
+    one note and the duty at output_max (v(out) 11.06 V for a 5 V set-point)."""
+    b = p.CircuitBuilder()
+    b.add_voltage_source("V", "in", "gnd", 12.0)
+    b.add_switch("Q", "in", "sw", 1e3, 1e-9)
+    b.add_diode("D", "gnd", "sw", 1e3, 1e-9)
+    b.add_inductor("L", "sw", "out", 100e-6)
+    b.add_capacitor("C", "out", "gnd", 100e-6)
+    b.add_resistor("R", "out", "gnd", 5.0)
+    T = 1e-4
+    pi = p.PIController(Kp=0.08, Ki=40.0, output_min=0.05, output_max=0.95)
+    sp = p.LookupTable1D(xs=(0, 3e-4, 3e-4), ys=(5.0, 5.0, math.nan))
+    duty_get, obs, _ = p.control.bind_pi_to_duty_callable(b, pi=pi, measured="out", setpoint=sp, freq=1 / T)
+    idx, n = b.switch_index_of("Q"), b.graph.num_switches
+
+    def sw(t):
+        m = p.SwitchStateMask(n)
+        m.set(idx, p.control.pwm_on(t, T, duty_get()))
+        return m
+
+    with pytest.raises(p.NonFiniteControlError, match=r"sink_value\('duty'\)") as e:
+        p.simulate(b, 1e-3, engine=engine, switch_fn=sw, step_observer=obs, **kw)
+    assert 3e-4 <= e.value.t <= 4.1e-4

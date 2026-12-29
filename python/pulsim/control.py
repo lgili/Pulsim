@@ -1604,6 +1604,7 @@ def bind_pi_to_duty_callable(
 
     def duty_get() -> float:
         return cxx.sink_value("duty")
+    duty_get()   # the duty is read by the caller's switch function: a consumer from the start
     duty_get._closed_loop = "bind_pi_to_duty_callable"  # type: ignore[attr-defined]
     duty_get._graph = graph  # type: ignore[attr-defined]
 

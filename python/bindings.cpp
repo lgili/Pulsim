@@ -7161,7 +7161,11 @@ void init_module(py::module_& m) {
         .def_property_readonly("n_block_evals", &BlockChain::n_block_evals)
         .def("get_channel", &BlockChain::get_channel, py::arg("name"))
         .def("sink_value", [](BlockChain& self, const std::string& name) {
-            return self.sink_value(self.find_slot(name));
+            // what a Python switch function / duty callable reads drives the circuit:
+            // a non-finite value on its way here is refused, not only noted
+            const auto s = self.find_slot(name);
+            self.note_consumer(s, "a Python switch function or source (sink_value('" + name + "'))");
+            return self.sink_value(s);
         }, py::arg("name"),
         "What a circuit sink (switch mask, driven source) sees: a rate "
         "group's output after its compute_delay.")
