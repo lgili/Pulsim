@@ -37,9 +37,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the band is now the engine's own `split_snap·dt` (1e-6·dt). Products and typed decimals up
   to N = 1e7 never warn; a sum warns exactly when the engine's last grid point misses `t_end`
   by more than the band (past ~1e6 terms a sum drifts by 1e-5..1e-3·dt, and one short of a
-  point by more than 1e-9·dt loses the last step). `res.avg` / `res.rms` / `res.integral`
-  take a window end within 1e-6 of the last step past the last sample as that sample (it
-  read NaN).
+  point by more than 1e-9·dt loses the last step).
+- A reading window that ends past a result's last row returned NaN with no error (`pwl`,
+  `t_end` 0.1 at dt 3e-6 ends at 0.099999: `res.avg("v(k)", 0.05, 0.1)` → nan, on 3.1.0
+  too). Now, in the shared window helpers (`res.avg` / `rms` / `integral` / `minmax`, `p(X)`,
+  `device_loss_summary`'s `t_to`): an end within 1e-6 of the last step past the last row is
+  that row (silently, the warning's band); within one step it is read to the last row with
+  one `UserWarning` naming both; a step or more past it raises the `ValueError` a window
+  before the start raises. `trbdf2` / `dsed` end at `t_end` exactly and are unaffected.
 - `pulsim.with_event_limits(result, collapse=True)` says that it adds nothing on a `trbdf2`
   or `dsed` result.
 

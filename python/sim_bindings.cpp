@@ -433,7 +433,7 @@ void init_module(py::module_& m) {
               // say so once, here, at no cost to simulate()'s Python overhead. A t_end past it
               // by at most 1e-6*dt is on the grid: the engine's own band for an instant at a
               // grid point (split_snap*dt, default 1e-6*dt; an event that close is taken at the
-              // point), and res.avg's window snaps to the last sample within it. A t_end summed
+              // point), and res.avg's window takes the last sample within it. A t_end summed
               // from dt is off by 2.5e-9*dt at N = 12345 steps (1e-9 warned) and 1.5e-7*dt at 1e5;
               // past ~1e6 terms a sum drifts by 1e-5..1e-3*dt and is told.
               // shortcut: reads the grid from t_start; a resume anchored elsewhere is not checked
@@ -446,7 +446,8 @@ void init_module(py::module_& m) {
                           "dt = {:.9g} s; the run stops at the last grid point t = {:.12g} s "
                           "({:.3g} s before t_end). res.avg / res.rms / res.integral and "
                           "device_loss_summary read the span simulated; a window that reaches "
-                          "past t = {:.12g} s reads NaN. Put t_end on the dt grid to silence this.",
+                          "past t = {:.12g} s is read to it (warned) or, a step past, refused. Put "
+                          "t_end on the dt grid to silence this.",
                           t_end - t_start, d, t_last, t_end - t_last, t_last);
                       if (PyErr_WarnEx(PyExc_UserWarning, msg.c_str(), 1) != 0) {
                           throw py::error_already_set();

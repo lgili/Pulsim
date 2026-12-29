@@ -1203,6 +1203,13 @@ class TimeWindow:
             a = lo_span
         if hi_span < b <= hi_span + tol:
             b = hi_span
+        elif hi_span == float(t[-1]) and hi_span < b < hi_span + float(t[-1] - t[-2]):
+            # pwl's off-grid tail (t_end 0.1 at dt 3e-6 stops at 0.099999): the last row,
+            # told once; one step or more past it is refused below
+            warnings.warn(
+                f"{what}: window end {b!r} is past the last row {hi_span!r}; read to "
+                f"{hi_span!r}", UserWarning, stacklevel=3)
+            b = hi_span
         if a < lo_span or b > hi_span:
             raise ValueError(
                 f"{what}: window [{a!r}, {b!r}] s reaches outside the "
