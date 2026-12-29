@@ -70,7 +70,9 @@ Tick a task only when its whole text holds with a test.
   As built (§5.1 "Phase 2 decisions"): 120 cells, 63 pinned (+1 round-off decided); the bridge refuses on all four
   engines; the µV loss shift is inside the §4 band (the cell fails on counts); the 10 MV
   warning does not appear at the battery's kv = 1e4; no nA flyback (phase 3's clamp test).
-- [ ] 2.5 Copy the battery's circuits into `pulsim_wt/tools/battery`.
+- [x] 2.5 Copy the battery's circuits into `pulsim_wt/tools/battery`.
+  Done (N7): `tools/battery/scale_cases.py` (added, nothing there edited): the four circuits,
+  `grade`, and a table of the worst per-unit deviation per engine and voltage level.
 - **Oracle:** the hash of all 114 references is unchanged, YAML round-trips with nominals, and
   the battery runs with every xfail reproducing its recorded value.
 - **Pinning tests:** `test_nominal_declaration.py` and the battery.
@@ -83,8 +85,24 @@ Tick a task only when its whole text holds with a test.
 
 - [ ] 3.1 trbdf2 / esdirk43: `est_sc_k = atol·ν_k + rtol·max|y_k|` (T1), and the same for T3,
   T4, T5, T7, T8 and N12. T6 takes a per-variable floor.
+  - partial (N7, 2026-12-29): T1 only, on SDIRK22 / TR-BDF2 / ESDIRK4(3) (`est_at[i]`, the
+    floor per differential state: a capacitor takes the larger nominal of its two nodes, an
+    inductor its current's; `sim::Simulation` fills `TrBdf2Options::nominal`). Missing: T3,
+    T4, T5, T7, T8, N12, T6 (still the scalar atol), so the nanoampere clamp oracle (no
+    differential state: T8 decides it) is not reached; the q rows keep `atol·q_atol` (T2).
+    Measured against the oracle below (scaling battery, worst per-unit reading at kz = 1):
+    trbdf2 2.1e-3 -> 4.1e-5 at kv = 1e-6 (the halfwave's freewheel-diode loss: the 1e-5
+    oracle is not met), 1.6e-4 -> 1.8e-6 at 1e-3, 1.2e-5 -> 1.6e-7 at 1e3, 1.5e-5 -> 1.9e-6
+    at 1e6; esdirk43 5.7e-6 -> 3.0e-7, 1.3e-7 -> 2.3e-8, 1.8e-8 -> 6.3e-9, 1.7e-8 -> 6.3e-9.
+    Halfwave steps 1091 .. 2665 -> 1930 .. 2046 (base 1991): within 5 %; reject counts are
+    not (trbdf2 bridge 63 .. 111 against 84; 4 .. 8 rejects where the base has 0 on the buck
+    and the thermal RC at kv = 1e-6). 62 -> 42 failing battery cells, re-pinned as measured.
 - [ ] 3.2 dsed: the output rule's per-state `atol·ν_k` (D1–D3).
+  Not started: `output_tol_` is per dsed state and per output row; it needs the map from a
+  mode's states (`state_row_indices`) to the unknowns' nominals and the adapter's `nominal`
+  view filled from `_dsed_dispatch`.
 - [ ] 3.3 Run the cost gate on the undeclared path: LTO, ≥ 7 interleaved rounds, control copy.
+  @@COST@@
 - **Oracle:**
   - Battery cells: the trbdf2 halfwave at kv = 1e-6 within 1e-5 of the kv = 1 run (today
     +2.1e-3).
@@ -106,6 +124,9 @@ Tick a task only when its whole text holds with a test.
   Pivot choice is unchanged.
 - [ ] 4.2 `kWeak` / `kWeakResistor` / `find_islands` (L3–L5) become `1e-6·ρ/ν`. Apply the
   rcond test (L9) and the right-limit QR (L11) to scaled rows.
+  - partial (N7, 2026-12-29): the `1e-6·ρ/ν` weak rule exists at one call site only, the
+    fixed engine's Newton step test (5.2's N7 note: `NewtonWorkspace::dx_weak_g`). `kWeak`,
+    `kWeakResistor`, `find_islands`, L9 and L11 are untouched. 4.1 and 4.3 not started.
 - [ ] 4.3 Diagnose the dsed refusal at kz = 1e6 ("settled diode mode violates the law of D4")
   before converting it: likely D10 / D11, but confirm the mechanism with numbers. Convert the
   band that decides it.
@@ -137,6 +158,27 @@ Tick a task only when its whole text holds with a test.
     `test_newton_nominal_scaling.py` (the floating-island stall, ν ≤ 1 identity, a 1e6x nominal,
     the DC chain untouched). Missing: the per-row residual test `|r_r| < tol_res·ρ_r`, the
     `4·eps·max(|x_k|, ν_k)` floor (moot while the test only widens), the trbdf2 stage solves.
+  - N7 (2026-12-29): the weak island. With nominals declared, a step that fails the test
+    on node voltages only passes when those nodes form an island (couplings above
+    `1e-6·ρ/ν` inside, at or below it to the rest, read from the iteration's Jacobian: 4.2's
+    rule at this call site), they moved together within the per-unknown test, the step
+    changes the island's summed KCL by at most 16 eps of what its rows sum, and the common
+    step is within 1e-4 of its kind's magnitude (`pwl::newton_nominal_island_dx_ok`,
+    `res.newton.nominal_island_accepts`). A branch row with its own current (an inductor)
+    ties its two nodes only when its node coefficient over its own coefficient exceeds the
+    weak conductance (on a restart or split sub-step `h/2L` falls below it and the node
+    past the inductor is an island of one); plain Newton steps only (a damped step's `J`
+    is not the one solved). The common mode is not pinned by the summed KCL
+    (`step/island_cm.hpp` is trbdf2's): the stored island voltage keeps its round-off.
+    Measured on the 12-device cut (`test_weak_island_newton_stall.py`, xfail removed):
+    2433 of 72 306 solves at the budget and 184 round-off accepts before; 0 and 0 after
+    (72 136 solves, 23 424 island accepts, 213 248 iterations); the bus equals the
+    undeclared run within 1e-6 and the tied control within 1e-5 of 400 V.
+    PulsimGUI example 22 (0.5 s, dt 0.5 us) with 400 V on its eleven voltage nodes runs to
+    0.5 s: 16 of 2 882 098 solves at the budget, 0 round-off accepts, 0 dt halvings (N6:
+    0.3647 s at the 1150 s cap, 4.7 % at the budget). With the three motor phases left
+    undeclared: 0.2976 s at the cap, 1.2 % at the budget (the failing step is on an
+    undeclared node: the rule needs a nominal on every node of the island).
 - [ ] 5.3 The trbdf2 "unresolvable" test becomes per node (N11).
 - [ ] 5.4 Run the device × range matrix: MOSFET L1, IGBT, Shockley, Lauritzen, saturable
   inductor, at nA, µA, A and kA, with nominals from `suggest_nominals`. Grade each reading
@@ -168,6 +210,11 @@ Tick a task only when its whole text holds with a test.
 - [ ] 6.4 dsed significance and law bands D4–D11, and the Illinois value stop E36.
 - [ ] 6.5 Trace the pwl 10 MV "held in a state its commutation rule forbids" warning to its
   band and convert it.
+  - traced, not converted (N7, 2026-12-29): the text comes from the reader
+    `python/pulsim/_diode_state.py` (`off_fwd` / `on_rev`, absolute 1e-3 V bands), emitted in
+    `python/pulsim/__init__.py`. Not reproduced on today's head: the battery's halfwave
+    (V_f form and V_th = 0.7·kv form) and bridge on pwl at kv = 1, 1e3, 1e4, 1e5, 1e6 give no
+    warning and 0 rule violations. 6.1 .. 6.4 not started.
 - **Oracle:**
   - the battery's commutation counts are per-unit invariant;
   - the pwl kv = 1e5 warning is gone;
@@ -192,7 +239,13 @@ Tick a task only when its whole text holds with a test.
 - [ ] 7.2 Add a "Scaling and units" docs page. Tolerance pages state "per unit of nominal"
   when declared. Update `known-limitations.md` rows by their measured outcome. Add a CHANGELOG
   entry.
+  - partial (N7, 2026-12-29): the page (`docs/scaling-and-units.md`, three worked examples
+    with the reading before and after declaring), the CHANGELOG entry and the floating-island
+    row are written. The tolerance pages do not say "per unit of nominal": only the Newton
+    step test and the local-error floor are (the page's table says which).
 - [ ] 7.3 Remove every remaining battery xfail, or keep it with its measured reason.
+  - partial (N7): the weak-island xfail is removed. The battery has no xfail: its 42 failing
+    cells (of 141) are pinned in `MEASURED` with the measured number. 7.1 not started.
 - **Oracle:** the battery is green or every xfail is justified. No reader floors at 1 pA or
   1 mV on a declared nominal (diode forbidden-state check at a 1 µV, 1 nA diode with nominals
   declared).

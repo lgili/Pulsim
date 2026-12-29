@@ -193,8 +193,13 @@ circuit, `engine='pwl'`'s transient Newton step test is per unknown,
 `|dx_k| < tol_newton_dx * max(1, nominal_k)` (the nominal capped at 10x
 the largest magnitude of its kind in the iterate, warned when the
 nominal is above 10x anything its kind reached in the run), OR-ed with
-the 3.1 absolute test, so it is never tighter. A 3.1 program declares
-none and runs bit for bit as before on every engine.
+the 3.1 absolute test, so it is never tighter; a step that moves a weakly
+held island's nodes together also passes when the island's summed current
+balance changes by round-off only. `engine='trbdf2'` (and
+`integrator='esdirk43'`) reads them in its local-error scale,
+`atol * nominal_k + rtol * max|y_k|` per capacitor voltage and inductor
+current. See [Scaling and units](scaling-and-units.md). A 3.1 program
+declares none and runs bit for bit as before on every engine.
 
 Names that warn from 3.2 (`DeprecationWarning`, removed in 4.0) still run:
 see [Removed in 4.0](migration-3.0.md#removed-in-40).
