@@ -696,8 +696,9 @@ void init_module(py::module_& m) {
             })
         .def("run_until",
             [](sim::Simulation& s, Real t) {
-                return warn_nominal_cap(
-                    [&] { py::gil_scoped_release rel; return s.run_until(t); }());
+                // no nominal-cap warning: a segment's peaks are not the run's (the note stays)
+                py::gil_scoped_release rel;
+                return s.run_until(t);
             },
             py::arg("t"))
         .def("snapshot", &sim::Simulation::snapshot)
