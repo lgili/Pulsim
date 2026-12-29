@@ -28,12 +28,12 @@ def _run(**kw):
 
 
 @pytest.mark.parametrize("kw", [dict(output_rtol=0.0), dict(dt=2e-8)])
-@pytest.mark.parametrize("probe", ["v(k)*i(L)", "i(L) * v(k)"])
-def test_product_of_two_readings_is_the_capacitor_energy(kw, probe):
+@pytest.mark.parametrize("probe,sign", [("v(k)*i(L)", 1), ("i(L) * v(k)", 1), ("-v(k)*i(L)", -1)])
+def test_product_of_two_readings_is_the_capacitor_energy(kw, probe, sign):
     r = _run(**kw)
     vk = float(np.asarray(r.v("k"))[-1])
-    assert float(r.integral(probe, 0, TE)) == pytest.approx(0.5 * C * vk * vk, rel=1e-6)
-    assert float(r.avg(probe, 0, TE)) * TE == pytest.approx(0.5 * C * vk * vk, rel=1e-6)
+    assert float(r.integral(probe, 0, TE)) == pytest.approx(sign * 0.5 * C * vk * vk, rel=1e-6)
+    assert float(r.avg(probe, 0, TE)) * TE == pytest.approx(sign * 0.5 * C * vk * vk, rel=1e-6)
 
 
 def test_window_bounds_inside_a_row_interval():
@@ -54,7 +54,8 @@ def test_another_expression_the_rows_do_not_resolve_warns():
     r = _run(output_rtol=0.0)
     with pytest.warns(RuntimeWarning, match="do not resolve this expression"):
         r.integral("v(k)*i(L)*i(L)", 0, TE)
-    with warnings.catch_warnings():   # a sum of readings is exact: no warning
+    with warnings.catch_warnings():   # exact readings: no warning
         warnings.simplefilter("error")
-        r.integral("v(k)+2*v(a)", 0, TE)
+        for exact in ("v(k)+2*v(a)", "v(k)*2", "v(k)/2", "(v(k)+v(a))", "v(k)*v(k)", "-v(k)*i(L)"):
+            r.integral(exact, 0, TE)
         _run(dt=1e-9).integral("v(k)*i(L)*i(L)", 0, TE)   # rows that resolve it: none either

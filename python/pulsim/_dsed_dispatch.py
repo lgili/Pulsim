@@ -925,8 +925,10 @@ def exact_product_window(res, probe: str, field: str, a: float, b: float):
             or field not in ("integral", "avg") or getattr(res, "_sq_nogrid", False)):
         return None
     atoms = list(_pulsim._probe_atoms(probe))
-    if len(atoms) != 2 or sorted(probe.replace(" ", "").split("*")) != sorted(atoms) or any(
-            "," in x for x in atoms):
+    e = probe.replace(" ", "")
+    sign = -1.0 if e[:1] == "-" else 1.0   # one leading sign: -v(k)*i(L)
+    body = e[1:] if e[:1] in ("+", "-") else e
+    if len(atoms) != 2 or sorted(body.split("*")) != sorted(atoms) or any("," in x for x in atoms):
         return None
     t = _np.asarray(res.times, dtype=float)
     if not (t[0] <= a and b <= t[-1]):
@@ -965,7 +967,7 @@ def exact_product_window(res, probe: str, field: str, a: float, b: float):
         v = None if head is None else v - head
     if v is None:
         return None
-    return v if field == "integral" else v / (b - a)
+    return sign * (v if field == "integral" else v / (b - a))
 
 
 def _row_map(t, t0, t1):

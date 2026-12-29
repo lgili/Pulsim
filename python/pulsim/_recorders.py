@@ -1733,7 +1733,9 @@ def refuse_decimated(res, what: str) -> None:
             f"measure in the loop with simulate(recorders=[Recorder(..., windows=...)]).")
 
 
-_LINEAR_EXPR = re.compile(r"[-+]?(?:[\d.]+(?:[eE][-+]?\d+)?\*)?A(?:[-+](?:[\d.]+(?:[eE][-+]?\d+)?\*)?A)*")
+_NUM = r"[\d.]+(?:[eE][-+]?\d+)?"
+_TERM = rf"(?:{_NUM}\*)?A(?:[*/]{_NUM})?"   # a reading times / over a constant
+_LINEAR_EXPR = re.compile(rf"[-+]?{_TERM}(?:[-+]{_TERM})*")
 
 
 def _warn_unresolved_expression(res, rec, probe: str, field: str, v: float) -> None:
@@ -1751,14 +1753,18 @@ def _warn_unresolved_expression(res, rec, probe: str, field: str, v: float) -> N
     e = probe.replace(" ", "")
     for a in atoms:
         e = e.replace(a, "A")
-    if e == "A" or (field != "rms" and _LINEAR_EXPR.fullmatch(e)):
+    if e.startswith("(") and e.endswith(")") and "(" not in e[1:-1]:
+        e = e[1:-1]
+    # one reading, a sum of readings, one reading's square (the pieces carry its mean square)
+    if e == "A" or (field != "rms" and _LINEAR_EXPR.fullmatch(e)) or (
+            len(atoms) == 1 and field in ("integral", "avg") and e.lstrip("+-") == "A*A"):
         return
     line = float(record_result(res, [rec], flips=False, sq="rms" if field == "rms" else False)["_measure"]
                  .windows[probe][field][0])
     if abs(v - line) > 1e-3 * max(abs(v), abs(line)):
         warnings.warn(
             f"res.{field}({probe!r}) on engine='dsed': the stored rows do not resolve this "
-            f"expression (it reads {v:.6g} from the rows' exact means and {line:.6g} from "
+            f"expression (it reads {v:.6g} from the rows' pieces and {line:.6g} from "
             f"the line between them): only one reading, a sum of readings and a product of "
             f"two are exact between rows. Read the factors separately, pass a dt that "
             f"resolves the waveform, or leave the grid option out.",
