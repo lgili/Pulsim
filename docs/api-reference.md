@@ -200,6 +200,14 @@ Top-level fluent builder. Stores a `Graph` (topology) + `DevicePool` (per-device
 | `b.pool` | `DevicePool` | The underlying parameter pool. |
 | `b.num_branches` | `int` | Branch count. |
 
+### Nominal values
+
+| Method | Notes |
+|---|---|
+| `b.set_nominal(name, value, *, through=None)` | Declares the magnitude of one unknown: a node (`"out"` / `"v(out)"`) or a device state (`"L1"` / `"i(L1)"`). `engine='pwl'` then passes its transient Newton step test per unknown at `tol_newton_dx * max(1, nominal)` (the nominal capped at 10x the iterate's largest magnitude, with a warning naming the unknown when the cap acts); the residual tests, the DC operating point, `trbdf2` and `dsed` are unchanged. Nothing declared: every engine runs bit for bit as before. See [Declaring nominal values](domains.md#declaring-nominal-values). |
+| `b.nominal_of(name)` / `circuit.nominal_of(name)` | The declared value, or `None`. |
+| `pulsim.suggest_nominals(b)` | Proposed values with reasons; applies nothing. |
+
 ### Source devices
 
 | Method | Signature |
@@ -334,7 +342,7 @@ opts = p.SimulationOptions(t_start=0.0, t_end=1e-3, dt=1e-5)
 opts.valid()                  # bool
 opts.max_newton_iterations    # int (engine default if 0)
 opts.max_event_iterations     # int
-opts.tol_newton_dx            # float
+opts.tol_newton_dx            # float (absolute; per unknown x max(1, nominal) on pwl when nominals are declared)
 opts.tol_newton_res           # float
 opts.store_every              # int
 ```

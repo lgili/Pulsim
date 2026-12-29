@@ -188,5 +188,12 @@ subclasses of `ValueError`, so an `except ValueError` still catches them);
 `c_block.refuse_uncopyable_c_blocks`, `source_driving_blocks`,
 `warn_dc_op_with_c_blocks`.
 
+Declared nominals change one test: with `set_nominal` values on the
+circuit, `engine='pwl'`'s transient Newton step test is per unknown,
+`|dx_k| < tol_newton_dx * max(1, nominal_k)` (the nominal capped at 10x
+the iterate's largest magnitude, warned when the cap acts), OR-ed with
+the 3.1 absolute test, so it is never tighter. A 3.1 program declares
+none and runs bit for bit as before on every engine.
+
 Names that warn from 3.2 (`DeprecationWarning`, removed in 4.0) still run:
 see [Removed in 4.0](migration-3.0.md#removed-in-40).

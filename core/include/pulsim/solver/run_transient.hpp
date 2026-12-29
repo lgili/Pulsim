@@ -10423,6 +10423,28 @@ inline SimulationResult run_transient(
     if (lt) result.final_snapshot.loss_state = lt->save();
     if (lines) result.final_snapshot.line_state = lines->save();
     result.newton = newton_ws.take_counters();
+    // add-variable-nominal-and-units 5.2: a declared nominal the cap overrode at every solve
+    // was in effect ignored; say which (simulate() warns with the note). Out of line: once.
+    [&]() PULSIM_STEP_DRIVER {
+        if (newton_ws.dx_scale.size() == 0 || newton_ws.dx_scale_x_peak <= Real{0}) return;
+        const Real cap = Real{10} * std::max(Real{1}, newton_ws.dx_scale_x_peak);
+        Index worst = kInvalidIndex;
+        Size n_over = 0;
+        for (Index k = 0; k < newton_ws.dx_scale.size(); ++k) {
+            if (newton_ws.dx_scale[k] <= cap) continue;
+            ++n_over;
+            if (worst == kInvalidIndex || newton_ws.dx_scale[k] > newton_ws.dx_scale[worst]) worst = k;
+        }
+        if (worst == kInvalidIndex) return;
+        result.newton.nominal_cap_note = std::format(
+            "simulate(engine='pwl'): the nominal declared on the {} ({:.6g}) is more than 10x "
+            "the largest magnitude any Newton iterate of this run reached ({:.6g}): its step "
+            "test used the cap tol_newton_dx x {:.6g} at every solve, never the nominal{}. "
+            "Check the nominal against the run's peak (pulsim.suggest_nominals proposes values).",
+            pwl::describe_row(graph, pool, worst).label, newton_ws.dx_scale[worst],
+            newton_ws.dx_scale_x_peak, cap,
+            n_over > 1 ? std::format(" ({} more unknown(s) likewise)", n_over - 1) : std::string{});
+    }();
     if (sens.on()) result.sensitivity = sens.take_trace();
     if (lt) lt->write(result);
     result.gate_mask_fn = nullptr;   // it reads this frame's diode state

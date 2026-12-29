@@ -2265,7 +2265,7 @@ class CircuitBuilder:
         """
     def set_nominal(self, name: str, value: float, *, through: float | None = None) -> None:
         """
-        Declare the magnitude of one unknown: a node's across value ("out" or "v(out)": V, degC, rad/s, A on a magnetic node) or a device's state ("L1" or "i(L1)": an inductor or source current; an add_winding winding carries no state: set its nodes). through= sets a node's KCL-row scale (default: the largest declared current nominal incident on it, else value x 1 S). Stored only in this release: no number changes. ValueError for a value that is not finite and > 0, ground, or a name that is both a node and a device; NetlistError for an unknown name or a device without a state (set it on its nodes). A second call on the same name replaces the first. pulsim.suggest_nominals(builder) proposes values.
+        Declare the magnitude of one unknown: a node's across value ("out" or "v(out)": V, degC, rad/s, A on a magnetic node) or a device's state ("L1" or "i(L1)": an inductor or source current; an add_winding winding carries no state: set its nodes). through= sets a node's KCL-row scale (default: the largest declared current nominal incident on it, else value x 1 S). engine='pwl' reads it in its transient Newton step test (tol_newton_dx x max(1, value) per unknown); other engines do not. ValueError for a value that is not finite and > 0, ground, or a name that is both a node and a device; NetlistError for an unknown name or a device without a state (set it on its nodes). A second call on the same name replaces the first. pulsim.suggest_nominals(builder) proposes values.
         """
     def set_param(self, name: str, value: float) -> None:
         """
@@ -3117,6 +3117,11 @@ class NewtonCounters:
     def lm_plain_retakes(self) -> int:
         """
         Requested-LM (enable_newton_lm) solves that spent their iteration budget damped and that a plain Newton retake from the solve's start finished instead (ll16_ac_dc_flyback: the damped solve left 5.5e5 A at the drain). 0: LM finished every solve it was asked for.
+        """
+    @property
+    def nominal_cap_note(self) -> str:
+        """
+        engine='pwl' with declared nominals: the warning simulate() gave when a nominal exceeded 10x the largest magnitude any Newton iterate reached (its step test then used that cap at every solve, never the nominal); empty otherwise.
         """
     @property
     def partial_refactors(self) -> int:

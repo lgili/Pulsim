@@ -91,6 +91,9 @@ struct NewtonWorkspace {
     // every |dx_k| < tol_dx * min(dx_scale_k, 10 * max(1, ||x||_inf)). Empty (nothing
     // declared, every other caller): the absolute ||dx||_inf < tol_dx alone, bit for bit.
     Vector dx_scale;
+    // The largest ||x||_inf the nominal step test saw (0: never evaluated). A dx_scale_k above
+    // 10 * max(1, this) was capped at every evaluation: run_transient warns, naming it.
+    Real dx_scale_x_peak = 0;
 
     // Counters, monotonic over the workspace's life.
     std::uint64_t solves         = 0;   // solve_with_newton_b_extra calls
@@ -527,6 +530,19 @@ inline bool newton_direct_form_iterate(
     }
     x = x_in;
     return false;
+}
+
+/// The declared-nominal step test (NewtonWorkspace::dx_scale): every unknown within
+/// tol_dx * max(1, nu_k), nu_k capped at 10x the iterate's largest magnitude, so a nominal
+/// declared far too large loosens the test to 1e-8 of the circuit's own scale at most. Out of
+/// line and called only when dx_scale is set: the undeclared path runs none of it.
+PULSIM_HOOKS_NOINLINE inline bool newton_nominal_dx_ok(
+    NewtonWorkspace& w, const Vector& x, const Vector& dx, Real alpha, Real tol_dx) {
+    if (w.dx_scale.size() != dx.size() || dx.size() == 0) return false;
+    const Real x_inf = x.cwiseAbs().maxCoeff();
+    w.dx_scale_x_peak = std::max(w.dx_scale_x_peak, x_inf);
+    const Real cap = Real{10} * std::max(Real{1}, x_inf);
+    return ((alpha * dx).cwiseAbs().array() < tol_dx * w.dx_scale.array().min(cap)).all();
 }
 
 /// newton_direct_form_iterate, out of line; with `tie`, a second try tied
@@ -1189,17 +1205,9 @@ inline void solve_with_newton_in_place(
                 }
             }
         }
-        // The declared-nominal step test (NewtonWorkspace::dx_scale): each unknown within
-        // tol_dx * max(1, nu_k), nu_k capped at 10x the iterate's largest magnitude, so a
-        // nominal declared far too large loosens the test to 1e-8 of the circuit's own scale
-        // at most (a cap only: never looser than the declared nu_k).
-        const auto nominal_dx_ok = [&]() -> bool {
-            if (w.dx_scale.size() != dx.size() || dx.size() == 0) return false;
-            const Real cap = Real{10} * std::max(Real{1}, x.cwiseAbs().maxCoeff());
-            return ((alpha * dx).cwiseAbs().array()
-                    < tol_dx * w.dx_scale.array().min(cap)).all();
-        };
-        const bool dx_ok = last_dx_norm < tol_dx || nominal_dx_ok();
+        // The absolute step test, or the declared-nominal one (newton_nominal_dx_ok).
+        const bool dx_ok = last_dx_norm < tol_dx
+            || (w.dx_scale.size() != 0 && newton_nominal_dx_ok(w, x, dx, alpha, tol_dx));
         if (dx_ok && last_res_norm < tol_res) {
             if (roundoff != nullptr) roundoff->consecutive = 0;
             return;

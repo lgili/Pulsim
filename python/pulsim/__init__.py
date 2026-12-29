@@ -2963,7 +2963,10 @@ def simulate(
         has produced silently wrong operating points (see
         :class:`SolverOptions`). Cross-check on the other engine
         instead (``engine='pwl'`` with an explicit ``dt`` after a
-        TR-BDF2 abort).
+        TR-BDF2 abort). Nominals declared on the circuit
+        (``CircuitBuilder.set_nominal``): ``engine='pwl'``'s transient
+        step test also passes per unknown at ``tol_newton_dx *
+        max(1, nominal)``; nothing declared: the absolute test alone.
     newton_roundoff_budget
         ``pwl`` / ``trbdf2``: the most consecutive Newton solves that
         may be accepted at roundoff with no converged solve between
