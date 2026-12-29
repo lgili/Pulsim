@@ -10,7 +10,7 @@ they printed. The full list of changes is in the CHANGELOG (`[Unreleased]`).
 | Case | 3.1.0 | 3.2 | Action |
 |---|---|---|---|
 | [`store_every` with `res.avg`](#store_every-with-the-readers) | 12.0026588 V | `UnsupportedError` | record in the loop, or `store_every=1` |
-| [Edge function returns `t` itself](#edge-functions) | ran, `UserWarning` | `UnsupportedError` | return the first edge strictly after `t` |
+| [Edge function returns `t` itself or `NaN`](#edge-functions) | ran | `UnsupportedError` | return the first edge strictly after `t` |
 | [Source charge at a capacitor loop](#source-current-integrals-include-the-zero-time-charge) | −5.0e-8 C | −1.005e-5 C | none (3.2 is right); regular part via a `Recorder` |
 | [Split DC link start](#source-current-integrals-include-the-zero-time-charge) | −4.0002e-4 C | −0.0204 C | same |
 | [Node average across an inductor cut](#node-averages-across-an-inductor-cut) | 14.40178 V | 24.00000 V | none (3.2 is right) |
@@ -42,8 +42,11 @@ print(res.recorded["out"].windows["v(out)"]["avg"][0])   # 12.0026590 (store_eve
 
 A `switch_fn` with a `next_edge_after(t)` method must return the first edge
 **strictly after** `t`, or `math.inf` when there is none. Returning `t`
-itself (a `bisect_left` lookup) or `NaN` is refused with `UnsupportedError`;
-3.1 ran it with a `UserWarning`. Use `bisect_right` and `math.inf`:
+itself (a `bisect_left` lookup) or `NaN` is refused with `UnsupportedError`.
+3.1 ran both and read the same 11.146292 V on the buck below: the `NaN`
+version silently, the `bisect_left` version with two `UserWarning`s that
+name the symptom (the diode event iteration failed to settle on 40 of 2001
+steps), not the edge function. Use `bisect_right` and `math.inf`:
 
 ```python
 import bisect, math, pulsim
@@ -64,15 +67,24 @@ print(pulsim.simulate(b, 2e-4, 1e-7, switch_fn=Gate()).avg("v(out)"))   # 11.146
 
 A voltage source that starts across a capacitor at another voltage charges
 it inside one instant. 3.1 left that charge out of the source's integral on
-`pwl` and `dsed` (with a `UserWarning`) and smeared it over a row on
-`trbdf2`. 3.2 books it on every engine, silently: these readings change.
+`pwl` and `dsed` and smeared it over a row on `trbdf2`, with no warning on
+any engine. 3.2 books it in `i(V)` and `v(a)*i(V)` on every engine,
+silently. On the circuit below (10 V onto 1 µF at 0 V, 1 kΩ, 5 µs; `pwl`
+and `dsed` at `dt = 1e-8`, `trbdf2` at its defaults):
 
-- `res.integral("i(V)")`, `res.avg("i(V)")`, and the input charge built from them;
-- `res.integral("v(a)*i(V)")` (input energy, where the DC source holds node `a`).
+| Reader | Engine | 3.1.0 | 3.2 |
+|---|---|---|---|
+| `res.integral("p(V)")` | `pwl`, `dsed` | −5e-7 J | −5e-7 J |
+| | `trbdf2` | −1.1005e-3 J | −5e-7 J |
+| `res.integral("i(V)")` | `pwl`, `dsed` | −5e-8 C | −1.005e-5 C |
+| | `trbdf2` | −1.1005e-4 C | −1.005e-5 C |
+| `res.integral("v(a)*i(V)")` | `pwl`, `dsed` | −5e-7 J | −1.005e-4 J |
+| | `trbdf2` | −1.1005e-3 J | −1.005e-4 J |
 
-`res.integral("p(V)")` does **not** change: it still reads the regular part
-(open defect: it disagrees with `v(a)*i(V)` on the same source). Rows,
-states and `device_loss_summary` are unchanged. There is no reader option for
+`res.avg("i(V)")` and an input charge built from `i(V)` move with it.
+`p(V)` now reads the regular part on all three engines (open defect: it
+disagrees with `v(a)*i(V)` on the same source). Rows, states and
+`device_loss_summary` are unchanged. There is no reader option for
 the 3.1 "regular part only" figure; a `Recorder` window gives it, as does
 `numpy.trapezoid` over the stored rows.
 
@@ -149,14 +161,32 @@ print(n)   # 3.2: 20001   3.1: 18918
 
 ## Defaults
 
-Diffing `inspect.signature` of every public callable between 3.1.0 and 3.2
-finds one changed default and two new keywords:
+Diffing the signatures of every public callable between 3.1.0 and 3.2
+(functions, methods, class constructors and dataclass fields, the compiled
+`_pulsim` names included) finds no removed public parameter. A 3.1 program
+is affected only where the last column says so:
 
-| Callable | Parameter | 3.1.0 | 3.2 | Effect |
+| Callable | Parameter | 3.1.0 | 3.2 | A 3.1 program |
 |---|---|---|---|---|
-| `compute_dc_op` | `device_path` | `'legacy'` | `None` | `None` still means `'legacy'`; with `strategy='settle'` an explicit `device_path` is now refused (it cannot be honoured) |
-| `simulate` | `edge_limits` | — | `None` | new; `None` means `False` |
-| `simulate` | `interp_tol` | — | `None` | new; `None` means 1e-3 |
+| `compute_dc_op` | `device_path` | `'legacy'` | `None` | unaffected unless it passes `device_path` with `strategy='settle'`, now refused (it cannot be honoured); `None` still means `'legacy'` |
+| `simulate` | `edge_limits` | — | `None` (new) | unaffected: `None` means `False` |
+| `simulate` | `interp_tol` | — | `None` (new) | unaffected: `None` means 1e-3 |
+| `RunOptions` | `edge_limits`, `interp_tol` | — | new fields | unaffected |
+| `make_spwm_pair_fn`, `make_three_phase_spwm_fn` | `carrier` | — | `'sawtooth'` (new, keyword-only) | unaffected: `'sawtooth'` is the 3.1 modulation (same gate masks at 20 011 instants); `'triangle'` is new |
+| `hysteresis.BHLoopResult` | `dM_dH` | — | `None` (new last field) | unaffected |
+| `control.bind_pi_to_switch`, `bind_pi_to_duty_callable` | `setpoint` | `float` or callable | also a `LookupTable1D` | unaffected |
+| `control.SampleHold` | private fields | `_last_sample_t` | `_t0`, `_k`, `_n` | affected only if it passes or reads `_last_sample_t` (a private field): `TypeError` / `AttributeError` |
+| `make_combined_switch_fn` | — | compiled | Python, same `(num_switches, fns)` | unaffected, except that two controllers bound to one switch (two `bind_pi_to_switch` loops on `S`) are now refused with `OptionsError` (3.1 OR-ed their gates); plain schedules combine as before |
+
+New names with no 3.1 counterpart (additive): `CircuitBuilder.set_nominal`
+/ `nominal_of`, `Circuit.nominal_of` / `nominal_tables`,
+`nominals.suggest_nominals`; `SimulationResult.unit`, `record_units`,
+`state_units`, `interval_means`, `probe_rows`, `store_every`;
+`CommutationEvent.units`; `RunStats.n_newton_start_retries`;
+`control.IntegratorLimitsError` and `control.LookupTableError` (both
+subclasses of `ValueError`, so an `except ValueError` still catches them);
+`c_block.refuse_uncopyable_c_blocks`, `source_driving_blocks`,
+`warn_dc_op_with_c_blocks`.
 
 Names that warn from 3.2 (`DeprecationWarning`, removed in 4.0) still run:
 see [Removed in 4.0](migration-3.0.md#removed-in-40).
