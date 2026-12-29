@@ -6,7 +6,69 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-### Changed (wave 64a-6, every engine): a NaN / inf control value stops the run
+### Changed (wave 64a-7, every engine): bad input is refused or told
+
+- **Device values are checked when the run's circuit is built** (`CircuitBuilder.build()`,
+  which `simulate()` calls once per run above the engine dispatch); all of it was accepted
+  silently, on 3.1.0 too. A value that is NaN or inf, in any field of any device, raises
+  `NetlistError` naming the device and the parameter (`R = NaN` gave a NaN result); the
+  ideal switch / diode's `R_on = 0` (stored as `g_on = inf`) is a value, not an error.
+  `R = 0` raises it too (`i = inf` before): join the nodes or use an ideal switch
+  (`form='branch'`, `R_on=0`). `R < 0`, `C <= 0` and `L <= 0` run as given with ONE
+  `UserWarning` per build naming the devices (a negative resistance is a legitimate model).
+  The 114 references and the 78 GUI example conversions pass with no warning and no refusal.
+- `simulate(engine='pwl', dt > t_end - t_start)` raises `OptionsError` (`option == "dt"`); it
+  returned one row at t = 0. `trbdf2` / `dsed` read `dt` as a ceiling and still run.
+- `make_pwm_switch_fn` / `make_dead_time_pwm_pair_fn`: `frequency <= 0`, NaN or inf raises
+  `OptionsError` (it built a flat-OFF schedule); a NaN duty raises; a duty outside [0, 1]
+  warns once, stating what it is read as (0: held OFF, 1: held ON).
+- **A non-finite control value is refused where it is USED** (review of 64a-6): a switch
+  gate, a PWM duty, a controlled source, or a block on the way to one of them; the error
+  states the fact and what the channel drives (`NonFiniteControlError.drives`), with no guess
+  at the cause. A channel no circuit consumer reads (a monitoring quantity that is 0/0 at
+  t = 0) no longer stops the run: ONE `RuntimeWarning` per run names the channel and the
+  first time, and the run is byte-identical to the loop without that channel. A Python
+  block's own refusal (a `PIController` subclass) carries the block and `t` (it read
+  `t = nan`, block `''`); a callback returning `None` or a string raises a `ValueError` naming
+  the callback and what it returned (an untyped pybind cast error before).
+- Typed usage errors: `simulate(b, "1ms")` raises `OptionsError` naming `t_end` (a bare
+  `TypeError` from a comparison before; `dt`, `t_start`, `dt_init`, `dt_out` alike);
+  `builder.switch_index_of("nope")` raises `NameNotFoundError` with the close switch names
+  (still an `IndexError` for existing handlers); `device_loss_summary(b, "x")` raises
+  `OptionsError` naming `result`; `add_switch` / `add_diode` without `g_on` / `g_off` say which
+  is missing instead of blaming `R_on`.
+
+### Fixed (wave 64a-7)
+
+- `engine='pwl'`: a resistor in a capacitor's RETURN leg (capacitor -> Rx -> ground, ESR
+  style) was not on the loop record's path and its energy was booked to the switch and
+  the diode: S 0.2255 / D 0.02255 / Rx 0.00003 J where `dsed` has 0.15695 / 0.01570 /
+  0.07843 J. The resistor now gets the capacitor's charge and its share (within 2.5 % of
+  `dsed`); a return leg the walk cannot follow (two resistors in parallel) leaves the loop
+  unbooked (`energies == []`, the devices named).
+- `engine='pwl'`: a DC link charged by its source alone at the start booked the whole
+  loss to a switch that carried no charge (split DC link half bridge: 4.000 J on S1;
+  `dsed` / `trbdf2` 0). The record now names the source alone, as the other engines do.
+- `engine='pwl'`, `store_every > 1`: a plain RC charged by its source warned "1 event right
+  limit(s) could not be computed". The kernel now counts which of the counted rows need no
+  word (`res.counters["right_limit_solved"]`: stored rows, and a re-initialisation with no
+  switch change, whose record holds the jump); the warning is for the rest.
+- A window ending past the last row: the read-to-the-last-row clamp of 64a-6 leaked to
+  `trbdf2` / `dsed` and its band was the last STORED step. It is `pwl`-only and less than
+  one `dt` of the run (see the 64a-6 entry below, corrected); a window that starts past the
+  end raises first, with the bounds as given; the warning is told once per calling line.
+- `res.integral("p(V)")` / `res.avg("p(V)")` of a voltage source left out the charge a
+  re-initialisation puts through it in zero time, which `i(V)` and `v(a)*i(V)` include (10 V
+  onto 1 µF: −1.0e-4 J read for −2.0e-4 J).
+- `steady_state_stats` kept its two-limit view alive while `res.avg` / `res.rms` built
+  theirs (`boost_realistic_mosfet_v14`, 50 001 rows with 1.28 M restart sub-steps: peak RSS
+  2415 -> 2099 MB; the readers' own passes over the sub-step rows remain, see
+  `docs/known-limitations.md`).
+- Docstrings: `SolverOptions` (12 fields), `run_ac_sweep` (5 parameters), `core_loss` (3)
+  described; `with_event_limits` quoted `res.avg` errors of before the impulse charge was
+  added (now −8.1e-8 / −2.2e-7); `res.avg` says why `p()` stays the line.
+
+### Changed (wave 64a-6, every engine): a NaN / inf control value stops the run (64a-7: where it is used, above)
 
 - A control value that is no finite number used to be swallowed and the run completed
   with a wrong answer: a callback or block returning NaN as a duty held the switch OFF
