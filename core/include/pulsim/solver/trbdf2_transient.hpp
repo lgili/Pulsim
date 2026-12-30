@@ -2384,6 +2384,58 @@ inline SimulationResult run_transient_trbdf2(
     const auto& couplings = history.transformer_couplings();
     std::vector<Size> partner(entries.size(), Size(-1));
     std::vector<Real> partner_M(entries.size(), Real{0});
+    // add-variable-nominal-and-units 3.1 (T1): the absolute floor of each differential state's
+    // LTE scale, atol x its effective nominal (a capacitor: the larger of its two nodes'; an
+    // inductor: its current's). Nothing declared: atol itself, bit for bit.
+    // The cap (review of N7, M1): a nominal above 10 P, P the largest magnitude its kind
+    // reached on the accepted states and on the trial state `xt` being judged, is replaced by
+    // that (a nominal 1000x too large moved a rectifier's average 2.4e-4 per unit, silently).
+    // No absolute term: the same circuit at another level is capped alike per unit (with
+    // max(1, P) a megavolt copy started 1e5 times tighter than its 100 V copy and rejected
+    // 153 steps for 112). P of the accepted states only grows, so an accepted step's floor
+    // only loosens towards the declared one: none was judged by a looser floor than a later
+    // one, and none is re-judged. Followed only while some nominal is above its cap
+    // (nom_capped); out of line.
+    std::vector<Real> est_at(entries.size(), opts.atol);
+    auto nominal_refresh = [&](const Vector& xs, const Vector* xt) PULSIM_STEP_DRIVER {
+        const auto nu = opts.nominal.nu;
+        const auto rho = opts.nominal.rho;
+        const auto kd = [&](Size k) {
+            return opts.nominal.kind.size() == state_size ? Size{opts.nominal.kind[k]} : Size{0};
+        };
+        const auto nn = static_cast<Size>(graph.num_nodes());
+        nom_peak.resize(256, Real{0});   // a kind id is one byte
+        Real p_i = Real{0};
+        for (Size k = 0; k < state_size; ++k) {
+            auto& m = nom_peak[kd(k)];
+            m = std::max(m, std::abs(xs[static_cast<Index>(k)]));
+        }
+        nom_peak_t = nom_peak;   // with the trial state: not kept (a rejected trial may be wild)
+        for (Size k = 0; xt != nullptr && k < state_size; ++k) {
+            auto& m = nom_peak_t[kd(k)];
+            const Real a = std::abs((*xt)[static_cast<Index>(k)]);
+            if (a > m && std::isfinite(a)) m = a;
+        }
+        for (Size k = nn; k < state_size; ++k) p_i = std::max(p_i, nom_peak_t[kd(k)]);
+        const auto capped = [](Real nominal, Real peak) {   // nothing seen yet: as declared
+            return peak > Real{0} ? std::min(nominal, Real{10} * peak) : nominal;
+        };
+        atol_u.resize(state_size);
+        nom_capped = false;
+        for (Size k = 0; k < state_size; ++k) {
+            if (nu[k] > Real{10} * nom_peak_t[kd(k)]) nom_capped = true;
+            atol_u[k] = opts.atol * capped(nu[k], nom_peak_t[kd(k)]);
+        }
+        if (rho.size() == state_size) {
+            atol_r.resize(nn);
+            for (Size r = 0; r < nn; ++r) atol_r[r] = opts.atol * capped(rho[r], p_i);
+        }
+        for (Size i = 0; i < entries.size(); ++i) est_at[i] = atol_of(entries[i]);
+    };
+    // Set up here, before the start's probes and its consistency test read a tolerance: set up
+    // after them, a 250 uV thermal RC's inconsistent start was judged at the scalar atol,
+    // kept its slot and cost the run's first 7 trial steps (review of N7, L3).
+    if (opts.nominal.nu.size() == state_size) nominal_refresh(x, nullptr);
     for (const auto& tc : couplings) {
         if (tc.p_entry_idx < entries.size()
             && tc.s_entry_idx < entries.size()) {
@@ -4433,6 +4485,7 @@ inline SimulationResult run_transient_trbdf2(
     // O(h) at every h (8e4 at 3e-14 s, 812 at 3e-16 s) and the step sat on
     // h_min = span * 1e-11. The floor then decided the run: forced-accepted
     // at 5e-16 s (50 us), Newton numerically singular at 3e-17 s (3 us).
+    if (!atol_u.empty()) nominal_refresh(x, nullptr);   // the start state's magnitudes, for the cap
     bool start_probe_ok = false;
     std::optional<SwitchStateMask> start_probe_m;
     auto start_consistent = [&](bool stateful) {
@@ -4778,55 +4831,6 @@ inline SimulationResult run_transient_trbdf2(
     }
     std::vector<pwl::HistoryEntry> hist_snap, hist_s1, hist_s2, hist_f;
     std::vector<Real> est_v, est_sc;
-    // add-variable-nominal-and-units 3.1 (T1): the absolute floor of each differential state's
-    // LTE scale, atol x its effective nominal (a capacitor: the larger of its two nodes'; an
-    // inductor: its current's). Nothing declared: atol itself, bit for bit.
-    // The cap (review of N7, M1): a nominal above 10 P, P the largest magnitude its kind
-    // reached on the accepted states and on the trial state `xt` being judged, is replaced by
-    // that (a nominal 1000x too large moved a rectifier's average 2.4e-4 per unit, silently).
-    // No absolute term: the same circuit at another level is capped alike per unit (with
-    // max(1, P) a megavolt copy started 1e5 times tighter than its 100 V copy and rejected
-    // 153 steps for 112). P of the accepted states only grows, so an accepted step's floor
-    // only loosens towards the declared one: none was judged by a looser floor than a later
-    // one, and none is re-judged. Followed only while some nominal is above its cap
-    // (nom_capped); out of line.
-    std::vector<Real> est_at(entries.size(), opts.atol);
-    auto nominal_refresh = [&](const Vector& xs, const Vector* xt) PULSIM_STEP_DRIVER {
-        const auto nu = opts.nominal.nu;
-        const auto rho = opts.nominal.rho;
-        const auto kd = [&](Size k) {
-            return opts.nominal.kind.size() == state_size ? Size{opts.nominal.kind[k]} : Size{0};
-        };
-        const auto nn = static_cast<Size>(graph.num_nodes());
-        nom_peak.resize(256, Real{0});   // a kind id is one byte
-        Real p_i = Real{0};
-        for (Size k = 0; k < state_size; ++k) {
-            auto& m = nom_peak[kd(k)];
-            m = std::max(m, std::abs(xs[static_cast<Index>(k)]));
-        }
-        nom_peak_t = nom_peak;   // with the trial state: not kept (a rejected trial may be wild)
-        for (Size k = 0; xt != nullptr && k < state_size; ++k) {
-            auto& m = nom_peak_t[kd(k)];
-            const Real a = std::abs((*xt)[static_cast<Index>(k)]);
-            if (a > m && std::isfinite(a)) m = a;
-        }
-        for (Size k = nn; k < state_size; ++k) p_i = std::max(p_i, nom_peak_t[kd(k)]);
-        const auto capped = [](Real nominal, Real peak) {   // nothing seen yet: as declared
-            return peak > Real{0} ? std::min(nominal, Real{10} * peak) : nominal;
-        };
-        atol_u.resize(state_size);
-        nom_capped = false;
-        for (Size k = 0; k < state_size; ++k) {
-            if (nu[k] > Real{10} * nom_peak_t[kd(k)]) nom_capped = true;
-            atol_u[k] = opts.atol * capped(nu[k], nom_peak_t[kd(k)]);
-        }
-        if (rho.size() == state_size) {
-            atol_r.resize(nn);
-            for (Size r = 0; r < nn; ++r) atol_r[r] = opts.atol * capped(rho[r], p_i);
-        }
-        for (Size i = 0; i < entries.size(); ++i) est_at[i] = atol_of(entries[i]);
-    };
-    if (opts.nominal.nu.size() == state_size) nominal_refresh(x, nullptr);
     sparse::Matrix noise_J;
     Vector noise_bc, noise_r, noise_rhs, noise_y, noise_y0;
     Vector b_filt, x_filt, x_filt0, b_zero;
