@@ -2121,6 +2121,25 @@ def _diode_names(builder) -> set:
         return set()
 
 
+def _warn_unsplit_loop(result, rec, cause, named) -> None:
+    """Once per summary call and loop (the summary reads a view of the result): a capacitor
+    loop whose energy is conserved but not split between its devices (the engine's walk
+    follows one series path only)."""
+    told = result.__dict__.setdefault("_unsplit_loop_warned", set()) if hasattr(result, "__dict__") else set()
+    key = (cause, tuple(named))
+    if key in told:
+        return
+    told.add(key)
+    warnings.warn(
+        f"losses: the capacitor loop closed at t = {float(rec.t):.9g} s through "
+        f"{', '.join(repr(n) for n in named)} is not one series path with one time constant (a "
+        f"branch point, a third capacitor, a device whose share has no closed form such as a "
+        f"diode with a forward drop): its energy "
+        f"dW = {float(rec.dW):.6g} J is conserved but not split between the devices. All of it "
+        f"is booked to {cause!r}; the other devices of the loop read too little by their share. "
+        f"engine='dsed' splits it by each device's law.", RuntimeWarning, stacklevel=3)
+
+
 def impulse_losses(builder, result, *, t_from: Optional[float] = None,
                    t_to: Optional[float] = None) -> Dict[str, Dict[str, Any]]:
     """Impulsive re-initialisation energy per causing switch
@@ -2165,6 +2184,9 @@ def impulse_losses(builder, result, *, t_from: Optional[float] = None,
                           getattr(rec, "energies", None) or ()))
         cause = _impulse_cause(builder, result, rec)
         floor = 1e-6 * abs(float(rec.dW))
+        named = list(getattr(rec, "energy_devices", None) or ())
+        if named and not shares and getattr(rec, "kind", "") == "capacitor_loop" and abs(float(rec.dW)) > 0.0:
+            _warn_unsplit_loop(result, rec, cause, named)
         shares = {k: float(v) for k, v in shares.items() if k != cause and abs(v) > floor}
         shares[cause] = float(rec.dW) - sum(shares.values())
         for name, E in shares.items():
@@ -2474,6 +2496,12 @@ def device_loss_summary(
         kinds (sources, capacitors, ...) are skipped silently.
     """
     from ._recorders import refuse_decimated
+    if not hasattr(result, "times"):   # it was "'str' object has no attribute 'times'"
+        from .errors import options_error
+        raise options_error("result", (
+            "device_loss_summary(builder, result): result must be the result of a run "
+            f"of this builder (pulsim.simulate(...)); got {type(result).__name__} "
+            f"{result!r:.80}"))
     refuse_decimated(result, "device_loss_summary")
     # The window every statistic is taken over (the whole run by
     # default), checked against the run as simulated.
@@ -2488,7 +2516,7 @@ def device_loss_summary(
     states = _states_as_array(result)
     times = _times_as_array(result)
     win = _views.TimeWindow(times, t_from, t_to, span=span,
-                            what="device_loss_summary")
+                            what="device_loss_summary", band=_views.end_band(result))
     times_w = win.times
     T = win.span if times.size > 1 else 1.0
 
@@ -3325,8 +3353,10 @@ def device_loss_summary(
                       for r in getattr(result, "reinit_records", None) or ())
     if has_records or any(e.get("form") == "branch" for e in summary):
         for entry in summary:
-            if entry.get("kind") in ("switch", "diode") and (
-                    has_records or entry.get("form") == "branch"):
+            # a resistor in series on a pwl capacitor loop gets its share (ReinitRecord.energies)
+            if (entry.get("kind") in ("switch", "diode") and (
+                    has_records or entry.get("form") == "branch")) or (
+                    entry.get("kind") == "resistor" and entry.get("name") in impulses):
                 imp = impulses.pop(entry.get("name", ""), None) or {}
                 E_imp = float(imp.get("E_impulse_total", 0.0))
                 entry["E_impulse_total"] = E_imp

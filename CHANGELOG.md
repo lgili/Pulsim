@@ -26,6 +26,256 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - The island reproducer checked the bus only. It now checks the island's own summed current balance (1.1e-10 A, the readers' round-off), and three closed-form islands pin the value: a leak divider (2.5e-10 per unit), two islands (2.8e-10) and a diode bridge held by two leaks (3.2e-4 .. 3.7e-4 against 3.5e-4 undeclared). What pins an island's voltage is its leak balance, not a charge: its level moves 0.3 V per nanoampere over a 3e-9 S hold, so two runs whose inductor current reaches zero one step apart differ by 270 V at that sample while both obey the balance.
 
+### Added (wave 64a-8, `engine='pwl'`, opt-in): an inrush on a coarse step is sub-stepped
+
+- With `PULSIM_INRUSH_SUBSTEP=1` in the environment, a restart step in which a diode
+  conducts on one fast charging mode (a rectifier into an uncharged capacitor, a bank
+  closed onto another) is re-taken as sub-steps when the step's own stages show that the
+  mode's state or its energy is off by more than 1e-4 / 1e-3. Measured (default -> opt-in):
+  100 V through 5 mΩ onto 1 mF, the first step's energy at `dt`/τ = 0.25 / 0.5 / 1 / 2:
+  +0.44 / +1.51 / +4.49 / +9.92 % -> +0.012 / +0.013 / +0.012 / +0.010 % (4 and 8: +0.016 /
+  +0.061 % either way; the default's own figures were +1.43 / +5.32 / +18.29 / +52.87 % before
+  the exact product reading below, which reads the same rows: the state after that step is
+  as wrong as it was, −6.5e-4 … −0.50 V); half-wave `p(D)` +8.3 -> +0.007 %, bridge `p(D1)` +7.4 -> +0.006 %,
+  three-phase `p(Dah)` −96.7 -> +0.031 %, bank `p(S)` +4.6 -> +0.010 %; three-phase rectifier
+  at `dt` 20 µs, the bus after 1 / 2 / 5 steps within 0.002 / 0.001 / 0.000 V of `dsed`
+  (166.356 V at 2 `dt`; +10.8 / +2.2 / +0.06 V without).
+- It is opt-in: on the 114 references it moves two readings (the conducting duty of D2 / D3
+  of `boost_pfc_open_loop`: 0.34844, `dsed` 0.348483), both toward `dsed`, none away, so the
+  default flips together with a readings baseline and the tests that pin today's step
+  counts. Not cured by it: a
+  switch closing a loop with no diode (its booking stays 7 - 13 % over the energy lost).
+  See `docs/known-limitations.md`.
+
+### Changed (wave 64a-8, every engine): validation leftovers
+
+- The warning for a non-finite channel nothing reads is told **once per run** (it was once
+  per graph: the second run of a sweep that reuses its controller said nothing).
+- A test walks every numeric field of every device kind of the kernel's own table, so the
+  64a-7 sentence above ("in any field of any device") holds.
+- PWM inputs are checked everywhere they are given (the PWM voltage-source device: see
+  64a-7 above): `make_spwm_pair_fn`,
+  `make_three_phase_spwm_fn`, `make_phase_shift_full_bridge_fn` (a carrier or switching
+  frequency that is not a finite number > 0; a non-finite modulation frequency, modulation
+  index, phase or dead time; a modulation frequency of 0, a DC reference, or below 0, the
+  reversed sequence, builds as before) and the phase / dead time of `make_pwm_switch_fn` /
+  `make_dead_time_pwm_pair_fn` raise `OptionsError`; a control graph's `PwmGenerator` with a
+  negative or non-finite frequency raises `ControlGraphBuildError` at build (it held 0
+  silently; exactly 0 stays the block's "no carrier", 0 out, as the Python class).
+- `Simulation(engine='pwl')`: `run()` / `run_until()` with `dt` longer than the run raises
+  `OptionsError` (`option == "dt"`), as `simulate()` does since 64a-7 (it returned one row
+  silently). `run_until(t)` with `t` inside a step stops on the last grid point as before,
+  and the NEXT chunk now continues from that point: it restarted the grid at `t`, so every
+  later row carried the label of a time half a step after its state (`run_until(2.55 ms)` at
+  `dt` 0.1 ms: rows labelled 2.55 … 3.95 ms holding the states of 2.5 … 3.9 ms). The rows of
+  a chunked run now equal the uninterrupted run's. `trbdf2` / `esdirk43` / `dsed` read `dt`
+  as a ceiling: a `dt` longer than the run is accepted there and the run reaches `t_end`.
+
+### Fixed (wave 64a-8)
+
+- `res.avg` / `res.integral` / `res.rms` of a PRODUCT of readings on `pwl` / `trbdf2`
+  (`p(X)`, or a probe such as `v(out)*i(R)`) joined the product's samples by a line: the
+  product of two lines is a parabola, and each step read `h/6·Δv·Δi` high (`p(Q1)` of a
+  pulsed buck at `dt` = 1e-7: +2.35e-5; `p(R)` against `R·rms(i)²`: +1.6e-8 at `dt` 1e-7,
+  +2.6e-7 at 4e-7, +1.6e-6 on `trbdf2`). The readers now integrate the product of the
+  factors' lines exactly per step and per window part: `integral("p(R)")` equals
+  `R·rms("i(R)")²·T` to 1e-15, and `v(out)*i(R)` reads as `p(R)`. An interval whose two rows
+  are in different modes with no right limit between them keeps the samples' line. `dsed`
+  and `esdirk43` keep their own exact forms; an in-loop `Recorder` window keeps the line.
+- `engine='pwl'`, `res.avg("p(D)")` of a Shockley / Lauritzen diode, a MOSFET or an IGBT
+  that turns off inside a restart step: the reader started the step's line at the restart
+  rule's quadrature start, a state the device was never in, and evaluated the exponential
+  law there (`ll13_active_clamp_forward`: `p(D_free)` 4.5e6 W over [0, 6 µs] from one step).
+  A quadrature-start reading of a Newton device more than 4× the larger of the step's two
+  end readings is bounded by them (the READER only: the device law and the solve are
+  untouched): 0.014454 W now (`dt`/10: 0.013655 W, `trbdf2` 0.014105 W). The bound is a
+  repair, not the step's truth, and the reader says so (`RuntimeWarning` naming the device):
+  where the device carries an inrush shorter than the step, the bounded reading is low (a
+  Shockley diode charging 1 µF through 1 Ω: −100 % at `dt`/τ 5 and 10, −55 % at 2; it read
+  +1e9 % and +41 % unbounded). See `docs/known-limitations.md`.
+- `engine='pwl'`, a capacitor loop closed inside one step (the loss summary's
+  `E_impulse_total` per device):
+  - parallel devices between the same two nodes (two diodes, two resistors) are one element
+    of `1/ΣG` and share its part by conductance (two diodes: S 0.2486 J and the diodes
+    nothing, now S 0.2351 / D 0.01045 / D2 0.00522 J, `dsed` the same to 4 digits);
+  - an inductor in series carries the loop's current and takes no share (1 nH: S 0.250 J,
+    now S 0.1923 / D 0.01923 / Rf 0.03846 J = `dsed`);
+  - a capacitor directly across the source, charged at the instant a switch closes onto a
+    second capacitor: the source's part is the source's (10 V, 1 µF each: S 1.0e-4 J, now
+    5.0e-5 J = `dsed`, and the record lists `V` with the other 5.0e-5 J);
+  - a loop that is not one series path with one time constant (a third capacitor behind its
+    own resistor, a branch point, a diode with a forward drop) still leaves its conserved
+    `dW` with the closing device, and `device_loss_summary` now says so once per call and
+    loop (`RuntimeWarning`, naming the loop's devices and the energy).
+- `res.minmax` warned twice of one window end past the last row (one pass now), and
+  `res.at(probe, t)` follows the window rule there: the last row within the grid band,
+  read at the last row with one warning within one `dt` (a `pwl` run whose `t_end` is off
+  the grid raised), refused beyond.
+
+### Changed (wave 64a-7, every engine): bad input is refused or told
+
+- **Device values are checked when the run's circuit is built** (`CircuitBuilder.build()`,
+  which `simulate()` calls once per run above the engine dispatch); all of it was accepted
+  silently, on 3.1.0 too. A value that is NaN or inf, in any field of any device, raises
+  `NetlistError` naming the device and the parameter (`R = NaN` gave a NaN result); the
+  ideal switch / diode's `R_on = 0` (stored as `g_on = inf`) is a value, not an error.
+  `R = 0` raises it too (`i = inf` before): join the nodes or use an ideal switch
+  (`form='branch'`, `R_on=0`). `R < 0`, `C <= 0` and `L <= 0` run as given with ONE
+  `UserWarning` per build naming the devices (a negative resistance is a legitimate model).
+  The 114 references and the 78 GUI example conversions pass with no warning and no refusal.
+  Checked there too (two reviews of this round), each a `NetlistError` naming the device and
+  the parameter unless said otherwise: an initial condition that is NaN or inf (`c0=`,
+  `i0=`, `set_initial` on a capacitor, an inductor or a voltage source); a transformer's
+  `L_p`, `L_s` or `k` that is no finite number, and `|k| > 1` (it ran silently on `pwl` and
+  `trbdf2`; the error names the device `'T1'` and `k`, not the winding `'T1.p'`). `|k|`
+  within 1e-12 above 1 is rounding and is read as +-1 without a word, in `add_transformer`
+  and `add_inductor_coupling` alike; `add_inductor_coupling` now takes the sign range of
+  `add_transformer`, `[-1, 1]` (a negative `k` is the second winding reversed; it refused
+  `k < 0` by convention only, with "reverse one winding" as the advice;
+  `add_multi_winding_transformer` keeps `[0, 1]` per pair, its matrix being checked as a
+  whole). A PWM voltage
+  source with `frequency <= 0` is refused (a flat 0 V before); its duty outside `[0, 1]`
+  follows the PWM factories: ONE `UserWarning` per build naming the device, and the source
+  is held at its high (duty > 1) or low (duty < 0) level, as it always was.
+- `simulate(engine='pwl', dt > t_end)` from t = 0 raises `OptionsError` (`option == "dt"`);
+  it returned one row at t = 0. `trbdf2` / `dsed` read `dt` as a ceiling and still run, and
+  a resume (or a later `t_start`) shorter than one step still returns its start row, the
+  idiom that reads a snapshot's state.
+- `make_pwm_switch_fn` / `make_dead_time_pwm_pair_fn`: `frequency <= 0`, NaN or inf raises
+  `OptionsError` (it built a flat-OFF schedule); a NaN duty raises; a duty outside [0, 1]
+  warns once, stating what it is read as (0: held OFF, 1: held ON).
+- **A non-finite control value is refused where it is USED** (review of 64a-6, two reviews
+  of this round): by a switch gate, a PWM duty, a controlled source, or a block's memory on
+  the way to one of them. The error states the fact and what the channel drives
+  (`NonFiniteControlError.drives`), with no guess at the cause.
+  - **NaN** is never a value (and `fmin` / comparisons swallow it): refused at the block
+    that produces it, when a consumer reads that channel or one downstream of it.
+  - **+-inf** is a value that a limiter, a saturation, a comparator or a min / max turns
+    into a correct finite one (`1/t` at t = 0 into `Limiter(0.05, 0.4)` is the duty 0.4, the
+    run byte-identical to the plain one): it is NOT refused on its way. It is refused where
+    it reaches a consumer still infinite, naming the block that produced it; and where it
+    would be KEPT: a block with memory (integrator, PI / PID, filter, differentiator,
+    delay, sample-and-hold, ...) on the way to a consumer whose stored state takes a
+    non-finite value is refused at the tick it stores it, naming the producer, whether the
+    value came from a block of the same pass, a slower rate group, or `set_channel`. (One
+    tick of +inf into
+    `Integrator -> Limiter` left the state at inf for the rest of the run and the duty
+    pinned at 0.9, v(out) 24.8 V, without a word.) A block that clamps its own state and
+    stays finite goes on (`Integrator(max=0.9)`, `RateLimiter`). Not seen (see
+    `docs/known-limitations.md`): state a Python or C block keeps for itself, and a block
+    whose own state overflows from finite inputs (its infinite output is judged where it
+    is used).
+  - A kernel `PwmGenerator` block's duty / frequency input is a PWM duty like a registered
+    one: an inf duty held the switch ON silently, where Python's `pwm_on(inf)` refuses.
+  - **`g.get(name)`: where the read is made decides what it is.** Made while a Python
+    switch function runs, it decides a gate: the channel counts as used from then on and a
+    non-finite value raises there, naming the block (a NaN read as `g.get('gs') > 0.5` held
+    the switch OFF, v(out) 3.35 V for 10.5 V); on every engine, and also when `simulate()`
+    combines that function with a loop's or a C block's gate. Made from a step observer, after the run or
+    at top level it is monitoring: it never refuses and marks nothing, so logging a
+    0/0-at-start efficiency with `get()` runs byte-identical to not logging it.
+  - A channel no consumer reads (a monitoring quantity that is 0/0 at t = 0) does not stop
+    the run: ONE `RuntimeWarning` (until the graph is reset) names the channel and the
+    first time, and the run is byte-identical to the loop without that channel. A value a
+    Python switch function reads through `bind_pi_to_duty_callable`'s duty or `sink_value`
+    counts as used. When an infinity turns into NaN in a later block (`inf - inf`), the
+    refusal names the block that produced the infinity, not the later one.
+  A Python
+  block's own refusal (a `PIController` subclass) carries the block and `t` (it read
+  `t = nan`, block `''`); a callback returning `None` or a string raises a `ValueError` naming
+  the callback and what it returned (an untyped pybind cast error before).
+- Typed usage errors: `simulate(b, "1ms")` raises `OptionsError` naming `t_end` (a bare
+  `TypeError` from a comparison before; `dt`, `t_start`, `dt_init`, `dt_out` alike);
+  `builder.switch_index_of("nope")` raises `NameNotFoundError` with the close switch names
+  (still an `IndexError` for existing handlers); `device_loss_summary(b, "x")` raises
+  `OptionsError` naming `result`; `add_switch` / `add_diode` without `g_on` / `g_off` say which
+  is missing instead of blaming `R_on`.
+
+### Fixed (wave 64a-7)
+
+- `engine='pwl'`: a resistor in a capacitor's RETURN leg (capacitor -> Rx -> ground, ESR
+  style) was not on the loop record's path and its energy was booked to the switch and
+  the diode: S 0.2255 / D 0.02255 / Rx 0.00003 J where `dsed` has 0.15695 / 0.01570 /
+  0.07843 J. The resistor now gets the capacitor's charge and its share (within 2.5 % of
+  `dsed`); a return leg the walk cannot follow (two resistors in parallel) leaves the loop
+  unbooked (`energies == []`, the devices named).
+- `engine='pwl'`: a DC link charged by its source alone at the start booked the whole
+  loss to a switch that carried no charge (split DC link half bridge: 4.000 J on S1;
+  `dsed` / `trbdf2` 0). The record now names the source alone, as the other engines do.
+- `engine='pwl'`, `store_every > 1`: a plain RC charged by its source warned "1 event right
+  limit(s) could not be computed". The kernel now counts which of the counted rows need no
+  word (`res.counters["right_limit_solved"]`: stored rows, and a re-initialisation with no
+  switch change, whose record holds the jump); the warning is for the rest.
+- A window ending past the last row: the read-to-the-last-row clamp of 64a-6 leaked to
+  `trbdf2` / `dsed` and its band was the last STORED step. It is `pwl`-only and less than
+  one `dt` of the run (see the 64a-6 entry below, corrected); a window that starts past the
+  end raises first, with the bounds as given; the warning is told once per calling line.
+- `res.integral("p(V)")` / `res.avg("p(V)")` of a voltage source left out the charge a
+  re-initialisation puts through it in zero time, which `i(V)` and `v(a)*i(V)` include (10 V
+  onto 1 µF: −1.0e-4 J read for −2.0e-4 J). For a source that changes with time (sine,
+  pulse, PWM; grounded or not) the charge is taken at the source's value just AFTER the
+  instant, the convention of a DC source that is at its value from t = 0 on: a source
+  stepping 0 -> 10 V onto C delivers C·ΔV at 10 V. Before, a floating pulse stepping inside
+  the window lost the charge (−1.5e-5 J for −1.15e-4 J; the stored row at the step holds
+  the value before it) and a grounded pulse / PWM source across a capacitor raised
+  `UnsupportedError`, even with its edge at t = 0, where it is the DC source (1.2e-4 J).
+  A source the control graph drives (`drive_source`, a C block's `v` wire) follows the same
+  convention on `pwl`, read from the first stored row after the instant.
+  `pwl` and `trbdf2`; `dsed` still refuses a capacitor loop closed by a time-varying source.
+- `steady_state_stats` kept its two-limit view alive while `res.avg` / `res.rms` built
+  theirs (`boost_realistic_mosfet_v14`, 50 001 rows with 1.28 M restart sub-steps: peak RSS
+  2415 -> 2099 MB; the readers' own passes over the sub-step rows remain, see
+  `docs/known-limitations.md`).
+- Docstrings: `SolverOptions` (12 fields), `run_ac_sweep` (5 parameters), `core_loss` (3)
+  described; `with_event_limits` quoted `res.avg` errors of before the impulse charge was
+  added (now −8.1e-8 / −2.2e-7); `res.avg` says why `p()` stays the line.
+
+### Changed (wave 64a-6, every engine): a NaN / inf control value stops the run (64a-7: where it is used, above)
+
+- A control value that is no finite number used to be swallowed and the run completed
+  with a wrong answer: a callback or block returning NaN as a duty held the switch OFF
+  (buck Vout -> 0), +inf held it ON (23.976 V average), -inf OFF, and a NaN reference into a
+  PI left its integrator NaN while the clamp pinned the duty at its 0.95 limit (Vout
+  22.78 V, the recorded duty showing no NaN). Now the first such value raises
+  `pulsim.NonFiniteControlError` (a `ValueError` and `PulsimError`) with `.channel`,
+  `.block`, `.t`, `.value` and `.detail`, on `pwl`, `trbdf2` and `dsed`: every control-graph
+  block output (Python blocks, C blocks, lookup tables, kernel blocks) is checked as it is
+  written, a PI / PID integrator state at the tick it goes non-finite (a constant NaN
+  reference reaches no channel), and every PWM duty a modulator reads (`DutyRegister`,
+  `make_carrier_pwm_fn`, `DutyRegister.write`, `pulsim.control.pwm_on`,
+  `PIController.update`). Behaviour change: two tests relied on NaN meaning OFF
+  (`test_modulators.py::test_a_nan_duty_holds_the_switch_off`, and the `NAN` case of
+  `test_c_block_switch_outputs.py::test_a_duty_outside_zero_one_is_clamped`); they now
+  assert the refusal. To hold a switch off, give the duty 0. Finite runs are unchanged.
+
+### Fixed (wave 64a-6, fixed step `pwl`)
+
+- `engine='pwl'`: a capacitor loop with a resistor in series (S 10 mΩ + Rx 5 mΩ + D 1 mΩ
+  closing a charged bank at dt 10 µs) named S alone with `energies=[dW]` (0.248 J, as if
+  derived) and left Rx and D out (the loop charge reached neither). The charge is now carried
+  through series nodes: S, Rx and D are named with their charges and share dW by resistance,
+  0.15498 / 0.07749 / 0.015498 J (`dsed` 0.15693 / 0.078465 / 0.015693 J);
+  `device_loss_summary` gives a resistor so named `E_impulse_total`.
+- `engine='pwl'`: the off-grid warning no longer fires on a `t_end` built by summing `dt`
+  (2.5e-9·dt past the grid point at dt = 1/3e6, N = 12345: 10 of 217 on-grid cases warned):
+  the band is now the engine's own `split_snap·dt` (1e-6·dt). Products and typed decimals up
+  to N = 1e7 never warn; a sum warns exactly when the engine's last grid point misses `t_end`
+  by more than the band (past ~1e6 terms a sum drifts by 1e-5..1e-3·dt, and one short of a
+  point by more than 1e-9·dt loses the last step).
+- A reading window that ends past a result's last row returned NaN with no error (`pwl`,
+  `t_end` 0.1 at dt 3e-6 ends at 0.099999: `res.avg("v(k)", 0.05, 0.1)` → nan, on 3.1.0
+  too). Now, in the shared window helpers (`res.avg` / `rms` / `integral` / `minmax`, `p(X)`,
+  `device_loss_summary`'s and `device_thermal_summary`'s `t_to`), on a `pwl` result only: an
+  end within 1e-6·`dt` past the last row is that row (silently, the warning's band); less
+  than one `dt` of that run past it (the run's own `dt`, not the spacing of the last stored
+  rows) is read to the last row with a `UserWarning` naming both, told once per result and
+  calling line; one `dt` or more past it raises `ValueError`. `trbdf2` / `dsed` results end
+  at `t_end`: there a window end past the last row by more than round-off (1e-9 of the
+  span) raises `ValueError` (it read NaN before; the loss summary already raised). A window
+  that starts past the last row raises with the bounds as given, on every engine.
+- `pulsim.with_event_limits(result, collapse=True)` says that it adds nothing on a `trbdf2`
+  or `dsed` result.
+
 ### Added (nominal values reach the variable-step error estimator and weakly held islands)
 
 - `engine='trbdf2'` (TR-BDF2, SDIRK22 and `integrator='esdirk43'`) reads declared nominals in its local-error scale: each capacitor voltage and inductor current is judged at `atol * nominal + rtol * max|y|` (a capacitor takes the larger nominal of its two nodes, an inductor its current's) in place of one `atol` for volts and amperes alike (add-variable-nominal-and-units 3.1, first slice: the estimator only; the other `atol` tests of the engine, and `dsed`, are unchanged). Nothing declared, or every nominal 1: bit for bit as before. On the scaling battery (four circuits at voltage levels 1e-6 .. 1e6 with nominals declared) the worst per-unit reading against the same circuit at level 1 goes 2.1e-3 -> 4.1e-5 (level 1e-6), 1.6e-4 -> 1.8e-6 (1e-3), 1.2e-5 -> 1.6e-7 (1e3), 1.5e-5 -> 1.9e-6 (1e6) on `trbdf2` and 5.7e-6 -> 3.0e-7, 1.3e-7 -> 2.3e-8, 1.8e-8 -> 6.3e-9, 1.7e-8 -> 6.3e-9 on esdirk43; the half-wave rectifier's steps, 1091 .. 2665 over the levels before, are 1930 .. 2046. A circuit that already declared nominals takes different steps on these engines than it did (they were stored only): its readings move within the engine's tolerance.
@@ -58,7 +308,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - `engine='pwl'`: a capacitor loop closed inside one step (a charged bank switched onto an
   uncharged one through S 10 mΩ and D 1 mΩ, dt 10 µs) now names every dissipating device of
-  the series loop on its `capacitor_loop` record with its share by on-resistance
+  the series loop on its `capacitor_loop` record (a series resistor too since wave 64a-6) with its share by on-resistance
   (`energy_devices` / `energies`): `device_loss_summary` books S 0.22600 J and D 0.022600 J
   as `E_impulse_total` (`dsed` 0.22866 / 0.022866 J); before, all 0.2486 J went to S and D
   got nothing. `E_total` keeps meaning the regular part (unchanged). The charge through D is
@@ -68,7 +318,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `res.avg` / `res.integral` of `p(X)` keep excluding the impulsive energy booked to `X`,
   and now warn (`RuntimeWarning`, once per result and device) naming that energy and where to
   read it when it is more than 1 % of the reading.
-- `engine='pwl'`: a window whose length is not a multiple of `dt` (beyond 1e-9·dt) warns once
+- `engine='pwl'`: a window whose length is not a multiple of `dt` (beyond 1e-6·dt since wave 64a-6) warns once
   at the start that the run stops at the last grid point, naming it. The readers already
   divide by the span simulated (`res.avg`, `device_loss_summary`'s `P_avg`); a window
   reaching past the last grid point reads NaN. None of the 114 reference circuits warns.

@@ -409,6 +409,14 @@ public:
         const bool at_point =
             plan_.engine == Engine::FixedTrap && snapshot_.valid && snapshot_.t == t_cursor_ &&
             std::abs(t - t_cursor_) <= Real{1e-9} * snapshot_.grid_dt;
+        // simulate()'s refusal, for the object too (it returned the start row alone)
+        if (plan_.engine == Engine::FixedTrap && !ran_ && opts_.dt && opts_.t_start == Real{0} &&
+            *opts_.dt > (opts_.t_end - opts_.t_start) * (Real{1} + Real{1e-9})) {
+            throw OptionsError("dt", std::format(
+                "Simulation(engine='pwl'): dt = {:.9g} s is longer than the run "
+                "(t_end - t_start = {:.9g} s): no step fits. Give a dt of at most "
+                "the run's length (dt is the fixed step).", *opts_.dt, opts_.t_end - opts_.t_start));
+        }
         if (!(t > t_cursor_) || t > opts_.t_end || at_point) {
             throw OptionsError("t", std::format(
                 "Simulation.run_until({}): must be after {} and not after "
@@ -579,12 +587,12 @@ public:
         }
         ran_ = true;  // only a completed call: a retry after a throw starts over
         snapshot_ = res.final_snapshot;
-        // The fixed engine stops on its grid (the last point <= t, padded by 1e-9·dt): a t
-        // a rounding off that point (7·T vs 140·dt) continues from the point reached, as
-        // restore() does. From t itself the next call restarted the grid an ulp off and
-        // the event split took the edge at t on the other side (-5.07e-4 V).
-        t_cursor_ = plan_.engine == Engine::FixedTrap && snapshot_.valid && t < opts_.t_end &&
-                            std::abs(snapshot_.t - t) <= Real{1e-9} * snapshot_.grid_dt
+        // The fixed engine stops on its grid (the last point <= t, padded by 1e-9·dt): the
+        // next call continues from the point reached, as restore() does. From t itself it
+        // restarted the grid an ulp off and the event split took the edge at t on the other
+        // side (-5.07e-4 V); and a t well inside a step (2.55 ms on a 0.1 ms grid) relabelled
+        // the state reached at 2.5 ms as 2.55 ms: every later row 0.05 ms late, silently.
+        t_cursor_ = plan_.engine == Engine::FixedTrap && snapshot_.valid && t < opts_.t_end
                         ? snapshot_.t
                         : t;
         check_voltage_(res);   // on every row, before a decimation drops some

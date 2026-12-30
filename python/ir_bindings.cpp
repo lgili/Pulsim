@@ -102,6 +102,104 @@ py::list controls_to_py(std::span<const pulsim::ir::ControlDecl> cs) {
 // written: derivations clone, the graph's id cache was filled at
 // construction, the shared `SymbolicPlan` is mutex-guarded; each point's
 // builder and cache are its own.
+/// Device values checked where a circuit is built for a run (they were all accepted
+/// silently: R = 0 read i = inf, R = NaN a NaN result). A value that is no finite
+/// number, in any field of any device (but the ideal switch's g_on = inf), and R = 0
+/// are refused (NetlistError naming the device and the parameter); R < 0, C <= 0 and L <= 0 run (a negative
+/// resistance is a legitimate model) with ONE warning naming the devices.
+void check_device_values(const CircuitBuilder& self) {
+    using pulsim::Index;
+    using pulsim::Real;
+    using K = pulsim::pwl::DevicePool::StoredKind;
+    const auto& pool = self.pool();
+    std::string odd, held;
+    for (Index bid = 0; bid < self.graph().num_branches(); ++bid) {
+        K kind;
+        const pulsim::pwl::DevicePool::ParamsVariant* v = nullptr;
+        try {
+            kind = pool.kind_of(bid);
+            v = &pool.params_of(bid);
+        } catch (const std::exception&) {
+            continue;   // a branch the pool keeps no value record for
+        }
+        std::string name{self.name_of(bid)};
+        if (name.empty()) name = std::format("<unnamed branch {}>", bid);
+        for (const auto& f : pulsim::ir::fields_of(kind)) {
+            if (f.derived) continue;   // R = 1/G: judged on the stored member
+            const Real x = f.get(*v);
+            const bool r = kind == K::Resistor;   // stored as G = 1/R
+            if (r && std::isinf(x)) {
+                throw pulsim::NetlistError(name, "", std::format(
+                    "device '{}': R = 0 is no resistor (its current is not defined; a value so small "
+                    "that 1/R overflows, like 5e-324, reads the same). Join the "
+                    "two nodes (use one node name), or use an ideal switch: "
+                    "add_switch(..., form='branch', R_on=0).", name));
+            }
+            // the ideal (branch) form of a switch / diode stores R_on = 0 as g_on = +inf
+            if (std::isinf(x) && x > Real{0} && f.name == "g_on") continue;
+            if (!std::isfinite(x)) {
+                throw pulsim::NetlistError(name, "", std::format(
+                    "device '{}': {} = {} is not a finite number.", name,
+                    r ? std::string_view{"R"} : f.key(), r ? Real{1} / x : x));
+            }
+            // the PWM source: the PWM factories' rule (a frequency <= 0 gave a flat 0 V
+            // without a word; a duty outside [0, 1] is the source held at one level)
+            if (kind == K::PWMVoltageSource && f.name == "frequency" && !(x > Real{0})) {
+                throw pulsim::NetlistError(name, "", std::format(
+                    "device '{}': {} = {} is outside the frequencies a PWM source can have (> 0 Hz).",
+                    name, f.key(), x));
+            }
+            if (kind == K::PWMVoltageSource && f.name == "duty" && (x < Real{0} || x > Real{1})) {
+                held += std::format("{}device '{}': duty = {} is outside [0, 1]; it is read as {} (the "
+                                    "source is held at its {} level)", held.empty() ? "" : "; ", name, x,
+                                    x > Real{1} ? 1 : 0, x > Real{1} ? "high" : "low");
+            }
+            const bool cl = kind == K::Capacitor || kind == K::Inductor;
+            if ((r && x < Real{0}) || (cl && x <= Real{0})) {
+                odd += std::format("{}{} ({} = {:.6g})", odd.empty() ? "" : ", ", name,
+                                   r ? std::string_view{"R"} : f.name, r ? Real{1} / x : x);
+            }
+        }
+    }
+    // the values the field rows do not hold: initial conditions and winding couplings
+    for (const auto& [bid, value] : self.initial_conditions()) {
+        if (std::isfinite(value)) continue;
+        const std::string name{self.name_of(bid)};
+        throw pulsim::NetlistError(name, "", std::format(
+            "device '{}': its initial value (a capacitor's voltage, an inductor's current) "
+            "= {} is not a finite number.", name, value));
+    }
+    for (const auto& c : pool.transformer_couplings()) {
+        // add_transformer("T1") names its windings 'T1.p' / 'T1.s': the device is 'T1'
+        std::string name{self.name_of(c.primary_branch_id)};
+        if (name.ends_with(".p") &&
+            self.name_of(c.secondary_branch_id) == name.substr(0, name.size() - 2) + ".s") {
+            name.resize(name.size() - 2);
+        }
+        for (const auto& [key, x] : {std::pair{"L_p", c.params.L_p}, std::pair{"L_s", c.params.L_s},
+                                     std::pair{"k", c.params.k}}) {
+            if (!std::isfinite(x)) {
+                throw pulsim::NetlistError(name, "", std::format(
+                    "device '{}': {} = {} is not a finite number.", name, key, x));
+            }
+        }
+        if (std::abs(c.params.k) > Real{1}) {
+            throw pulsim::NetlistError(name, "", std::format(
+                "device '{}': k = {} is outside [-1, 1] (M = k*sqrt(L_p*L_s) would "
+                "exceed the windings' own inductance).", name, c.params.k));
+        }
+    }
+    if (!held.empty() && PyErr_WarnEx(PyExc_UserWarning, held.c_str(), 1) != 0) {
+        throw py::error_already_set();
+    }
+    if (!odd.empty()) {
+        const std::string msg = "circuit: negative or zero element value(s): " + odd
+            + ". The run goes on with them as given (a negative resistance is a legitimate "
+              "model; C <= 0 or L <= 0 is usually a mistake).";
+        if (PyErr_WarnEx(PyExc_UserWarning, msg.c_str(), 1) != 0) throw py::error_already_set();
+    }
+}
+
 using RowTable = Eigen::Matrix<pulsim::Real, Eigen::Dynamic, Eigen::Dynamic,
                                Eigen::RowMajor>;
 
@@ -583,7 +681,12 @@ void init_module(py::module_& m) {
     auto builder = py::reinterpret_borrow<py::class_<CircuitBuilder>>(
         m.attr("CircuitBuilder"));
     builder
-        .def("build", &CircuitBuilder::build,
+        .def("build", [](const CircuitBuilder& self) {
+                 // the one entry every engine's run passes (simulate() builds its run
+                 // circuit here, once per run): the values no run can use
+                 check_device_values(self);
+                 return self.build();
+             },
              "Immutable snapshot of this builder (a pulsim.Circuit). The "
              "builder can keep being edited; the circuit does not change.")
         .def("set_value", &CircuitBuilder::set_value,

@@ -238,6 +238,22 @@ def run_ac_sweep(
         returned. A callback that raises propagates. For a GUI Cancel
         button: ``cancel = threading.Event()``,
         ``should_continue=lambda: not cancel.is_set()``.
+    dt_fn
+        ``f -> dt``: the step for the point at frequency ``f``. Takes
+        precedence over ``dt``; without either the step is
+        ``min(1 / (f * samples_per_cycle), dt_max)``.
+    samples_per_cycle
+        Steps per perturbation cycle of the automatic step (default 200);
+        read only when neither ``dt`` nor ``dt_fn`` is given.
+    dt_max
+        Ceiling of the automatic step in seconds (default 1e-4), so a low
+        frequency does not get a step that misses the switching.
+    switch_fn_factory
+        ``(perturbation_amplitude, f) -> switch_fn``: builds the gate signal
+        of each point (a duty perturbed at ``f``); used instead of
+        ``switch_fn`` when given.
+    verbose
+        Print one line per frequency (``|H|``, dB, phase). Default True.
 
     Returns
     -------

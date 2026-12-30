@@ -331,14 +331,27 @@ def test_a_frequency_or_phase_that_is_no_number_is_refused(wire):
 
 @pytest.mark.parametrize("engine, kw", [("pwl", dict(dt=1e-6)),
                                         ("trbdf2", {})])
-@pytest.mark.parametrize("duty, on", [("1.5", 1.0), ("-0.5", 0.0),
-                                      ("NAN", 0.0)])
+@pytest.mark.parametrize("duty, on", [("1.5", 1.0), ("-0.5", 0.0)])
 def test_a_duty_outside_zero_one_is_clamped(engine, kw, duty, on):
     b = _circuit()
     p.add_c_block(b, inputs=[], outputs=[("duty", "S1", 10e3)], dt=50e-6,
                   code=f"out[0] = {duty};")
     res = p.simulate(b, T_END, engine=engine, **kw)
     assert res.avg("v(a)") == pytest.approx(on * VIN, rel=1e-4, abs=1e-6)
+
+
+@pytest.mark.parametrize("engine, kw", [("pwl", dict(dt=1e-6)),
+                                        ("trbdf2", {})])
+@pytest.mark.parametrize("duty", ["NAN", "INFINITY"])
+def test_a_duty_that_is_no_number_is_refused(engine, kw, duty):
+    """Wave 64a-6: a NaN duty was clamped to 0 (OFF) and the run completed; now
+    the C block's output channel refuses it at its first tick."""
+    b = _circuit()
+    p.add_c_block(b, inputs=[], outputs=[("duty", "S1", 10e3)], dt=50e-6,
+                  code=f"out[0] = {duty};")
+    with pytest.raises(p.NonFiniteControlError) as ei:
+        p.simulate(b, T_END, engine=engine, **kw)
+    assert ei.value.t == 0.0 and ei.value.block
 
 
 def test_a_phase_acts_modulo_the_period():

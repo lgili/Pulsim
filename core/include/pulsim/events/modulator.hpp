@@ -9,6 +9,7 @@
 // next_edge, resolution, check); a `GateSet` composes them by switch index.
 // Light on purpose: the control graph (blockchain/chain.hpp) includes it.
 
+#include "pulsim/events/control_error.hpp"
 #include "pulsim/numeric/pwm_phase.hpp"
 #include "pulsim/numeric/types.hpp"
 #include "pulsim/sources/pwm_leg.hpp"
@@ -44,6 +45,7 @@ struct DutyRegister {
     /// `TickInfo::scheduled_t`): an engine may land a tick slightly early,
     /// and the landed time could fall in the previous carrier period.
     void write(Real v, Real t) {
+        if (!std::isfinite(v)) throw NonFiniteControlError("", "", t, v, "duty written to a DutyRegister");
         if (latch == LatchPolicy::Immediate) {
             value = v;
             return;
@@ -85,6 +87,10 @@ struct CarrierPwm {
 
     [[nodiscard]] Real duty_at(Real t) const { return duty->read(t); }
 
+    [[noreturn]] static void refuse_duty(Real d, Real t) {
+        throw NonFiniteControlError("", "", t, d, "PWM duty");
+    }
+
     /// Refuses what would silently misbehave: no register, T <= 0, a leg
     /// on one bit, and an AtCarrierStart register latching on another
     /// carrier (its latch would fall between this carrier's edges).
@@ -105,13 +111,8 @@ struct CarrierPwm {
 
     void apply(Real t, topology::SwitchStateMask& m) const {
         const Real d = duty_at(t);
-        if (std::isnan(d)) {
-            // A NaN duty (a diverged controller) holds the switch OFF, as the
-            // graph gate did before this move: `!reached` is true for NaN.
-            m.set(static_cast<Size>(hs), false);
-            if (ls >= 0) m.set(static_cast<Size>(ls), false);
-            return;
-        }
+        // A NaN duty held the switch OFF and +inf ON: refused
+        if (!std::isfinite(d)) [[unlikely]] refuse_duty(d, t);
         const auto p = pwm_phase::cycle_position(t, phase, T);
         if (ls < 0) {
             m.set(static_cast<Size>(hs), !pwm_phase::reached(p, d));

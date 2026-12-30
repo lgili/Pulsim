@@ -56,6 +56,8 @@ from ._pulsim import (  # type: ignore[import-not-found]
     OptionsError,
     # An engine broke its own invariant (a pulsim bug; a RuntimeError).
     InternalError,
+    # A control value that is NaN / inf (a ValueError naming channel, block, t).
+    NonFiniteControlError,
     engine_capabilities,
     # add-compiled-control-graph: algebraic loop / two writers / unknown
     # block kind, raised when a control graph is built.
@@ -605,6 +607,7 @@ __all__ = [
     "suggest_nominals",
     "SingularError",
     "InternalError",
+    "NonFiniteControlError",
     "ControlGraphBuildError",
     "value_and_grad",
     "KpiValue",
@@ -2008,6 +2011,34 @@ class SolverOptions:
     Cross-check on the other engine instead (``engine='pwl'`` with an
     explicit ``dt`` after a TR-BDF2 abort); on the fixed engine a
     smaller ``dt`` is not the remedy (``docs/gotchas.md`` (e)).
+
+    Fields (``None`` = the engine's default; the engines that take each are
+    in the option table of ``docs/known-limitations.md``):
+
+    * ``enable_nonlinear_refresh``: stamp the Newton devices each step
+      (default: on when the circuit has any).
+    * ``enable_newton_line_search`` / ``enable_newton_lm``: damp the Newton
+      step by a line search / by Levenberg-Marquardt (default off).
+    * ``max_event_iterations``: bound of the diode event iteration (default
+      16); 0 disables it.
+    * ``discontinuity_restart`` (fixed engine): three SDIRK(2,2) steps after
+      every discontinuity, the gate sampled at the step start (default on;
+      off under ``mmc_arms``).
+    * ``enable_substep_state_correction`` (fixed engine): split a step at a
+      gate edge, source jump or diode crossing inside it (default: follows
+      ``discontinuity_restart``).
+    * ``split_snap`` (fixed engine): the event split's snap band, a fraction
+      of ``dt`` in [1e-12, 0.25] (default 1e-6).
+    * ``resolution_diagnostics`` (fixed engine): record ``res.resolution``
+      and warn once (``ResolutionWarning``) when ``dt`` does not resolve the
+      circuit.
+    * ``auto_regularize``: the topology preflight's repair of floating
+      nodes and loops (default True; False opts out).
+    * ``store_every``: store every m-th step (1 = every step); the run
+      still integrates at ``dt``.
+    * ``inductor_freeze_di_max`` / ``inductor_abs_clamp`` (fixed engine):
+      post-solve guards on an inductor's current step and magnitude
+      (default off; 0.0 is OFF as well).
     """
     # Newton / nonlinear refresh ------------------------------------
     enable_nonlinear_refresh: Optional[bool] = None
@@ -3369,6 +3400,10 @@ def simulate(
                    else _finalize(_ENGINES[plan.engine](plan), plan))
         except UnsupportedError as e:   # 'auto' took the exact engine, which refused by name
             res = _auto_exact_fallback(builder, plan, e)
+    except TypeError:   # a time given as text: named (no bytecode unless one is raised)
+        _planning.refuse_text_times(t_end=t_end, dt=dt, t_start=t_start, dt_init=dt_init,
+                                    dt_out=dt_out)
+        raise
     finally:
         _RUN_MESSAGES.reset(_tok)
     # _keep_messages inlined: a call frame per simulate() (overhead ratchet)
@@ -5751,9 +5786,11 @@ def _warn_right_limit_fallbacks(res) -> None:
     (res.n_right_limit_fallbacks; DIAG 2026-12-18c rows 14, 21). The counter
     also counts located turn-offs solved through g_off, whose row IS stored
     (every diode half-wave rectifier has them): silent when every switch change
-    has a row. store_every > 1 stores no event rows: there it warns only on more
-    fallbacks than split steps (a half-wave rectifier with V_f = 0.7, both rows
-    computed, stays silent; the island below, 1 fallback and no split step, warns).
+    has a row. store_every > 1 stores no event rows: there it warns on the counted
+    rows that need a word (counters["right_limit_solved"] are those that do not: the
+    stored ones, and a re-initialisation with no switch change, whose record holds the
+    jump: a half-wave rectifier with V_f = 0.7 and a plain RC charged by its source at
+    the start stay silent; the island below, 1 fallback and none stored, warns).
     An inner event (a source edge or corner inside a step) whose right limit
     failed keeps a NaN row in res.inner_events: named too (review 2026-12-18,
     a pulse edge beside a floating capacitor island, no switch in the circuit)."""
@@ -5761,12 +5798,12 @@ def _warn_right_limit_fallbacks(res) -> None:
     import numpy as _np
     miss, nan_ie = None, []
     if res.store_every != 1:
-        # No event rows to check. A counted row that IS solved is a located diode
-        # turn-off, one per split step (the V_f = 0.7 rectifier: 1 fallback, 2 split
-        # steps); more fallbacks than split steps are failed solves (the island: 1, 0).
-        # shortcut: a failed solve on a run with at least as many split steps as
-        # fallbacks is not named; upgrade with a kernel counter of failed solves alone.
-        if n <= res.n_split_steps:
+        # No event rows to check: the kernel counts the counted rows that ARE stored
+        # (a located diode turn-off: the V_f = 0.7 rectifier, 1 of 1; the row of a
+        # source closing onto an uncharged capacitor: a plain RC, 1 of 1); the rest
+        # are due rows that are missing (the island: 1 fallback, 0 stored).
+        n -= getattr(res, "counters", {}).get("right_limit_solved", 0)
+        if n <= 0:
             return
     else:
         try:   # missing rows: switch changes with neither a stored right limit nor an inner event

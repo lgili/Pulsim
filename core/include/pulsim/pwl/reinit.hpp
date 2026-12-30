@@ -165,35 +165,222 @@ void list_source_charges(It first, It last, const topology::Graph& graph, const 
     }
 }
 
+/// A capacitor loop that closes through no switching device (a source onto a capacitor
+/// divider at the start, an ON switch beside it feeding a load): a listed switch / diode
+/// that KCL (`q`, loop_charges) gives exactly no charge is a bystander at a capacitor
+/// terminal when the voltage sources' charges alone balance every node's capacitor jump
+/// (`cap_out`, within the 5 % of list_loop_shares). Such devices are taken off the record:
+/// the energy is no device's (dsed / trbdf2 name the source only; a half bridge on a split
+/// link booked the link's 4 J to S1). true: some were removed. A device that is in the
+/// loop behind a series resistor also reads 0, but then a capacitor node does not balance.
+template <class CapOut>
+bool drop_loop_bystanders(solver::ReinitRecord& rec, const topology::Graph& graph,
+                          const DevicePool& pool, CapOut&& cap_out) {
+    if (rec.kind != "capacitor_loop" || rec.devices.empty() ||
+        rec.charges.size() != rec.devices.size())
+        return false;
+    // a source's charge as the record lists it (list_source_charges; KCL alone leaves
+    // it undecided at a node it shares with a switch: the half bridge's rail); NaN: none
+    const auto listed = [&](Index b) {
+        for (Size k = 0; k < rec.devices.size(); ++k)
+            if (graph.branch_name(b) == rec.devices[k]) return rec.charges[k];
+        return std::numeric_limits<Real>::quiet_NaN();
+    };
+    // the scale is the record's largest source charge: a divider's mid node nets two
+    // capacitor charges to round-off, not to zero (the half bridge's split link)
+    Real mag = Real{0};
+    for (Size k = 0; k < rec.charges.size(); ++k) mag = std::max(mag, std::abs(rec.charges[k]));
+    for (Index n = 0; n < graph.num_nodes(); ++n) {
+        if (!stamping::node_is_active(n)) continue;
+        Real s = cap_out(n);
+        for (Index b = 0; b < graph.num_branches(); ++b) {
+            const auto& br = graph.branch(b);
+            if (!pool.is_voltage_source(b) || br.from == br.to || (br.from != n && br.to != n)) continue;
+            const Real c = listed(b);
+            s += br.from == n ? c : -c;
+        }
+        if (!(std::abs(s) <= Real{0.05} * mag)) return false;   // NaN: undecided
+    }
+    std::vector<std::string> dev;
+    std::vector<Real> chg;
+    bool source = false;
+    for (Size k = 0; k < rec.devices.size(); ++k) {
+        bool vs = false;
+        for (Index b = 0; b < graph.num_branches() && !vs; ++b)
+            vs = pool.is_voltage_source(b) && graph.branch_name(b) == rec.devices[k];
+        if (!vs && rec.charges[k] != Real{0}) return false;   // a device carries one (or NaN)
+        if (!vs) continue;
+        source = source || rec.charges[k] != Real{0};
+        dev.push_back(rec.devices[k]);
+        chg.push_back(rec.charges[k]);
+    }
+    if (!source || dev.size() == rec.devices.size()) return false;
+    rec.devices = std::move(dev);
+    rec.charges = std::move(chg);
+    return true;
+}
+
 /// A capacitor loop's dissipation split (pwl): every switch / diode carrying a charge in
 /// `q` (loop_charges) is named on `rec` (devices / charges where missing) and in
 /// `energy_devices`. When they all carry the same charge (one series path: one current
 /// through all, so E_k = R_k·∫i²) and each has a constant resistance, `energies` holds
 /// dW·R_k / ΣR (capacitor bank 10 µs, S 10 mΩ + D 1 mΩ: dsed 0.22866 / 0.022866 J).
-/// Otherwise (parallel paths, an undecided NaN charge, a Newton device, no resistance
-/// in the loop, a diode with a forward drop V_f) `energies` stays empty: the share is
-/// not derived and dW stays with the cause (dsed's inexact-split convention).
-inline void list_loop_shares(solver::ReinitRecord& rec, const topology::Graph& graph,
-                             const DevicePool& pool, const std::vector<Real>& q) {
+/// A resistor in series on that path (a node where it meets only one other resistor,
+/// switch or diode conducting under `m`) carries the same charge, which loop_charges
+/// leaves out: it is carried through such nodes here, so the resistor and the devices
+/// beyond it are named and share too (S 10 mΩ + Rx 5 mΩ + D 1 mΩ: dsed 0.1569 / 0.0785 /
+/// 0.0157 J). Otherwise (parallel paths, an undecided NaN charge, a Newton device, no
+/// resistance in the loop, a diode with a forward drop V_f, a path that does not close:
+/// a node without a capacitor where the named charges do not balance) `energies` stays
+/// empty: the share is not derived and dW stays with the cause (dsed's inexact-split
+/// convention). A resistor in a capacitor's return leg (capacitor -> Rx -> ground, an
+/// ESR: the node holds capacitors, that one resistor and nothing else that can carry a
+/// charge) takes the capacitors' jump there (`cap_out`, loop_charges' own) and is carried
+/// on like the others (C2's return 5 mOhm: dsed S 0.15695 / D 0.01570 / Rx 0.07843 J; it
+/// was left out and its energy shared by S and D). A capacitor terminal whose jump no
+/// named element carries (two resistors in the return) leaves the path open: not booked.
+/// shortcut: the series pass starts from a device loop_charges gave a
+/// charge; S wired from its capacitor-less node gets 0 there and the loop stays unbooked.
+template <class Mask, class CapOut>
+void list_loop_shares(solver::ReinitRecord& rec, const topology::Graph& graph,
+                      const DevicePool& pool, const std::vector<Real>& q_in, const Mask& m,
+                      CapOut&& cap_out) {
     if (rec.kind != "capacitor_loop" || rec.charges.size() != rec.devices.size()) return;
     rec.energy_devices.clear();
     rec.energies.clear();
+    using SK = DevicePool::StoredKind;
+    const auto resistor = [&](Index b) { return pool.is_registered(b) && pool.kind_of(b) == SK::Resistor; };
+    std::vector<Real> q = q_in;
+    bool closed = true;
+    // a device's resistance to the transfer: NaN when its share has no closed form (a forward
+    // drop, a Newton law); an inductor in series carries the loop's current and dissipates
+    // nothing (1 nH in the loop left all 0.25 J with the switch: dsed S 0.192 J)
+    const auto r_of = [&](Index b) -> Real {
+        if (resistor(b)) return Real{1} / pool.resistor_params(b).G;
+        if (!pool.is_registered(b)) return std::numeric_limits<Real>::quiet_NaN();
+        const auto kd = pool.kind_of(b);
+        const bool diode = kd == SK::Diode;
+        const bool drop = diode && pool.diode_params(b).V_f != Real{0};
+        if (kd == SK::Inductor) return Real{0};
+        if (pool.is_branch_form(b) && !drop) return pool.branch_R_on(b);
+        if (kd == SK::Switch) return Real{1} / pool.switch_g_on(b);
+        if (diode && !drop) return Real{1} / pool.diode_params(b).g_on;
+        return std::numeric_limits<Real>::quiet_NaN();
+    };
+    const auto imp = loop_impulsive(graph, pool, m);
+    const auto chain = [&](Index b) {
+        return resistor(b) || imp[static_cast<Size>(b)] != 0 ||
+               (pool.is_registered(b) && pool.kind_of(b) == SK::Inductor);
+    };
+    // conducting resistive elements between the same two nodes act as one: KCL alone leaves
+    // their charges undecided (a cycle), and all of dW stayed with the cause (two resistors
+    // in parallel: S 0.250 J for dsed's 0.203 J). rep[b]: the group's first branch; the
+    // group shares as 1 / sum(G), its members by their conductance.
+    const Index nbr = graph.num_branches();
+    std::vector<Index> rep(static_cast<Size>(nbr));
+    std::iota(rep.begin(), rep.end(), Index{0});
+    std::vector<Real> gsum(static_cast<Size>(nbr), Real{0});
+    for (Index b = 0; b < nbr; ++b) {
+        const auto& bb = graph.branch(b);
+        const Real rb = r_of(b);
+        if (rep[static_cast<Size>(b)] != b || bb.from == bb.to || !chain(b) || !(rb > Real{0}) ||
+            !std::isfinite(rb) || pool.is_voltage_source(b))
+            continue;
+        for (Index c = b + 1; c < nbr; ++c) {
+            const auto& cb = graph.branch(c);
+            const Real rc = r_of(c);
+            const bool same = (cb.from == bb.from && cb.to == bb.to) || (cb.from == bb.to && cb.to == bb.from);
+            if (!same || !chain(c) || !(rc > Real{0}) || !std::isfinite(rc) || pool.is_voltage_source(c)) continue;
+            if (gsum[static_cast<Size>(b)] == Real{0}) gsum[static_cast<Size>(b)] = Real{1} / rb;
+            gsum[static_cast<Size>(b)] += Real{1} / rc;
+            rep[static_cast<Size>(c)] = b;
+            q[static_cast<Size>(c)] = Real{0};
+        }
+        if (gsum[static_cast<Size>(b)] != Real{0}) q[static_cast<Size>(b)] = Real{0};   // found by the walk
+    }
+    {   // the series chain through two-branch nodes (no capacitor there: it would be a third)
+        const Index nn = graph.num_nodes();
+        std::vector<std::vector<Index>> at(static_cast<Size>(nn));
+        for (Index b = 0; b < graph.num_branches(); ++b) {
+            const auto& br = graph.branch(b);
+            if (br.from == br.to || rep[static_cast<Size>(b)] != b) continue;
+            for (const Index n : {br.from, br.to})
+                if (stamping::node_is_active(n) && n < nn) at[static_cast<Size>(n)].push_back(b);
+        }
+        std::vector<Real> co(static_cast<Size>(nn), Real{0});   // the capacitors' jump out of each node
+        Real qref = 0;
+        for (Index n = 0; n < nn; ++n) {
+            if (!stamping::node_is_active(n)) continue;
+            co[static_cast<Size>(n)] = cap_out(n);
+            qref = std::max(qref, std::abs(co[static_cast<Size>(n)]));
+        }
+        // true: a branch at n that can carry a charge other than `skip` (kInvalidIndex: any
+        // with a nonzero one; else any at all that is not a capacitor / inductor / open)
+        const auto carried = [&](Index n, Index skip) {
+            for (const Index b : at[static_cast<Size>(n)]) {
+                if (b == skip) continue;
+                if (skip == kInvalidIndex ? q[static_cast<Size>(b)] != Real{0} : chain(b)) return true;
+            }
+            return false;
+        };
+        for (bool changed = true; changed;) {
+            changed = false;
+            for (Index n = 0; n < nn; ++n) {   // a capacitor's return leg: its one resistor
+                const Real s = co[static_cast<Size>(n)];
+                if (!(std::abs(s) > Real{0.05} * qref)) continue;
+                Index r = kInvalidIndex;
+                for (const Index b : at[static_cast<Size>(n)])
+                    if (resistor(b)) r = r == kInvalidIndex ? b : graph.num_branches();
+                if (r == kInvalidIndex || r == graph.num_branches() ||
+                    q[static_cast<Size>(r)] != Real{0} || carried(n, r))
+                    continue;
+                q[static_cast<Size>(r)] = graph.branch(r).from == n ? -s : s;
+                changed = true;
+            }
+            for (Index n = 0; n < nn; ++n) {
+                const auto& a = at[static_cast<Size>(n)];
+                if (a.size() != 2 || !chain(a[0]) || !chain(a[1])) continue;
+                for (int s = 0; s < 2; ++s) {
+                    const Index b1 = a[static_cast<Size>(s)], b2 = a[static_cast<Size>(1 - s)];
+                    const Real c1 = q[static_cast<Size>(b1)];
+                    if (!std::isfinite(c1) || c1 == Real{0} || q[static_cast<Size>(b2)] != Real{0}) continue;
+                    const Real out = graph.branch(b1).from == n ? c1 : -c1;   // b1's charge out of n
+                    q[static_cast<Size>(b2)] = graph.branch(b2).from == n ? -out : out;
+                    changed = true;
+                }
+            }
+        }
+        // the path must close: at a node without a capacitor the charges in and out balance
+        // (a device past a branch point the pass cannot reach left S and Rx sharing all dW,
+        // D nothing: S 0.1653 J for dsed's 0.157); open: named, not booked
+        for (Index n = 0; n < nn && closed; ++n) {
+            Real sum = 0, mag = 0;
+            bool cap = false;
+            for (const Index b : at[static_cast<Size>(n)]) {
+                if (pool.is_registered(b)) {
+                    const auto kd = pool.kind_of(b);
+                    cap = cap || kd == SK::Capacitor || kd == SK::NonlinearCapacitor;
+                }
+                const Real c = q[static_cast<Size>(b)];
+                if (!std::isfinite(c) || c == Real{0}) continue;
+                sum += graph.branch(b).from == n ? c : -c;
+                mag = std::max(mag, std::abs(c));
+            }
+            closed = cap || !(std::abs(sum) > Real{0.05} * mag);
+            // a capacitor terminal whose jump nothing named carries: the path is not found
+            if (cap && std::abs(co[static_cast<Size>(n)]) > Real{0.05} * qref && !carried(n, kInvalidIndex))
+                closed = false;
+        }
+    }
     std::vector<Index> bs;
     std::vector<Real> rs;
-    bool ok = true;
+    bool ok = closed;
     Real q0 = 0, rsum = 0;
     for (Index b = 0; b < graph.num_branches(); ++b) {
         const Real c = q[static_cast<Size>(b)];
         if (c == Real{0} || pool.is_voltage_source(b)) continue;   // NaN: listed, undecided
-        Real r = std::numeric_limits<Real>::quiet_NaN();
-        if (std::isfinite(c) && pool.is_registered(b)) {
-            const auto kd = pool.kind_of(b);
-            const bool diode = kd == DevicePool::StoredKind::Diode;
-            const bool drop = diode && pool.diode_params(b).V_f != Real{0};
-            if (pool.is_branch_form(b) && !drop) r = pool.branch_R_on(b);
-            else if (kd == DevicePool::StoredKind::Switch) r = Real{1} / pool.switch_g_on(b);
-            else if (diode && !drop) r = Real{1} / pool.diode_params(b).g_on;
-        }
+        const Real r = !std::isfinite(c) ? std::numeric_limits<Real>::quiet_NaN()
+                     : gsum[static_cast<Size>(b)] != Real{0} ? Real{1} / gsum[static_cast<Size>(b)] : r_of(b);
         if (q0 == Real{0}) q0 = std::abs(c);
         // parallel paths are a cycle (NaN); a branch point splits the charge. shortcut: 5 %
         // admits the step's slow motion at the two ends (0.5 % on the bank at dt 10 µs: Rc
@@ -204,14 +391,76 @@ inline void list_loop_shares(solver::ReinitRecord& rec, const topology::Graph& g
         rsum += r;
     }
     ok = ok && rsum > Real{0} && std::isfinite(rsum);
-    for (Size k = 0; k < bs.size(); ++k) {
-        const std::string nm(graph.branch_name(bs[k]));
+    // A capacitor directly across a voltage source is charged by the source alone, in no
+    // time and through no device: that part of dW is the source's (dsed and trbdf2 record
+    // it on the source). It was booked to the switch closing beside it in the same record
+    // (10 V, 1 uF across the source and 1 uF behind the switch: S 1.0e-4 J for 5.0e-5 J).
+    // shortcut: only capacitors on the source's own two nodes, and only when no other
+    // capacitor shares those nodes (the node's jump is then theirs alone); a capacitor
+    // behind a second source in series is left to the devices as before.
+    Real dw_src = 0;
+    std::string src;
+    using SKc = DevicePool::StoredKind;
+    const auto cap = [&](Index c) { return pool.is_registered(c) && pool.kind_of(c) == SKc::Capacitor; };
+    for (Index b = 0; b < graph.num_branches(); ++b) {
+        const auto& sb = graph.branch(b);
+        if (!pool.is_voltage_source(b) || sb.from == sb.to) continue;
+        Real ctot = 0;
+        bool only = true;
+        for (Index c = 0; c < graph.num_branches() && only; ++c) {
+            const auto& cb = graph.branch(c);
+            const bool pc = pool.is_registered(c) &&
+                            (pool.kind_of(c) == SKc::Capacitor || pool.kind_of(c) == SKc::NonlinearCapacitor);
+            if (!pc || cb.from == cb.to) continue;
+            const bool across = (cb.from == sb.from && cb.to == sb.to) || (cb.from == sb.to && cb.to == sb.from);
+            const bool touches = cb.from == sb.from || cb.to == sb.from || cb.from == sb.to || cb.to == sb.to;
+            const bool at_active = (stamping::node_is_active(sb.from) && (cb.from == sb.from || cb.to == sb.from)) ||
+                                   (stamping::node_is_active(sb.to) && (cb.from == sb.to || cb.to == sb.to));
+            if (across && cap(c)) ctot += pool.capacitor_params(c).C;
+            else if (touches && at_active) only = false;
+        }
+        if (!only || !(ctot > Real{0})) continue;
+        const Real qs = stamping::node_is_active(sb.from) ? cap_out(sb.from) : cap_out(sb.to);
+        if (!std::isfinite(qs) || qs == Real{0}) continue;
+        dw_src += Real{0.5} * qs * qs / ctot;
+        if (src.empty()) src = std::string(graph.branch_name(b));
+    }
+    dw_src = std::min(dw_src, rec.dW);
+    // one device alone on a closed path takes all of it, whatever its law (an ideal R_on = 0
+    // switch, a diode with a drop): `energies` empty then always means "several devices, the
+    // split not derived", which the loss summary tells (it books dW to the cause)
+    const bool lone = !ok && closed && bs.size() == 1;
+    // (the source's part is taken off only where the rest is split: an unsplit loop keeps the
+    // whole conserved dW with the cause, told by the summary's warning)
+    const Real dw_dev = ok || lone ? rec.dW - dw_src : rec.dW;
+    const auto put = [&](Index b, Real charge, Real energy) {
+        const std::string nm(graph.branch_name(b));
         if (std::find(rec.devices.begin(), rec.devices.end(), nm) == rec.devices.end()) {
             rec.devices.push_back(nm);
-            rec.charges.push_back(q[static_cast<Size>(bs[k])]);
+            rec.charges.push_back(charge);
         }
         rec.energy_devices.push_back(nm);
-        if (ok) rec.energies.push_back(rec.dW * rs[k] / rsum);
+        if (ok || lone) rec.energies.push_back(energy);
+    };
+    for (Size k = 0; k < bs.size(); ++k) {
+        const Index b = bs[k];
+        const Real qb = q[static_cast<Size>(b)];
+        const Real e = lone ? dw_dev : ok ? dw_dev * rs[k] / rsum : Real{0};
+        const Real g = gsum[static_cast<Size>(b)];
+        // a split loop does not name its inductor: it dissipates nothing (a 0 J booking to a
+        // device without a loss row would be reported as lost)
+        if ((ok || lone) && pool.is_registered(b) && pool.kind_of(b) == SK::Inductor) continue;
+        if (g == Real{0}) { put(b, qb, e); continue; }
+        for (Index c = b; c < nbr; ++c) {   // a parallel group: by conductance
+            if (rep[static_cast<Size>(c)] != b) continue;
+            const Real w = Real{1} / (r_of(c) * g);
+            const bool same = graph.branch(c).from == graph.branch(b).from;
+            put(c, (same ? qb : -qb) * w, e * w);
+        }
+    }
+    if ((ok || lone) && dw_src > Real{1e-6} * rec.dW && dw_src > Real{0}) {
+        rec.energy_devices.push_back(src);
+        rec.energies.push_back(dw_src);
     }
 }
 
@@ -599,7 +848,7 @@ private:
     void charges_(solver::ReinitRecord& rec, const std::vector<Index>& els,
                   const std::vector<Index>& st, const std::vector<Real>& dq,
                   const topology::SwitchStateMask& m, bool shares) const {
-        const auto q = loop_charges(graph_, pool_, m, [&](Index n) {
+        const auto cap_out = [&](Index n) {
             Real s = 0;
             for (Size j = 0; j < st.size(); ++j) {
                 const auto& br = graph_.branch(st[j]);
@@ -607,10 +856,11 @@ private:
                 if (br.to == n) s -= dq[j];
             }
             return s;
-        });
+        };
+        const auto q = loop_charges(graph_, pool_, m, cap_out);
         for (const Index el : els) rec.charges.push_back(q[static_cast<Size>(el)]);
         list_source_charges(&rec, &rec + 1, graph_, pool_, q);
-        if (shares) list_loop_shares(rec, graph_, pool_, q);
+        if (shares) list_loop_shares(rec, graph_, pool_, q, m, cap_out);
     }
 
     /// The element of `d` whose bit changed since the last committed mode,

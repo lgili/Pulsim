@@ -184,6 +184,7 @@ class PythonBlock:
 
         def call(*values):
             return fn(**dict(zip(names, values)))
+        call.__qualname__ = getattr(fn, "__qualname__", None) or repr(fn)   # named in errors
         return call
 
 
@@ -712,6 +713,12 @@ class MixedDomainBlockChain:
                 block._add_to(cxx_chain, [ref(n) for n in inputs],
                               _outs(output))
             elif cls_name == "PwmGenerator":
+                # (a negative or non-finite frequency held the output at 0 without a word;
+                # exactly 0 is the block's "no carrier": 0 out, as the Python class)
+                if not 0 <= block.frequency < float("inf"):   # (NaN fails both)
+                    raise ControlGraphBuildError(
+                        f"block '{spec.name}': PwmGenerator frequency={block.frequency!r} Hz; it "
+                        f"must be a finite number >= 0 (0 holds the output at 0)")
                 # Python-exact: the kernel PwmGenerator reads phase as a
                 # fraction of the period, the class as seconds.
                 add_ported("pwm", dict(frequency=block.frequency,
@@ -1021,7 +1028,11 @@ class MixedDomainBlockChain:
 
     def get(self, channel: str, default: float = 0.0):
         """Read the latest value on a channel (``default`` before the
-        graph is compiled). Useful for debugging."""
+        graph is compiled). From a step observer, after the run or at top
+        level it is monitoring: it never refuses and may hand out a
+        non-finite value. Called while a Python switch function runs it
+        decides a gate: the channel counts as used from then on and a
+        non-finite value raises :class:`NonFiniteControlError`."""
         if self._cxx_chain is not None:
             return self._cxx_chain.get_channel(channel)
         return default

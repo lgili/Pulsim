@@ -381,6 +381,10 @@ def steady_state_stats(
     _check_finite(yw, "steady_state_stats")
     lo, hi = float(np.min(yw)), float(np.max(yw))
     mean, rms = time_average(tw, yw), time_rms(tw, yw)
+    # the two-limit view is done with: released before the result's own readers build
+    # theirs (a restart step's sub-steps are rows of both: a 50k-step run with 1.28 M
+    # of them held 332 MB here under the readers' 770 MB)
+    del result, t, y, tw, yw
     if isinstance(what, str) and _is_result(base, what):
         # the integrals as the engine took each step (res.avg / res.rms): the
         # restart rule's quadrature starts, a pwl flip step's midpoint jump,
