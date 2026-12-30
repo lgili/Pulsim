@@ -1996,6 +1996,7 @@ public:
             }
             e.solver = sparse::make_default_solver(
                 pool_.state_size(graph_), sparse::Backend::Auto);
+            e.solver->set_pivot_nominal(pivot_nominal_);
             const sparse::Matrix& J = e.J;
             if (!analyze_shared_(*e.solver, J, dt > Real{0})) {
                 throw SingularError(std::format(
@@ -2253,6 +2254,7 @@ public:
             // The caller may override via set_rank1_backend(...).
             rank1_solver_ = sparse::make_default_solver(
                 pool_.state_size(graph_), rank1_backend_hint_);
+            rank1_solver_->set_pivot_nominal(pivot_nominal_);
             if (!analyze_shared_(*rank1_solver_, J, dt_ > Real{0})) {
                 throw SingularError(std::format(
                     "PwlStateSpaceCache::solve_rank1: initial analyze "
@@ -2398,6 +2400,16 @@ public:
     /// Set before the first factorisation.
     void share_symbolic(std::shared_ptr<SymbolicPlan> plan) noexcept {
         plan_ = std::move(plan);
+    }
+
+    /// add-variable-nominal-and-units 4.1: the declared nominals of the rows (rho) and the
+    /// unknowns (nu) for the factors' singular-pivot test (sparse::PivotNominal). Set before
+    /// the first factorisation (a factor built earlier keeps the absolute test); empty spans
+    /// clear it.
+    void set_pivot_nominal(std::span<const Real> rho, std::span<const Real> nu) {
+        if (rho.empty() || rho.size() != nu.size()) { pivot_nominal_.reset(); return; }
+        pivot_nominal_ = std::make_shared<const sparse::PivotNominal>(sparse::PivotNominal{
+            std::vector<Real>(rho.begin(), rho.end()), std::vector<Real>(nu.begin(), nu.end())});
     }
 
     /// Snapshot the rank-1 telemetry counters. Read-only from outside;
@@ -2743,6 +2755,7 @@ private:
         // paper-comparison purposes.
         auto solver = sparse::make_default_solver(
             pool_.state_size(graph_), sparse::Backend::Auto);
+        solver->set_pivot_nominal(pivot_nominal_);
         if (!analyze_shared_(*solver, J, dt > Real{0})) {
             return std::unexpected(make_cache_error_(
                 CacheError::Kind::StructurallySingular, mask, dt, J,
@@ -3230,6 +3243,7 @@ private:
     mutable Vector                     rank1_b_constant_;
     mutable bool                       rank1_initialized_ = false;
     mutable sparse::Backend            rank1_backend_hint_ = sparse::Backend::Auto;
+    std::shared_ptr<const sparse::PivotNominal> pivot_nominal_;   // set_pivot_nominal
 
     // Layer 4 V8 telemetry. Atomic so a background thread can sample
     // mid-simulation without locking; const-correct for use inside

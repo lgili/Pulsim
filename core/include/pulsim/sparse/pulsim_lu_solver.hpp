@@ -112,6 +112,10 @@ public:
     PulsimSparseLuSolverT() noexcept = default;
     ~PulsimSparseLuSolverT() override = default;
 
+    void set_pivot_nominal(std::shared_ptr<const PivotNominal> p) noexcept override {
+        pivot_nominal_ = std::move(p);
+    }
+
     PulsimSparseLuSolverT(const PulsimSparseLuSolverT&) = delete;
     PulsimSparseLuSolverT& operator=(const PulsimSparseLuSolverT&) = delete;
     PulsimSparseLuSolverT(PulsimSparseLuSolverT&&) = delete;
@@ -565,7 +569,7 @@ private:
             // Diagonal preference on exact ties handled above; plain
             // largest-magnitude otherwise (matches the historical
             // pivoting criterion).
-            if (ipiv < 0 || max_abs < PIVOT_TOL) {
+            if (ipiv < 0 || (max_abs < PIVOT_TOL && !pivot_ok_nominal_(max_abs, ipiv, orig_col))) {
                 numeric_singular_ = true;
                 // v2.0 Phase 1 (audit finding
                 // `singular-errors-dont-name-the-node`): remember
@@ -1606,6 +1610,17 @@ private:
     bool analyzed_         = false;
     bool factorized_       = false;
     bool numeric_singular_ = false;
+    // add-variable-nominal-and-units 4.1: see PivotNominal. Read only where the absolute
+    // test has already failed, so the undeclared path and every healthy pivot pay nothing.
+    std::shared_ptr<const PivotNominal> pivot_nominal_;
+    [[nodiscard]] bool pivot_ok_nominal_(Real a, Index row, Index col) const noexcept {
+        if (!pivot_nominal_) return false;
+        const auto& p = *pivot_nominal_;
+        const auto r = static_cast<std::size_t>(row), c = static_cast<std::size_t>(col);
+        if (r >= p.rho.size() || c >= p.nu.size()) return false;
+        const Real s = p.rho[r] / p.nu[c];
+        return s < Real{1} && a >= Real{1e-14} * s;
+    }
     LuOrdering ordering_   = LuOrdering::Colamd;
 };
 

@@ -10457,19 +10457,7 @@ inline SimulationResult run_transient(
             }
         }
         if (worst == kInvalidIndex) return;
-        const auto info = pwl::describe_row(graph, pool, worst);
-        std::string who = info.kind == pwl::RowKind::NodeVoltage
-            ? std::format("v({})", graph.node(worst).name)
-            : info.kind == pwl::RowKind::SourceCurrent || info.kind == pwl::RowKind::InductorCurrent
-                ? std::format("i({})", std::string{graph.branch_name(info.index)})
-                : info.label;
-        if (info.kind == pwl::RowKind::OutOfRange) {   // a branch-form switch's current
-            for (Index b = 0; b < graph.num_branches(); ++b) {
-                if (pool.branch_var_id_for_switch(b, graph) != worst) continue;
-                who = std::format("i({})", std::string{graph.branch_name(b)});
-                break;
-            }
-        }
+        const std::string who = pwl::unknown_probe_name(graph, pool, worst);
         const auto uw = static_cast<std::size_t>(worst);
         const std::string u = opts.nominal.unit.size() == state_size && !opts.nominal.unit[uw].empty()
             ? std::format(" {}", opts.nominal.unit[uw]) : std::string{};

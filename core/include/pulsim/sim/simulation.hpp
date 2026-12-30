@@ -385,6 +385,9 @@ public:
         if (!cache_) {
             cache_.emplace(builder_->graph(), builder_->pool());
             cache_->share_symbolic(circuit_.symbolic_plan());
+            if (circuit_.has_nominals()) {   // 4.1: the singular-pivot test on the scaled matrix
+                cache_->set_pivot_nominal(circuit_.row_nominal(), circuit_.nominal());
+            }
             // trbdf2 solves at its own step; the lazy build needs only a
             // positive dt to mark the cache dynamic (simulate()'s rule).
             const Real h_max = opts_.dt.value_or(Real{0});

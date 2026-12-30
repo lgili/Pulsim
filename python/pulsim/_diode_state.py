@@ -62,6 +62,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 import numpy as np
 
 from . import _result_views as _views
+from . import _scale
 from ._probes import law_current
 
 
@@ -716,6 +717,14 @@ def _build(builder, result, states, times) -> Dict[int, DiodeStateTrace]:
                     off_fwd &= ~exempt
                     on_rev &= ~exempt
                     viol = off_fwd | on_rev
+                if viol.any():
+                    # declared nominals (7.1): the 1 mV bands are 1e-3 of the diode's nominal
+                    # (a 10 MV rectifier's landing sat 1.7 mV past its 70 kV threshold)
+                    nu = _scale.node_nominal(builder, int(f), int(to))
+                    if nu > 1.0:
+                        off_fwd &= (v - V_on_eff > 1e-3 * nu) & (v > 1e-3 * nu)
+                        on_rev &= v - V_f_eff < -1e-3 * nu
+                        viol = off_fwd | on_rev
             if viol.any():
                 tr.n_rule_violations = int(viol.sum())
                 dv = np.where(closed, V_f_eff - v, v - V_on_eff)

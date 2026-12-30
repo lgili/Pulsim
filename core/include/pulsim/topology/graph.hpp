@@ -22,6 +22,7 @@
 
 #include "pulsim/numeric/types.hpp"
 
+#include <algorithm>
 #include <cstdint>
 #include <span>
 #include <string>
@@ -108,15 +109,21 @@ public:
         g.node_to_branches_ = node_to_branches_;
         g.graph_id_ = id();
         g.graph_id_cached_ = true;
-        g.nominals_declared_ = nominals_declared_;
+        g.nominal_names_ = nominal_names_;
         return g;
     }
 
     /// add-variable-nominal-and-units: its builder holds declared nominals
     /// (`CircuitBuilder::set_nominal`). The raw kernel entries take a graph and no
-    /// circuit, so they cannot read the values: they warn on this instead.
-    void note_nominals_declared() noexcept { nominals_declared_ = true; }
-    [[nodiscard]] bool nominals_declared() const noexcept { return nominals_declared_; }
+    /// circuit, so they cannot read the values: they warn on this instead, naming the
+    /// unknowns (`v(node)` / `i(device)`, in declaration order).
+    void note_nominal_declared(std::string name) {
+        if (std::ranges::find(nominal_names_, name) == nominal_names_.end()) {
+            nominal_names_.push_back(std::move(name));
+        }
+    }
+    [[nodiscard]] bool nominals_declared() const noexcept { return !nominal_names_.empty(); }
+    [[nodiscard]] const std::vector<std::string>& nominal_names() const noexcept { return nominal_names_; }
 
     // ---- Build phase --------------------------------------------------------
 
@@ -267,7 +274,7 @@ private:
     std::vector<std::vector<Index>> node_to_branches_{};
     mutable std::uint64_t graph_id_ = 0;
     mutable bool graph_id_cached_ = false;
-    bool nominals_declared_ = false;
+    std::vector<std::string> nominal_names_{};   // set_nominal targets (the raw entries' warning)
 };
 
 // Layer-1 contract: Graph is move-only.

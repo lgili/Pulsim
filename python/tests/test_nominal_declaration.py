@@ -142,12 +142,17 @@ def test_tables_empty_undeclared_and_the_rho_rule():
     assert len(nu) == len(rho) == len(names)
     col = {n: i for i, n in enumerate(names)}
     assert nu[col["V(out)"]] == 400.0 and nu[col["V(a)"]] == 50.0 and nu[col["I(L1)"]] == 20.0
-    assert nu[col["V(in)"]] == nu[col["Is(V)"]] == 1.0
+    assert nu[col["Is(V)"]] == 1.0
+    assert nu[col["V(in)"]] == 400.0      # derived: the largest declared in its network
+    assert b.nominal_of("in") is None     # ... and not a declaration
     assert rho[col["V(a)"]] == 7.0        # through= overrides
     assert rho[col["V(out)"]] == 20.0     # the declared current incident on it
-    assert rho[col["V(in)"]] == 1.0       # nu_v x 1 S
+    assert rho[col["V(in)"]] == 20.0      # derived: the network's declared current
     assert rho[col["I(L1)"]] == 400.0     # a branch row: the larger pin nu_v
-    assert rho[col["Is(V)"]] == 1.0
+    assert rho[col["Is(V)"]] == 400.0     # ... the derived one included
+    one = _rl()
+    one.set_nominal("out", 400.0)         # no current declared anywhere: nu_v x 1 S
+    assert one.build().nominal_tables()[1][col["V(in)"]] == 400.0
 
 
 def test_device_nominals_follow_the_name_through_coupling_winding_and_core():

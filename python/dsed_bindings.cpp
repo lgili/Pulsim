@@ -2177,6 +2177,14 @@ void init_module(py::module_& m) {
                     // auto-detected sine/PWM/pulse path.
                     cpp_b_extra = pulsim_bindings_common::py_b_extra(b_extra_fn);
                 }
+                // add-variable-nominal-and-units 4.1 / 4.3: declared nominals reach the
+                // cache's singular-pivot test (the port problem and the reductions factor
+                // through it; a 10 uA bridge was refused as a "floating island" on a pivot
+                // of 1e-15 S). The lowered circuit derives the undeclared nodes' values.
+                if (!builder.nominals().empty()) {
+                    const auto c = pulsim::ir::Circuit::from_builder(builder);
+                    cache.set_pivot_nominal(c.row_nominal(), c.nominal());
+                }
                 return std::make_unique<NativeAdapter>(
                     builder.graph(), builder.pool(), cache,
                     std::move(cpp_b_extra), loss_port);

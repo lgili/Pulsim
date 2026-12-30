@@ -914,7 +914,7 @@ private:
             v.word(0x6e6f6d696e616cULL);  // "nominal", then the count
             v.word(sorted.size());
             for (const auto& x : sorted) { v.str(x.name); v.word(x.node); v.real(x.value); v.real(x.through); }
-            auto tabs = dd.lowered.nominal_tables();
+            auto tabs = dd.lowered.nominal_tables(doms.unit);
             d->nominal = std::move(tabs.nu);
             d->row_nominal = std::move(tabs.rho);
             nominal_kinds_(g, pool, doms, *d);

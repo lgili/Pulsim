@@ -314,4 +314,21 @@ struct SingularDiagnosis {
     return out;
 }
 
+/// Unknown `k` spelled as a probe: `v(node)`, `i(device)` (a source's, an inductor's or a
+/// branch-form switch's current), else describe_row's label.
+[[nodiscard]] inline std::string unknown_probe_name(const topology::Graph& graph,
+                                                    const DevicePool& pool, Index k) {
+    const auto info = describe_row(graph, pool, k);
+    if (info.kind == RowKind::NodeVoltage) return std::format("v({})", graph.node(k).name);
+    if (info.kind == RowKind::SourceCurrent || info.kind == RowKind::InductorCurrent) {
+        return std::format("i({})", std::string{graph.branch_name(info.index)});
+    }
+    for (Index b = 0; b < graph.num_branches(); ++b) {
+        if (pool.branch_var_id_for_switch(b, graph) == k) {
+            return std::format("i({})", std::string{graph.branch_name(b)});
+        }
+    }
+    return info.label;
+}
+
 }  // namespace pulsim::pwl

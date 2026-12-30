@@ -95,6 +95,7 @@
 #include "pulsim/topology/graph.hpp"
 #include "pulsim/topology/switch_state.hpp"
 #include "pulsim/yaml/loader.hpp"
+#include "nominal_warning.hpp"
 #include "switch_fn_adapter.hpp"
 
 namespace py = pybind11;
@@ -150,10 +151,13 @@ inline void warn_removed_in_4_0(const char* msg) {
 // nominals declared on its builder (set_nominal) do not reach the run. Said, not dropped.
 inline void warn_nominals_unread(const pulsim::topology::Graph& graph, const char* who) {
     if (!graph.nominals_declared()) return;
-    const std::string msg = std::string{who} + ": this circuit declares nominal values "
-        "(set_nominal), which this raw kernel entry does not read: the run uses the absolute "
-        "tolerances. simulate() and Simulation read them.";
-    if (PyErr_WarnEx(PyExc_UserWarning, msg.c_str(), 1) != 0) throw py::error_already_set();
+    const auto& names = graph.nominal_names();
+    std::string list;
+    for (std::size_t i = 0; i < names.size() && i < 8; ++i) list += (i ? ", " : "") + names[i];
+    if (names.size() > 8) list += ", ... (" + std::to_string(names.size()) + " in all)";
+    pulsim_py::warn_nominal(std::string{who} + ": this circuit declares nominal values "
+        "(set_nominal: " + list + "), which this raw kernel entry does not read: the run uses "
+        "the absolute tolerances. simulate() and Simulation read them.");
 }
 
 void init_module(py::module_& m) {

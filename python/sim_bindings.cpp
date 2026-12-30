@@ -16,6 +16,7 @@
 #include "pulsim/record/loop_feed.hpp"
 #include "pulsim/sim/simulation.hpp"
 #include "pulsim/xdev/output_trace.hpp"
+#include "nominal_warning.hpp"
 #include "switch_fn_adapter.hpp"
 
 #include <cmath>
@@ -107,13 +108,11 @@ py::dict trbdf2_dict(const solver::TrBdf2Options& o) {
     return d;
 }
 
-// add-variable-nominal-and-units 5.2: a declared nominal the pwl step test's cap overrode at
-// every solve (SimulationResult::newton.nominal_cap_note) is said once, with the GIL held.
+// add-variable-nominal-and-units 5.2 / 3.1: a declared nominal the run's cap overrode (the
+// pwl step test's, the variable-step tolerance floor's; SimulationResult::newton
+// .nominal_cap_note) is said once, as a pulsim.NominalWarning, with the GIL held.
 solver::SimulationResult warn_nominal_cap(solver::SimulationResult r) {
-    if (!r.newton.nominal_cap_note.empty()
-        && PyErr_WarnEx(PyExc_UserWarning, r.newton.nominal_cap_note.c_str(), 1) != 0) {
-        throw py::error_already_set();
-    }
+    if (!r.newton.nominal_cap_note.empty()) pulsim_py::warn_nominal(r.newton.nominal_cap_note);
     return r;
 }
 
