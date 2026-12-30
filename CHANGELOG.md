@@ -6,6 +6,53 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed (wave 64a-10): the loss summary's currents and mode-change steps of Newton devices; inrush sub-stepping on by default
+
+- `device_loss_summary` of a Shockley diode (and a level-1 MOSFET / IGBT) on a `pwl`
+  restart step: its `i_avg` / `i_rms` integrated the current's line from the plain step
+  start, while the power (round 64a-9) and `res.avg` / the in-loop `Recorder` start it at
+  the stage value c·i(X1) + (1 − c)·i(X2). `ll13_active_clamp_forward` D_free over
+  [0, 6 µs] at its `dt`: `i_avg` 0.0142974 -> 0.0162009 A, `i_rms` 0.102733 -> 0.122334 A
+  (= `res.avg` / `res.rms`; `pwl` `dt`/10 0.0160246 / 0.122337 A, `trbdf2` rtol 1e-9
+  0.0160193 / 0.122336 A). `i_peak` keeps the state values.
+- `device_loss_summary` of the same devices on an ORDINARY step in which the device changes
+  mode (a Shockley diode turning off inside the step): the product of its v and i lines
+  takes the opposite sign in between and booked a negative energy; `res.avg` keeps the line
+  of p there (`_product_pass`'s rule) and the summary now does too. A Shockley rectifier
+  (20 V 1 kHz, 0.5 Ω, 100 µF ‖ 50 Ω) at `dt` 50 µs: `P_avg` 0.641917 -> 0.647122 W
+  (= `res.avg`; `dt`/10 0.652087 W, `trbdf2` rtol 1e-9 0.652147 W). On 14 diode / MOSFET /
+  IGBT circuits the summary and `res.avg` now agree within 1e-9 on `i_avg`, `i_rms`,
+  `P_avg`. Not changed: at a very coarse step the in-loop `Recorder` still reads `p()` as
+  the line of its samples on every step (a documented O(h²) shortcut): the rectifier at
+  `dt` 50 µs reads 0.65186 W in the loop (+0.73 %); at the references' own `dt` the
+  three readers agree within 0.01 %.
+  Readings on the references that move (every one toward both witnesses, `pwl` `dt`/10 and
+  `trbdf2` rtol 1e-9; `dsed` cannot run these devices), `pwl`: `ll13` D_free `i_avg`
+  0.00171568 -> 0.00194411 (`dt`/10 0.00192295, `trbdf2` 0.00192231), `i_rms` 0.0355879
+  -> 0.0423777 (0.0423788 / 0.0423785); D_fwd `i_avg` 95.5496 -> 95.5483 (95.5478 /
+  95.5478), `i_rms` 102.727 -> 102.726 (102.726 / 102.726); `ll14` D_buck `i_avg` 0.346830
+  -> 0.346811 (0.346779 / 0.346779), `P_avg` 0.301597 -> 0.301802 (0.301783 / 0.301783);
+  `ll15` D_boost `P_avg` 8.95323 -> 8.96029 (8.95983 / 8.95983); `ll16` D_sec `P_avg`
+  2.08619 -> 2.08623 (2.08622 / 2.08621); `buck_igbt` Q1 `P_avg` 3.26412 -> 3.26416
+  (3.26420 / 3.26420); `E_total` of each moves with its `P_avg`. `trbdf2`: `ll13` D_free
+  `P_avg` 0.0020476627 -> 0.0020476797; `esdirk43`: 0.0020453684 -> 0.0020453747 (witness
+  `trbdf2` rtol 1e-9 0.0020614704: toward).
+- `engine='pwl'`: the inrush sub-step judge (round 64a-8) is ON by default;
+  `PULSIM_INRUSH_SUBSTEP=0` in the environment turns it off. Decided by three measured
+  conditions: no reference reading moves away from `dsed` (two move toward it:
+  `boost_pfc_open_loop` D2 / D3 `duty_conducting` 0.3484395 -> 0.3484399, `dsed`
+  0.3484832); on the 110 references whose solve it does not change, instructions per
+  `simulate()` (7 interleaved rounds, in-process counter) median +0.03 %, worst +1.02 %
+  (`long_run_drift_buck`), total +0.15 % (control copy median 0.09 %); the device × h/τ
+  inrush matrix (diode, MOSFET with body diode, IGBT, switch; h/τ 0.25 .. 8; edge on and
+  off the grid) is no worse in any cell: a diode's first-step energy +0.44 / +1.51 / +4.49
+  / +9.92 % -> +0.012 / +0.013 / +0.012 / +0.010 % at h/τ 0.25 / 0.5 / 1 / 2, a MOSFET
+  closing on the grid the same; the IGBT and the plain switch (no diode in the loop) are
+  unchanged (the judge does not see them: +4.5 / +9.9 / +12.9 % stay at h/τ 1 / 2 / 4).
+  The order test of the event split measures from T/200 now (the judge sub-steps the
+  sine / table current cases at T/50 and T/100 only, so a ratio of differences across
+  T/50..T/400 mixed two regimes: 1.09 with errors smaller at every N).
+
 ### Fixed (wave 64a-9): readings of Newton devices on restart steps, p(V) off the grid, product-reading memory
 
 - `engine='pwl'`, a static Newton device (Shockley diode, level-1 MOSFET / IGBT) on a restart

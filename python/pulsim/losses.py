@@ -2126,8 +2126,9 @@ def _newton_stage_steps(result, builder, bid: int, times, a: float, b: float,
     inside it (the device changed mode in the step: a Shockley diode turning off,
     0.83 V, 0.38 A -> -12.8 V, ~0 A) is its power's line too, ``_recorders._product_pass``'s
     rule: the product booked a negative energy (ll13 0.00491 W against 0.0137 W at dt/10;
-    a rectifier at dt 50 us -0.8 %). Steps cut by the window keep the product
-    (shortcut: a window bound inside such a step; upgrade if a window must end there)."""
+    a rectifier at dt 50 us -0.8 %). Steps cut by the window keep the product (shortcut: a
+    window bound inside such a step reads P_avg / i_avg up to ~1.5e-3 off res.avg, measured;
+    upgrade if a window must end there)."""
     from ._result_views import newton_stage_starts
     n = times.size
     got = newton_stage_starts(result, n, builder, bid)
