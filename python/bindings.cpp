@@ -4341,6 +4341,15 @@ void init_module(py::module_& m) {
                 d["states"] = states;
                 d["switch_states"] = sw;
                 d["held"] = held;
+                if (r.quadrature_stage_c.size() == static_cast<std::size_t>(m) &&
+                    r.quadrature_stage1.size() == static_cast<std::size_t>(m * w) && m > 0) {
+                    py::array_t<double> sc(m);
+                    py::array_t<double> s1(std::vector<py::ssize_t>{m, w});
+                    std::copy_n(r.quadrature_stage_c.data(), m, sc.mutable_data());
+                    std::copy_n(r.quadrature_stage1.data(), m * w, s1.mutable_data());
+                    d["stage_c"] = sc;   // NaN: a solved start
+                    d["stage1"] = s1;
+                }
                 return std::move(d);
             },
             "The restart rule's integration starts (what an in-loop "

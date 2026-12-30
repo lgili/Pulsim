@@ -26,6 +26,47 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - The island reproducer checked the bus only. It now checks the island's own summed current balance (1.1e-10 A, the readers' round-off), and three closed-form islands pin the value: a leak divider (2.5e-10 per unit), two islands (2.8e-10) and a diode bridge held by two leaks (3.2e-4 .. 3.7e-4 against 3.5e-4 undeclared). What pins an island's voltage is its leak balance, not a charge: its level moves 0.3 V per nanoampere over a 3e-9 S hold, so two runs whose inductor current reaches zero one step apart differ by 270 V at that sample while both obey the balance.
 
+### Fixed (wave 64a-9): readings of Newton devices on restart steps, p(V) off the grid, product-reading memory
+
+- `engine='pwl'`, a static Newton device (Shockley diode, level-1 MOSFET / IGBT) on a restart
+  step: a step's line starts at the restart rule's stage combination q = c·X1 + (1 − c)·X2,
+  and every reader evaluated the device's law AT q, a state the circuit was never in. The
+  engine's lines now carry c and X1 (`result.quadrature_starts['stage_c']` / `['stage1']`,
+  only in a run with such a device; the solve is untouched), and the in-loop `Recorder`,
+  `res.avg` / `res.integral` and `device_loss_summary` take c·r(X1) + (1 − c)·r(X2) there,
+  the step's own quadrature. `ll13_active_clamp_forward`, average `p(D_free)` over
+  [0, 6 µs] at its `dt`: in-loop window 4.51e6 W, `res.avg` 0.014454 W, summary 0.00491 W
+  -> all three 0.013800 W (`pwl` `dt`/10 0.013654 W: +1.1 %; `dt`/100 0.013651 W). A
+  Shockley diode charging 1 µF through 1 Ω: the readers agree on every `dt` and read the
+  run's own charge (`C·Δv`); `res.avg` read −100 / −68 / +29 / +9 % at `dt`/τ 10 / 5 / 2 / 1
+  (now +58.5 / +2.4 / +0.4 / +0.2 % of the `dt` 1e-8 energy: the coarse run's own
+  trajectory). The 4× bound stays for a start that is not a stage combination, with its
+  warning. `dt`/10 on `ll13`: `res.avg` 0.0136545 -> 0.0136542 W, the summary 0.013581 ->
+  0.013600 W (toward `dt`/100). Readings on the 114 `pwl` references: 8 move, all
+  `device_loss_summary` of Shockley diodes, every one toward its witness (`dsed` cannot run
+  a Shockley diode; witnesses `pwl` `dt`/10 and `trbdf2`): `ll13` D_free P_avg 0.000588747
+  -> 0.00165605 W (`dt`/10 0.00163201, `dt`/100 0.00163801), D_fwd 95.7325 -> 95.7312 W
+  (95.7307 at `dt`/10, `dt`/100 and `trbdf2`); `ll14` D_buck 0.301381 -> 0.301597 W
+  (`dt`/10 0.301769, `trbdf2` 0.301778); `ll15` D_boost 8.95320 -> 8.95323 W (`dt`/10
+  8.95969, `trbdf2` 8.95978); E_total of each moves with its P_avg.
+  Not covered (independent review, 2026-12-30): the stage values reach the POWER readings
+  only. `device_loss_summary` `i_avg` / `i_rms` of such a diode still integrate the plain
+  current line on a restart step (`ll13` D_free over [0, 6 µs]: summary `i_avg` 0.014297 A,
+  `res.avg` and the in-loop reader 0.016201 A, `dt`/10 0.016025 A: −11 %, as before). For a
+  level-1 MOSFET / IGBT only the in-loop `Recorder` changed (a half-bridge MOSFET 0.1794 ->
+  0.1644 W, `dt`/10 0.1639 W); `res.avg` still refuses them and their summary is unchanged.
+  At a very coarse step the three readers still differ by up to 1.5 % (was 5.7 %: a Shockley
+  rectifier at 20 steps per period).
+- `res.integral("p(V)")` of a source when a switch closes onto a capacitor between grid
+  points (10.3 µs on a 1 µs grid) was refused (`UnsupportedError`): the held factor v(in)
+  was looked for on a stored row at the instant. It is read from the first row after it:
+  within 1e-5 of `dsed` over close 10.0 / 10.3 / 10.5 / 10.9 µs × `dt` 0.5 / 1 / 2 µs,
+  grounded and floating source.
+- The exact product reading (`res.avg("p(X)")`) builds and feeds its rows a chunk at a
+  time (`_TablePass`), bit-equal to the one-pass fields: on a 400k-row buck peak memory
+  471 -> 350 MB and time 0.79 -> 0.41 s (before the exact reading: 152 MB, 0.16 s; the
+  rest is the general pass every reading takes, not reduced).
+
 ### Added (wave 64a-8, `engine='pwl'`, opt-in): an inrush on a coarse step is sub-stepped
 
 - With `PULSIM_INRUSH_SUBSTEP=1` in the environment, a restart step in which a diode

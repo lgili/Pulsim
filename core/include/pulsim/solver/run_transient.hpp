@@ -2211,6 +2211,8 @@ inline SimulationResult run_transient(
     if (loss_tracker) loss_tracker->keep_carry(restart_rule);
     // a Newton device's loss port: the lines carry its stage powers (StepLines::p_start)
     const bool lt_newton = loss_tracker && loss_tracker->has_newton();
+    // a static Newton law in the run: the lines keep each stage-combination start's c and X1
+    const bool q_stage = static_cast<bool>(nl_static);
     LossTracker* const lt = loss_tracker ? &*loss_tracker : nullptr;
     // add-realistic-passives D18: the Bergeron lines' committed past (none:
     // no object, nothing below reads or writes it).
@@ -7654,6 +7656,7 @@ inline SimulationResult run_transient(
                     lines.m_left[j] = stamped_mask;
                     lines.right_ok[j] = false;
                     if (lt_newton) [[unlikely]] lines.p_right_ok[j] = false;
+                    lines.qc_right[j] = std::numeric_limits<Real>::quiet_NaN();
                     lines.n = j + 1;
                     if (caps) {   // the sub-step that ended at a, committed
                         lines.c_left[j].resize(es.size());
@@ -7772,6 +7775,12 @@ inline SimulationResult run_transient(
                     lines.p_start_ok = !mixed;
                 }
             }
+            if (q_stage) [[unlikely]] {   // (StepLines::qc_*: a Newton law reads its stage values)
+                const bool comb = !mixed && !kink_moved;
+                (inner ? lines.qc_right[j] : lines.qc_start) =
+                    comb ? Real{2} * w1 : std::numeric_limits<Real>::quiet_NaN();
+                if (comb) (inner ? lines.q1_right[j] : lines.q1_start) = lines.x1;
+            }
             const auto& m_dst = mixed ? lines.m1 : stamped_mask;
             if (inner) {
                 lines.m_right[j] = m_dst;
@@ -7792,6 +7801,7 @@ inline SimulationResult run_transient(
                 lines.m_right[q] = stamped_mask;
                 lines.right_ok[q] = true;
                 if (lt_newton) [[unlikely]] lines.p_right_ok[q] = false;
+                lines.qc_right[q] = std::numeric_limits<Real>::quiet_NaN();
                 lines.held[q] = true;   // quadrature only: no inner event
                 lines.piece[q] = false;
                 lines.n = q + 1;
@@ -9781,7 +9791,13 @@ inline SimulationResult run_transient(
                 }
             }
             // the lines' starts, as feed_quadrature takes them (integrals only)
-            auto put_q = [&](Real tq, const Vector& v, const topology::SwitchStateMask* m, bool h) {
+            auto put_q = [&](Real tq, const Vector& v, const topology::SwitchStateMask* m, bool h,
+                             Real qc = std::numeric_limits<Real>::quiet_NaN(),
+                             const Vector* q1 = nullptr) {
+                if (q_stage) [[unlikely]] {   // (a solved start: NaN, its own state as X1)
+                    result.quadrature_stage_c.push_back(q1 != nullptr ? qc : std::numeric_limits<Real>::quiet_NaN());
+                    put_x(q1 != nullptr ? *q1 : v, result.quadrature_stage1);
+                }
                 result.quadrature_after.push_back(before);
                 result.quadrature_times.push_back(tq);
                 put_x(v, result.quadrature_states);
@@ -9799,10 +9815,11 @@ inline SimulationResult run_transient(
             // no quadrature start: the line starts at x_prev, the stored sample
             // (row 0's recorded bits are its re-decided mode; x_prev is the
             // start vector, in the given one)
+            const bool c0 = lines.start && !std::isnan(lines.qc_start);
             put_q(result.times[before], lines.start ? lines.x_start : x_prev,
                   lines.start ? &lines.m_start
                               : before == 0 && row0_redecided ? &given_mask : nullptr,
-                  false);
+                  false, lines.qc_start, c0 ? &lines.q1_start : nullptr);
             // a sub-step piece is a row (inner event above): not held for the readers,
             // unless a Newton law is in the run: the readers evaluate it AT a start, and a
             // piece's start is a stage combination (a Shockley freewheel diode read
@@ -9810,9 +9827,11 @@ inline SimulationResult run_transient(
             const bool piece_q = !nl_refresh_effective;
             for (Size j = 0; j < lines.n; ++j) {
                 const bool r = lines.right_ok[j];
+                const bool cj = r && !std::isnan(lines.qc_right[j]);
                 put_q(lines.t[j], r ? lines.right[j] : lines.left[j],
                       r ? &lines.m_right[j] : &lines.m_left[j],
-                      lines.held[j] && !(lines.piece[j] && piece_q));
+                      lines.held[j] && !(lines.piece[j] && piece_q), lines.qc_right[j],
+                      cj ? &lines.q1_right[j] : nullptr);
             }
         };
         // F-4-4: a step taken on lines to the in-loop recorder line by line
@@ -9832,7 +9851,12 @@ inline SimulationResult run_transient(
             const topology::SwitchStateMask* ma = lines.start ? &lines.m_start : &mask_start;
             const Real* ca = lines.start ? cap(lines.c_start) : nullptr;
             const Real* sa = lines.start ? cap(lines.s_start) : nullptr;
+            // a stage-combination start: its c and X1 (StepRunView::q1_start)
+            const bool qs = q_stage && lines.start && !std::isnan(lines.qc_start);
+            const Vector* q1 = qs ? &lines.q1_start : nullptr;
+            Real qc = lines.qc_start;
             for (Size j = 0; j < lines.n; ++j) {
+                hooks->line_stage(q1, qc);
                 hooks->line(ta, *xa, *ma, lines.t[j], lines.left[j], lines.m_left[j], ca,
                             cap(lines.c_left[j]), sa, cap(lines.s_left[j]));
                 ta = lines.t[j];
@@ -9841,7 +9865,10 @@ inline SimulationResult run_transient(
                 ma = r ? &lines.m_right[j] : &lines.m_left[j];
                 ca = cap(r ? lines.c_right[j] : lines.c_left[j]);
                 sa = cap(r ? lines.s_right[j] : lines.s_left[j]);
+                q1 = q_stage && r && !std::isnan(lines.qc_right[j]) ? &lines.q1_right[j] : nullptr;
+                qc = lines.qc_right[j];
             }
+            hooks->line_stage(q1, qc);
             hooks->line(ta, *xa, *ma, t, x, stamped_mask, ca,
                         lines.end_own ? cap(lines.c_end) : nullptr, sa);
         };

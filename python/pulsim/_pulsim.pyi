@@ -4784,6 +4784,16 @@ class RunOptions:
     @voltage_sanity_factor.setter
     def voltage_sanity_factor(self, arg0: float | None) -> None:
         ...
+class _TablePass:
+    """
+    Chunked _record_pass (internal).
+    """
+    def __init__(self, probes: collections.abc.Sequence[str], keep: str, every_n: int, windows: collections.abc.Sequence[tuple[float, float]], period: float, offset: float, reading_names: collections.abc.Sequence[str], n_rows: int, t_last: float) -> None:
+        ...
+    def feed(self, t: typing.Annotated[numpy.typing.ArrayLike, numpy.float64], readings: typing.Annotated[numpy.typing.ArrayLike, numpy.float64], event_rows: typing.Annotated[numpy.typing.ArrayLike, numpy.int64], right: typing.Annotated[numpy.typing.ArrayLike, numpy.float64]) -> None:
+        ...
+    def finish(self) -> dict[typing.Any, typing.Any]:
+        ...
 class _XdevTrace:
     @staticmethod
     def _record_currents() -> list[str]:
