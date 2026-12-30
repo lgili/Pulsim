@@ -1807,8 +1807,9 @@ def _held_factor_term(res, probe: str, atoms, k: int, name: str, a: float, b: fl
         if not q or not np.isfinite(q):
             continue
         js = np.flatnonzero(np.abs(t - float(r.t)) <= 1e-12 * max(abs(a), abs(b), 1e-300) + 1e-300)
-        if js.size == 0:
-            return None
+        # an instant off the stored grid (a switch closing at 10.3 us, dt 1 us): the first row
+        # after it, as at a stored instant (the held atoms' value there, drift added below)
+        j1 = int(js[-1]) + 1 if js.size else int(np.searchsorted(t, float(r.t), side="right"))
         row = np.zeros(len(atoms))
         dp = None
         for i, at in enumerate(atoms):
@@ -1816,7 +1817,7 @@ def _held_factor_term(res, probe: str, atoms, k: int, name: str, a: float, b: fl
                 continue
             if at not in cols:
                 cols[at] = _reading(res, at)
-            v = cols[at][js[-1] + 1:js[-1] + 2]   # the rows at the instant may be a start's
+            v = cols[at][j1:j1 + 1]   # the rows at the instant may be a start's
             if v.size == 0:                        # given state (0 V) or a bad event limit
                 return None
             mv = _VOLTAGE_PROBE.match(at)
@@ -1832,7 +1833,7 @@ def _held_factor_term(res, probe: str, atoms, k: int, name: str, a: float, b: fl
                 if any(abs(d) > 1e-6 * (1.0 + abs(d)) for d in
                        _sine_drift(builder, srcs, tr - eps, tr + eps).values()):
                     return None
-                dp = _sine_drift(builder, srcs, tr, float(t[js[-1] + 1]))
+                dp = _sine_drift(builder, srcs, tr, float(t[j1]))
             n1, n2 = mv.groups()
             row[i] = v[0] + dp.get(n1, 0.0) - (dp.get(n2, 0.0) if n2 is not None else 0.0)
         pts = np.vstack([row, row, row])
