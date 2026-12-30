@@ -1250,17 +1250,12 @@ inline constexpr Real kSettleTau = Real{40};
     if (rows_p && r > n) w.tyf = w.fu.tail(r - n);
     else w.tyf.resize(0);
     const Eigen::Map<const Vector> tol_e(w.te.data(), r);
-    // whether step d satisfies the bound for every component. Without a growing mode the
-    // rows are read one by one with bound()'s own operations (each product in a statement
-    // of its own: no contraction, the same bits), the row that failed the last probe first:
-    // a failing probe then costs one row, and w.eb is complete whenever the answer is true.
-    // Each failed probe is kept with its row (w.fails) for the F-X-8 pass below.
-    Eigen::Index j_fail = 0;
-    bool exact_rows = true;   // no NaN row met (bound() read those: the F-X-8 pass runs whole)
-    // one row of bound(): S + q·min(B, |A0| + d·C, |A0| + d·|A1| + d²/2·D)
+    // one row of bound(): S + q·min(B, |A0| + d·C, |A0| + d·|A1| + d²/2·D), each product in a
+    // statement of its own (no contraction: the bits of bound()'s packet operations unless an
+    // operand of the min is NaN, where Eigen keeps or drops it by packet type).
     const auto row_bound = [](Real S, Real B, Real C, Real D, Real A0, Real A1, Real d, Real d2,
                               Real q) {
-        const auto mn = [](Real a, Real b) {   // the packet min: a NaN stays
+        const auto mn = [](Real a, Real b) {
             return (a != a || b != b) ? std::numeric_limits<Real>::quiet_NaN() : (b < a ? b : a);
         };
         const Real a0 = std::abs(A0);
@@ -1273,58 +1268,21 @@ inline constexpr Real kSettleTau = Real{40};
         const Real m = q * mn(mn(B, t1), t2);
         return S + m;
     };
+    // whether step d satisfies the bound for every component; a failed probe is kept with
+    // its first failing row (w.fails) for the F-X-8 pass below
     auto fits = [&](Real d) {
-        if (!w.grow.empty()) {
-            if (!bound(d)) {   // not finite: no row
-                w.fails.emplace_back(d, Eigen::Index{-1});
-                return false;
-            }
-            for (Eigen::Index j = 0; j < r; ++j) {
-                if (!(w.eb[j] <= tol_e[j])) {
-                    w.fails.emplace_back(d, j);
-                    return false;
-                }
-            }
-            return true;
+        if (!bound(d)) {   // not finite: no row
+            w.fails.emplace_back(d, Eigen::Index{-1});
+            return false;
         }
-        const Real q = d * d / Real{8};
-        const auto i = static_cast<Eigen::Index>(
-            std::lower_bound(e.chord_s.data(), e.chord_s.data() + n_sat, q) - e.chord_s.data());
-        const Real d2 = d * d / Real{2};
-        const Real* S = w.S.col(i).data();
-        const Real* B = w.B.col(i).data();
-        const Real* C = w.C.col(i).data();
-        const Real* D = w.D.col(i).data();
-        const Real* A0 = w.A0.col(i).data();
-        const Real* A1 = w.A1.col(i).data();
-        const auto row = [&](Eigen::Index j) {
-            return row_bound(S[j], B[j], C[j], D[j], A0[j], A1[j], d, d2, q);
-        };
-        // A NaN row is left to bound(): Eigen's min keeps or drops a NaN operand by packet type.
-        const auto by_bound = [&] {
-            exact_rows = false;
-            return bound(d) && (w.eb.array() <= tol_e.array()).all();
-        };
-        if (j_fail < r) {
-            const Real v = row(j_fail);
-            if (v != v) return by_bound();
-            if (!(v <= tol_e[j_fail])) {
-                w.fails.emplace_back(d, j_fail);
-                return false;
-            }
-        }
-        if (w.eb.size() != r) w.eb.resize(r);
+        if ((w.eb.array() <= tol_e.array()).all()) return true;
         for (Eigen::Index j = 0; j < r; ++j) {
-            const Real v = row(j);
-            if (v != v) return by_bound();
-            w.eb[j] = v;
-            if (!(v <= tol_e[j])) {
-                j_fail = j;
+            if (!(w.eb[j] <= tol_e[j])) {
                 w.fails.emplace_back(d, j);
-                return false;
+                break;
             }
         }
-        return true;
+        return false;
     };
     // w.fu: each row's floor where the bound at the step taken needed it, else 0
     auto floored = [&] {
@@ -1338,7 +1296,6 @@ inline constexpr Real kSettleTau = Real{40};
         // bisect in log d; lo always fits, so the result is a bound whatever the split does
         Real lo = h * Real{1e-12}, hi = h;
         if (!fits(lo)) {   // not even 1e-12·h fits: no bound (counted as unbounded)
-            bound(lo);     // w.eb whole, as it was left before fits() read row by row
             bounded = false;
             w.fu.setZero();
             return h;
@@ -1363,7 +1320,7 @@ inline constexpr Real kSettleTau = Real{40};
     // leave the state as it is now. (It ran whole on nearly every call since the flow's
     // first call became a reference: 1.3-1.6x the engine time of 3.1.0.)
     static const bool full_g_pass = std::getenv("PULSIM_TEST_CHORD_FULL_G_PASS") != nullptr;
-    if (!full_g_pass && exact_rows && !w.fails.empty()) {
+    if (!full_g_pass && !w.fails.empty()) {
         Eigen::Index jr = -1;
         const auto g_row = [&](Eigen::Index j) {
             w.gr.resize(6, n + 1);
