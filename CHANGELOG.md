@@ -427,14 +427,77 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   of the inductor it is fed from). Both sit inside the rectifier pair's current residual,
   which this change reduced and did not remove: a diode's current is read as g_on times a
   difference of recovered node voltages, and in a mode with an inductor cut-set those carry
-  about 2e-6 V of rounding (up to 2.11e-3 A at 1 kS; `docs/known-limitations.md`). `max
-  v(s2)` 98.0181 -> 98.0178 V has no witness (`trbdf2` reads 165.8 V at rtol 1e-9 and
-  170.9 V at 1e-11 there). Four more references are no longer bit-identical and stay below
+  about 2e-6 V of rounding (up to 2.11e-3 A at 1 kS; removed by the next entry). `max
+  v(s2)` 98.0181 -> 98.0178 V moves toward the independent 40-digit solution
+  (`benchmarks/tools/exact_truth.py`: 98.017846 V just after the event at 8.108166 us;
+  `trbdf2` is no witness there, it reads 165.8 V at rtol 1e-9 and 170.9 V at 1e-11). Four more references are no longer bit-identical and stay below
   the readings gate's threshold (differences of 1e-10 to 1e-8 relative):
   `half_bridge_transformer_dc` (its event times equal to 1e-15 s), `inductor_chain_step`,
   `motor_induction_locked_rotor`, `half_bridge_inverter_lc`. The refinement now runs on
   every mode with algebraic unknowns, the rank-deficient ones included, so results move at
   round-off level on circuits with inductor cut-sets.
+- `engine="dsed"`: the stored rows of a mode whose recovery map cancels are exact to
+  rounding of the result. On `psfb_full_bridge_zvs`, while one rectifier diode alone
+  carries the output inductor, the map from the state to the node voltages has entries of
+  1/g_off (1e9 V/A): the plain sums cancelled 2e10 V down to 36 V and left 2e-6 V on the
+  diode's two nodes, 2.1e-3 A through its 1 kS. The diode currents read from the rows
+  missed KCL at the rectifier node by that much (3.3e-3 A in 3.1.0), and a diode's
+  `i_peak` was the largest of those rows. The reduction now keeps the low parts of its
+  refined maps, and stored rows, right limits, the readers' sample points and the in-loop
+  recorders' rows are summed without rounding error and rounded once; guards and
+  propagation are untouched (event
+  times and row times are the same to the bit on the 114 references and the battery).
+  KCL on those rows: 2.1e-3 A -> 1.3e-11 A. Eight `dsed` readings of that reference move,
+  all toward `trbdf2` at rtol 1e-9: D5 / D6 `i_peak` 19.89554 / 20.33251 -> 19.89650 /
+  20.33174 A (witness 19.89652 / 20.33177 A; the 40-digit solution 19.896522 / 20.331774 A;
+  the rows sample the peak 2e-5 / 3e-5 A low, `dt=1e-9` reads it within 9e-6 A), `i_avg`
+  8.17053 / 8.09103 -> 8.170632 / 8.091130 A (witness within 2.1e-7 A), `i_rms` and `P_avg`
+  within 2e-7 A and 5e-9 W. Rows of other circuits change in their last bits only (below
+  1e-9 of a column's scale; no other reading moves past 1e-6).
+- `engine="dsed"` costs what 3.1.0 cost again on runs with many stored rows. Since
+  2026-12-19 the output rule also compared each mode against the flow's first call, and
+  nearly every stored row then solved its step twice and built its sums three times: a
+  snubbed boost took 1.56x the engine time of 3.1.0, a half-wave rectifier at 100 kHz
+  1.41x, a ZVS half bridge 1.29x, on the same events and rows. The second solve can only
+  lengthen the step when its input fits a probe the first solve failed; that is now read
+  on the failing row alone and the solve is skipped when it cannot matter (the same result
+  to the bit: `PULSIM_TEST_CHORD_FULL_G_PASS` runs it whole, and times, events and rows
+  are unchanged on the 114 references and the standing battery). Against 3.1.0, medians of
+  9 interleaved rounds over the 47 comparable battery and cost cases: the snubbed boost
+  1.045x, the half-wave rectifier 0.99x, the ZVS half bridge 0.84x. Re-measured
+  2026-12-30 in instructions per whole `simulate()` call (3 interleaved rounds, spread
+  below 0.5 %; engine CPU on the shared machine spread up to 1.9x within one case that
+  day): 38 of the 47 within 1.03x of 3.1.0 or below, nine above (the snubbed boost 1.11x,
+  a MOSFET leg 1.08x, a flyback 1.06x, a snubbed buck, the half-wave rectifier at 100 kHz
+  and a diode clamp behind 1 GΩ 1.05x, three 1.03-1.04x); `flyback_converter` 1.41x and
+  `cl_buck_pi` 1.31x (2.5 % / 5.5 % more stored rows), not yet traced.
+- `engine="dsed"`: the exact row sums of the entry above now reach every mode whose
+  recovery map can lose digits, not only the modes whose reduction the refinement moved by
+  more than 1e-12. The low parts are kept wherever Skeel's condition of the algebraic block
+  (κ = ‖ |G_aa⁻¹|·|G_aa| ‖∞, an inductor cut-set held by g_off: ~g_on/g_off) times the
+  rounding unit passes 1e-12. A buck whose leakage inductor and output inductor sit in
+  series through an ON diode while the switch is OFF kept a +2.0 mA bias on that diode
+  (plain rows), and with the switch-ON modes cured the two biases no longer cancelled: D1
+  `i_avg` / `i_rms` were 4.5e-4 / 5.6e-4 A off `trbdf2` (rtol 1e-11) before the entry
+  above, 9.7e-4 / 1.2e-3 A with it, 6.3e-7 / 1.1e-6 A now (the witness moves 2.2e-6 A
+  between rtol 1e-9 and 1e-11). KCL at the diode's node on the stored rows: 1.1e-2 A ->
+  8e-13 A; a square wave into the same series pair: 9.4e-3 A -> 1.5e-11 A; three inductors
+  in series through two diodes keep 1.5e-6 A (their states miss the constraint I(L1) = I(L2)
+  by 1.8e-6 A: not a row sum; docs/known-limitations.md). Over 20 own circuits of this kind
+  (g_off 1e-9 to 1e-12, one or two inductors, a transformer in the path; 192 diode
+  readings) none moved away from `trbdf2`. The control ticks and `dsed`'s loss port
+  (`set_device_losses`: its rows at a commutation and its conduction integral) read the
+  same exact values: a 1 µs tick on a three-phase rectifier read a diode current 4.3e-3 A
+  off KCL (6e-11 A now), and a comparator with a 1 mA band 1 mA below the inductor
+  current's peak toggled 14 times where the current crosses twice (2 now); a diode's
+  conduction energy through the port read 1.1e-9 J (4e-6 relative) off `trbdf2`, 1.6e-11 J
+  now. Event times and events are unchanged to the bit (122 references and battery cases;
+  no `dsed` reading of the references moves past 1e-6; stored rows do change on more
+  references than the 7 first counted: an independent review saw 15 of 26 netlists, most
+  by 1 or 2 ulp, the largest `psfb_full_bridge_zvs` 4.4e-6 V, `active_clamp_forward`
+  2.0e-9 V, `forward_converter` 1.1e-9 V). New
+  diagnostics: `diagnostics['output_grid']['n_output_g_pass']` /
+  `['n_output_g_skipped']`, the rule calls whose second solve ran whole / was skipped.
 - `engine="dsed"`: the start warning names each discarded state once, by its device
   (`'C'`; `'Chi', 'Clo'`). It said `'x0'` on a mode without a capacitor loop and
   `'Chi', 'Chi, Clo'` on a half bridge; the start record's `states` of a mode without a
