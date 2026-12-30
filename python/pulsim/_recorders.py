@@ -679,8 +679,10 @@ def record_result(res, recs: "list[Recorder]", stream: bool = True,
     q = qm = None
     if any(r.windows or r.period for r in recs):
         q = _quadrature_pass(res, atoms, t)
+        stage_rows = None
         if q is not None:
-            q = (t, *q)
+            stage_rows = q[3]
+            q = (t, *q[:3])
         elif flips and not idx.size:
             q = _flip_pass(res, t, left)
         if flips and dumps and idx.size:
@@ -718,6 +720,10 @@ def record_result(res, recs: "list[Recorder]", stream: bool = True,
                     if sw is not None and sw.shape[0] == t.size and sw.shape[1]:
                         mode = np.append(np.any(sw[:-1] != sw[1:], axis=1), False)
                         mode[np.asarray(qa[2], dtype=np.int64)] = False
+                if stage_rows is not None and qa[0].size == t.size:
+                    # a step from a Newton device's stage-combination start: p() its line
+                    mode = np.zeros(t.size, dtype=bool) if mode is None else mode
+                    mode[stage_rows] = True
                 q = _product_pass(*qa, [] if pf is True else pf,
                                   sorted({x for r in recs for w in r.windows for x in w}), mode)
     out = {}
@@ -734,7 +740,7 @@ def record_result(res, recs: "list[Recorder]", stream: bool = True,
             # integral-type fields from the restart rule's quadrature starts
             # (the in-loop Integrals feed) or the flip steps' midpoint jumps;
             # samples stay the states'
-            dq = _pulsim._record_pass(*head, *q, times, None)
+            dq = _feed_q(head, q, times)
             for kind in ("windows", "periods"):
                 for f in ("integral", "avg", "rms"):
                     d[kind][f] = dq[kind][f]
@@ -770,10 +776,7 @@ def _product_pass(t, left, idx, right, pf, bounds, mode=None):
     the windows are left out.
     shortcut: the in-loop Recorder feed keeps the product's line; upgrade it in
     record/loop_feed.hpp when an in-loop p() window must match res.avg to better than O(h^2)."""
-    rv = left.copy()
     idx = np.asarray(idx, dtype=np.int64)
-    if idx.size:
-        rv[idx] = right
     k = np.flatnonzero(np.diff(t) > 0)
     k = k[(t[k + 1] > bounds[0]) & (t[k] < bounds[-1])]
     if not k.size:
@@ -791,54 +794,102 @@ def _product_pass(t, left, idx, right, pf, bounds, mode=None):
                 s1[m] = sc
     o = np.lexsort((s0, seg))
     seg, s0, s1 = seg[o], s0[o], s1[o]
-    y0, dy = rv[k][seg], (left[k + 1] - rv[k])[seg]
-    h = (tb - ta)[seg]
-    w = (s1 - s0)[:, None]
-    line = np.zeros(seg.size, dtype=bool) if mode is None else mode[k][seg]
-
-    # the two lines' product must keep the sign the device's power has at both ends: where it
-    # takes the other one in between, the device changed mode inside the interval (a Shockley
-    # diode that turns off in the step: 0.83 V, 0.38 A -> -12.8 V, -1e-12 A booked -3.5e-8 J
-    # for +5.4e-9 J), and p(X) keeps its samples' line there
-    y1 = y0 + dy
-    pfs = []
-    for jp, ju, ji in pf:
-        u0, i0, du, di = y0[:, ju], y0[:, ji], dy[:, ju], dy[:, ji]
-        with np.errstate(divide="ignore", invalid="ignore"):
-            sv = -0.5 * (u0 / du + i0 / di)        # the product parabola's vertex
-            qv = (u0 + du * sv) * (i0 + di * sv)
-        p0, p1 = u0 * i0, y1[:, ju] * y1[:, ji]
-        flip = (np.isfinite(sv) & (sv > 0) & (sv < 1) & (qv * p0 <= 0) & (qv * p1 <= 0)
-                & (np.abs(qv) > 1e-9 * np.maximum(np.abs(p0), np.abs(p1))))
-        pfs.append((jp, ju, ji, ~flip))
-
-    def at(g, held=True):   # every reading at fraction g of its segment
-        y = y0 + dy * (s0[:, None] + g * w)
-        if held:
-            for jp, ju, ji, ok in pfs:
-                y[ok, jp] = y[ok, ju] * y[ok, ji]
-        return y
-
-    g = [at(x) for x in _GL_S]            # held pieces: the value at the piece's Gauss node
-    e = list(g)                           # each piece's value at its end, seen from the left
-    if line.any():                        # a mode-change interval: the samples' line, as before
-        b0, b1 = at(0.0, False)[line], at(1.0, False)[line]
-        for j in range(3):
-            g[j][line], e[j][line] = b0, b0 if j < 2 else b1
+    del o
+    # the segments' rows are built a chunk at a time and fed as they come (_feed_q): a
+    # 400k-row buck took 457 MB for 155 MB with the whole expansion held (wave 64a-9)
+    ridx = np.full(t.size, -1, dtype=np.int64)
+    ridx[idx] = np.arange(idx.size)
     n = seg.size
-    tt = np.empty(3 * n + 1)
-    t0 = ta[seg] + s0 * h
-    tt[0:-1:3], tt[1:-1:3], tt[2:-1:3] = t0, t0 + _GL_B[0] * w[:, 0] * h, t0 + _GL_B[1] * w[:, 0] * h
-    tt[-1] = tb[seg[-1]] if s1[-1] == 1.0 else ta[seg[-1]] + s1[-1] * h[-1]
-    rr = np.empty((3 * n + 1, left.shape[1]))
-    ll = np.empty_like(rr)
-    rr[0:-1:3], rr[1:-1:3], rr[2:-1:3], rr[-1] = g[0], g[1], g[2], e[2][-1]
-    ll[0], ll[1::3], ll[2::3], ll[3::3] = g[0][0], e[0], e[1], e[2]
-    if line.any():                        # ... as ONE piece: its two inner rows are left out
-        keep = np.ones(3 * n + 1, dtype=bool)
-        keep[1:-1:3], keep[2:-1:3] = ~line, ~line
-        tt, ll, rr = tt[keep], ll[keep], rr[keep]
-    return (tt, np.ascontiguousarray(ll), np.arange(tt.size), np.ascontiguousarray(rr))
+    t_last = tb[seg[-1]] if s1[-1] == 1.0 else ta[seg[-1]] + s1[-1] * (tb - ta)[seg[-1]]
+
+    def chunks():
+        carry = None   # the previous chunk's last piece end, seen from the left
+        for c0 in range(0, n, _CHUNK):
+            sg = seg[c0:c0 + _CHUNK]
+            ks = k[sg]
+            y0 = left[ks]
+            m = ridx[ks]
+            if idx.size and np.any(m >= 0):
+                y0[m >= 0] = right[m[m >= 0]]
+            dy = left[ks + 1] - y0
+            sa, sb = s0[c0:c0 + _CHUNK], s1[c0:c0 + _CHUNK]
+            h = tb[sg] - ta[sg]
+            w = (sb - sa)[:, None]
+            line = np.zeros(sg.size, dtype=bool) if mode is None else mode[ks]
+            # the two lines' product must keep the sign the device's power has at both
+            # ends: where it takes the other one in between, the device changed mode inside
+            # the interval (a Shockley diode that turns off in the step: 0.83 V, 0.38 A ->
+            # -12.8 V, -1e-12 A booked -3.5e-8 J for +5.4e-9 J), and p(X) keeps its
+            # samples' line there
+            y1 = y0 + dy
+            pfs = []
+            for jp, ju, ji in pf:
+                u0, i0, du, di = y0[:, ju], y0[:, ji], dy[:, ju], dy[:, ji]
+                with np.errstate(divide="ignore", invalid="ignore"):
+                    sv = -0.5 * (u0 / du + i0 / di)        # the product parabola's vertex
+                    qv = (u0 + du * sv) * (i0 + di * sv)
+                p0, p1 = u0 * i0, y1[:, ju] * y1[:, ji]
+                flip = (np.isfinite(sv) & (sv > 0) & (sv < 1) & (qv * p0 <= 0) & (qv * p1 <= 0)
+                        & (np.abs(qv) > 1e-9 * np.maximum(np.abs(p0), np.abs(p1))))
+                pfs.append((jp, ju, ji, ~flip))
+
+            def at(g, held=True):   # every reading at fraction g of its segment
+                y = y0 + dy * (sa[:, None] + g * w)
+                if held:
+                    for jp, ju, ji, ok in pfs:
+                        y[ok, jp] = y[ok, ju] * y[ok, ji]
+                return y
+
+            g = [at(x) for x in _GL_S]            # held pieces: the value at the piece's Gauss node
+            e = list(g)                           # each piece's value at its end, seen from the left
+            if line.any():                        # a mode-change interval: the samples' line
+                b0, b1 = at(0.0, False)[line], at(1.0, False)[line]
+                for j in range(3):
+                    g[j][line], e[j][line] = b0, b0 if j < 2 else b1
+            nc = sg.size
+            tt = np.empty(3 * nc)
+            t0 = ta[sg] + sa * h
+            tt[0::3], tt[1::3], tt[2::3] = t0, t0 + _GL_B[0] * w[:, 0] * h, t0 + _GL_B[1] * w[:, 0] * h
+            rr = np.empty((3 * nc, left.shape[1]))
+            ll = np.empty_like(rr)
+            rr[0::3], rr[1::3], rr[2::3] = g[0], g[1], g[2]
+            ll[0] = g[0][0] if carry is None else carry
+            ll[1::3], ll[2::3], ll[3::3] = e[0], e[1], e[2][:-1]
+            carry = e[2][-1].copy()
+            del g, e
+            if line.any():                        # ... as ONE piece: its two inner rows are left out
+                keep = np.ones(3 * nc, dtype=bool)
+                keep[1::3], keep[2::3] = ~line, ~line
+                tt, ll, rr = tt[keep], ll[keep], rr[keep]
+            yield tt, ll, np.arange(tt.size), rr
+        yield (np.array([t_last]), carry[None, :], np.zeros(1, dtype=np.int64), carry[None, :])
+
+    return _Chunks(chunks, 3 * n + 1, float(t_last))
+
+
+_CHUNK = 1 << 15   # segments per chunk of a product pass (3 rows each)
+
+
+class _Chunks:
+    """A product pass's rows, made a chunk at a time (``make()`` yields ``(times, left,
+    event_rows, right)`` per chunk); ``_feed_q`` feeds them to one recorder in order."""
+    __slots__ = ("make", "n", "t_last")
+
+    def __init__(self, make, n, t_last):
+        self.make, self.n, self.t_last = make, n, t_last
+
+
+def _feed_q(head, q, times):
+    """``_record_pass`` over ``q``: a ``(times, left, event_rows, right)`` tuple, or the
+    chunks of a product pass (one ``_TablePass``: the fields of one pass, bit for bit)."""
+    from . import _pulsim
+    if isinstance(q, _Chunks):
+        tp = _pulsim._TablePass(*head, q.n, q.t_last)
+        for tt, ll, er, rr in q.make():
+            tp.feed(np.ascontiguousarray(tt), np.ascontiguousarray(ll), er,
+                    np.ascontiguousarray(rr))
+        return tp.finish()
+    return _pulsim._record_pass(*head, *q, times, None)
 
 
 def _flip_pass(res, t, left):
@@ -1005,8 +1056,44 @@ def _quadrature_pass(res, atoms, t):
         cols = [_reading(wr, a) for a in atoms]
     full = np.column_stack(cols) if cols else np.zeros((keep.size, 0))
     left, right = np.ascontiguousarray(full[keep]), np.ascontiguousarray(full[pos])
-    _bound_newton_starts(res, atoms, left, np.asarray(qi, dtype=np.int64), right)
-    return left, [int(k) for k in qv.right_limit_index], right
+    qi = np.asarray(qi, dtype=np.int64)
+    stage = _newton_stage_values(res, atoms, t.size, qi, right)
+    # a stage-valued start is the step's own quadrature: never bounded (an inrush shorter
+    # than the step reads ~0 at both ends, and the bound lost the whole step: -100 %)
+    free = qi if stage is None else qi[~np.isin(qi, stage)]
+    sub = np.searchsorted(qi, free)
+    rb = right[sub]
+    _bound_newton_starts(res, atoms, left, free, rb)
+    right[sub] = rb
+    return left, [int(k) for k in qv.right_limit_index], right, stage
+
+
+def _newton_stage_values(res, atoms, n, qi, right):
+    """At each line start that is a stage combination, a static Newton device's ``i(X)`` /
+    ``p(X)`` from its stage values (``_result_views.newton_stage_starts``), in place in
+    ``right`` (rows ``qi``). Returns those start rows (the product pass keeps ``p``'s line
+    on their steps: the lines of its factors would multiply a combined current by the
+    voltage AT the combination), or None."""
+    from ._result_views import newton_stage_starts
+    builder = getattr(res, "_builder", None)
+    if builder is None or not qi.size:
+        return None
+    done = []
+    for d in {a[2:-1].strip() for a in atoms if a[0] in "ip"}:
+        desc = _descriptor(builder, d) or {}
+        if desc.get("kind") not in _NEWTON_KINDS or "branch_id" not in desc:
+            continue
+        got = newton_stage_starts(res, n, builder, int(desc["branch_id"]))
+        if got is None:
+            continue
+        rows, i_s, p_s = got
+        k = np.searchsorted(qi, rows)
+        ok = (k < qi.size) & (qi[np.minimum(k, qi.size - 1)] == rows)
+        for c, a in enumerate(atoms):
+            if a[0] in "ip" and a[2:-1].strip() == d:
+                right[k[ok], c] = (i_s if a[0] == "i" else p_s)[ok]
+        done.append(rows[ok])
+    return np.unique(np.concatenate(done)) if done else None
 
 
 _NEWTON_KINDS = frozenset({"shockley_diode", "lauritzen_diode", "mosfet_level1", "igbt_level1"})
@@ -1022,8 +1109,8 @@ def _bound_newton_starts(res, atoms, left, rows, right, factor: float = 4.0) -> 
     readings, is bounded by them (in place), and with it the device's other readings on
     that row (its voltage, the other factor of p). A start within that band is a right
     limit the law reads well and is kept: bounding every start read the same case 11 % low.
-    shortcut: the in-loop Recorder feed (record/loop_feed.hpp) still reads the law at the
-    start; bound it there when an in-loop window of a Newton device must match res.avg."""
+    A start that is a stage combination reads the stage values instead (_newton_stage_values,
+    as the in-loop feed does) and is not passed here."""
     builder = getattr(res, "_builder", None)
     if builder is None or not rows.size:
         return
@@ -1807,8 +1894,9 @@ def _held_factor_term(res, probe: str, atoms, k: int, name: str, a: float, b: fl
         if not q or not np.isfinite(q):
             continue
         js = np.flatnonzero(np.abs(t - float(r.t)) <= 1e-12 * max(abs(a), abs(b), 1e-300) + 1e-300)
-        if js.size == 0:
-            return None
+        # an instant off the stored grid (a switch closing at 10.3 us, dt 1 us): the first row
+        # after it, as at a stored instant (the held atoms' value there, drift added below)
+        j1 = int(js[-1]) + 1 if js.size else int(np.searchsorted(t, float(r.t), side="right"))
         row = np.zeros(len(atoms))
         dp = None
         for i, at in enumerate(atoms):
@@ -1816,7 +1904,7 @@ def _held_factor_term(res, probe: str, atoms, k: int, name: str, a: float, b: fl
                 continue
             if at not in cols:
                 cols[at] = _reading(res, at)
-            v = cols[at][js[-1] + 1:js[-1] + 2]   # the rows at the instant may be a start's
+            v = cols[at][j1:j1 + 1]   # the rows at the instant may be a start's
             if v.size == 0:                        # given state (0 V) or a bad event limit
                 return None
             mv = _VOLTAGE_PROBE.match(at)
@@ -1832,7 +1920,7 @@ def _held_factor_term(res, probe: str, atoms, k: int, name: str, a: float, b: fl
                 if any(abs(d) > 1e-6 * (1.0 + abs(d)) for d in
                        _sine_drift(builder, srcs, tr - eps, tr + eps).values()):
                     return None
-                dp = _sine_drift(builder, srcs, tr, float(t[js[-1] + 1]))
+                dp = _sine_drift(builder, srcs, tr, float(t[j1]))
             n1, n2 = mv.groups()
             row[i] = v[0] + dp.get(n1, 0.0) - (dp.get(n2, 0.0) if n2 is not None else 0.0)
         pts = np.vstack([row, row, row])

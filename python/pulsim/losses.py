@@ -2114,6 +2114,30 @@ def _impulse_cause(builder, result, rec) -> str:
     return devices[0] if devices else ""
 
 
+def _newton_stage_steps(result, builder, bid: int, times, a: float, b: float,
+                        v, i, v_s, i_s) -> float:
+    """What a static Newton device's steps from a stage-combination start (the restart
+    rule's, ``_result_views.newton_stage_starts``) add over the product of its v and i
+    lines: such a step is its power's line from the stage power to the end's, as
+    ``res.avg('p(X)')`` reads it. The product of the lines across a turn-off inside the
+    step (0.83 V, 0.38 A -> -12.8 V, ~0 A) booked a negative energy: ll13's freewheel diode
+    read 0.00491 W against 0.0137 W at dt/10. Steps cut by the window keep the product
+    (shortcut: a window bound inside such a step; upgrade if a window must end there)."""
+    from ._result_views import newton_stage_starts
+    got = newton_stage_starts(result, times.size, builder, bid)
+    if got is None:
+        return 0.0
+    rows, _, p_s = got
+    ok = rows + 1 < times.size
+    r, p_s = rows[ok], p_s[ok]
+    ok = (times[r] >= a) & (times[r + 1] <= b)
+    r, p_s = r[ok], p_s[ok]
+    h = times[r + 1] - times[r]
+    prod = h * (2.0 * v_s[r] * i_s[r] + v_s[r] * i[r + 1] + v[r + 1] * i_s[r]
+                + 2.0 * v[r + 1] * i[r + 1]) / 6.0
+    return float(np.sum(0.5 * h * (p_s + v[r + 1] * i[r + 1]) - prod))
+
+
 def _diode_names(builder) -> set:
     try:
         return {d.get("name", "") for d in builder.components() if d.get("kind") == "diode"}
@@ -2918,15 +2942,17 @@ def device_loss_summary(
             v_D, v_D_s = win.cont(v_full, v_full_s)
             # the kernel's law at each state (the reading res.i takes)
             from . import _pulsim as _kmod
-            i_D, i_D_s = win.cont(
-                np.asarray(_kmod.static_device_readings(
-                    builder.graph, builder.pool, states, int(bid))[0], float),
-                np.asarray(_kmod.static_device_readings(
-                    builder.graph, builder.pool, states_e, int(bid))[0], float))
+            i_full = np.asarray(_kmod.static_device_readings(
+                builder.graph, builder.pool, states, int(bid))[0], float)
+            i_full_s = np.asarray(_kmod.static_device_readings(
+                builder.graph, builder.pool, states_e, int(bid))[0], float)
+            i_D, i_D_s = win.cont(i_full, i_full_s)
             if times.size > 1 and T > 0:
                 i_avg = _views.pl_integral(times_w, i_D, i_D_s) / T
                 E = _views.pl_integral_product(times_w, v_D, i_D,
                                                v_D_s, i_D_s)
+                E += _newton_stage_steps(result, builder, int(bid), times, win.a, win.b,
+                                         v_full, i_full, v_full_s, i_full_s)
             else:
                 i_avg, E = float(i_D.mean()), 0.0
             summary.append({

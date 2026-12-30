@@ -206,3 +206,49 @@ def test_a_graph_driven_source_that_steps_reads_the_same_convention(floating, ex
         r = p.simulate(b, _T1, engine="pwl", dt=1e-7, step_observer=ch.make_step_observer(b))
         e = -float(r.integral(f"p({b._graph_driven[0]})"))
     assert e == pytest.approx(exact, rel=1e-3)
+
+
+# ---- review 2026-12-30a9 (item 2): a closing between grid points ----------------------
+
+class _CloseAt:
+    def __init__(self, b, t0):
+        self.n, self.i, self.t0 = b.graph.num_switches, b.switch_index_of("S"), t0
+
+    def __call__(self, t):
+        m = p.SwitchStateMask(self.n)
+        m.set(self.i, t >= self.t0)
+        return m
+
+    def next_edge_after(self, t):
+        return self.t0 if t < self.t0 else float("inf")
+
+
+def _dc_close_onto_c(floating):
+    b = p.CircuitBuilder()
+    if floating:
+        b.add_voltage_source("V", "in", "m", 10.0)
+        b.add_resistor("Rm", "m", "gnd", 1.0)
+    else:
+        b.add_voltage_source("V", "in", "gnd", 10.0)
+    b.add_switch("S", "in", "c", 1e2, 1e-9)
+    b.add_capacitor("Cb", "c", "gnd", 1e-6, 0.0)
+    b.add_resistor("RL", "c", "gnd", 1e3)
+    return b
+
+
+@pytest.mark.parametrize("floating", [False, True])
+@pytest.mark.parametrize("t0", [10.0e-6, 10.3e-6, 10.9e-6])
+@pytest.mark.parametrize("dt", [0.5e-6, 2e-6])
+def test_a_closing_off_the_grid_reads_the_zero_time_charge(floating, t0, dt):
+    """The held factor v(in) was looked for on a stored row AT the record's instant; a switch
+    closing at 10.3 us with dt = 1 us has none there, and p(V) was refused (UnsupportedError;
+    -2.97e-6 J silently before round 8). Oracle: dsed, -1.0297e-4 J grounded at 10.3 us;
+    pwl reads it within 1e-5 relative over close 10.0 / 10.3 / 10.5 / 10.9 us x dt
+    0.5 / 1 / 2 us (review_2026-12-30a9 e3c_pv.py); a lost charge would read 97 % low."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        b = _dc_close_onto_c(floating)
+        ref = p.simulate(b, 40e-6, engine="dsed", dt=1e-8, switch_fn=_CloseAt(b, t0)).integral("p(V)")
+        b = _dc_close_onto_c(floating)
+        got = p.simulate(b, 40e-6, engine="pwl", dt=dt, switch_fn=_CloseAt(b, t0)).integral("p(V)")
+    assert got == pytest.approx(ref, rel=1e-4)
