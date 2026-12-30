@@ -6,6 +6,33 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed (wave 64a-9): readings of Newton devices on restart steps, p(V) off the grid, product-reading memory
+
+- `engine='pwl'`, a static Newton device (Shockley diode, level-1 MOSFET / IGBT) on a restart
+  step: a step's line starts at the restart rule's stage combination q = c·X1 + (1 − c)·X2,
+  and every reader evaluated the device's law AT q, a state the circuit was never in. The
+  engine's lines now carry c and X1 (`result.quadrature_starts['stage_c']` / `['stage1']`,
+  only in a run with such a device; the solve is untouched), and the in-loop `Recorder`,
+  `res.avg` / `res.integral` and `device_loss_summary` take c·r(X1) + (1 − c)·r(X2) there,
+  the step's own quadrature. `ll13_active_clamp_forward`, average `p(D_free)` over
+  [0, 6 µs] at its `dt`: in-loop window 4.51e6 W, `res.avg` 0.014454 W, summary 0.00491 W
+  -> all three 0.013800 W (`pwl` `dt`/10 0.013654 W: +1.1 %; `dt`/100 0.013651 W). A
+  Shockley diode charging 1 µF through 1 Ω: the readers agree on every `dt` and read the
+  run's own charge (`C·Δv`); `res.avg` read −100 / −68 / +29 / +9 % at `dt`/τ 10 / 5 / 2 / 1
+  (now +58.5 / +2.4 / +0.4 / +0.2 % of the `dt` 1e-8 energy: the coarse run's own
+  trajectory). The 4× bound stays for a start that is not a stage combination, with its
+  warning. `dt`/10 on `ll13`: `res.avg` 0.0136545 -> 0.0136542 W, the summary 0.013581 ->
+  0.013600 W (toward `dt`/100).
+- `res.integral("p(V)")` of a source when a switch closes onto a capacitor between grid
+  points (10.3 µs on a 1 µs grid) was refused (`UnsupportedError`): the held factor v(in)
+  was looked for on a stored row at the instant. It is read from the first row after it:
+  within 1e-5 of `dsed` over close 10.0 / 10.3 / 10.5 / 10.9 µs × `dt` 0.5 / 1 / 2 µs,
+  grounded and floating source.
+- The exact product reading (`res.avg("p(X)")`) builds and feeds its rows a chunk at a
+  time (`_TablePass`), bit-equal to the one-pass fields: on a 400k-row buck peak memory
+  471 -> 350 MB and time 0.79 -> 0.41 s (before the exact reading: 152 MB, 0.16 s; the
+  rest is the general pass every reading takes, not reduced).
+
 ### Added (wave 64a-8, `engine='pwl'`, opt-in): an inrush on a coarse step is sub-stepped
 
 - With `PULSIM_INRUSH_SUBSTEP=1` in the environment, a restart step in which a diode

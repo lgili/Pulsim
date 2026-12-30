@@ -161,6 +161,14 @@ struct StepLines {
     std::vector<std::vector<Real>> p_right;
     std::vector<bool> p_right_ok;
     bool p_start_ok = false;
+    // a line start that is a stage combination q = c·X1 + (1 − c)·X2 (x_start, right[j]):
+    // c and X1, filled only in a run with a static Newton law, so a reading NONLINEAR in the
+    // state takes the same combination of its own stage values (an in-loop recorder, the
+    // result's quadrature_stage_*); NaN: the start is a solved state (no combination)
+    Real qc_start = std::numeric_limits<Real>::quiet_NaN();
+    Vector q1_start;
+    std::vector<Real> qc_right;
+    std::vector<Vector> q1_right;
     StepLines() { grow(kMax); }
     // every per-row store holds at least m rows (never shrinks: a run's rows are reused)
     void grow(Size m) {
@@ -186,10 +194,13 @@ struct StepLines {
         rl_left_right.resize(m);
         p_right.resize(m);
         p_right_ok.resize(m);
+        qc_right.resize(m, std::numeric_limits<Real>::quiet_NaN());
+        q1_right.resize(m);
     }
     void clear() noexcept {
         start = false;
         p_start_ok = false;
+        qc_start = std::numeric_limits<Real>::quiet_NaN();
         n = 0;
         end_own = false;
         rl_start_ok = false;

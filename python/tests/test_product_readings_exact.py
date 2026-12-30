@@ -18,7 +18,6 @@ import numpy as np
 import pytest
 
 import pulsim as p
-from pulsim import _pulsim
 from pulsim import _recorders as R
 
 BENCH = Path(__file__).resolve().parents[2] / "benchmarks"
@@ -70,8 +69,27 @@ def test_a_bare_reading_never_takes_the_product_pass(run, monkeypatch):
 def _integral(probe, atoms, t, left, right, pf, mode=None):
     q = R._product_pass(np.asarray(t, float), np.asarray(left, float), np.arange(len(t)),
                         np.asarray(right, float), pf, [t[0], t[-1]], mode)
-    d = _pulsim._record_pass([probe], "none", 1, [(float(t[0]), float(t[-1]))], 0.0, 0.0, atoms, *q, [], None)
+    d = R._feed_q(([probe], "none", 1, [(float(t[0]), float(t[-1]))], 0.0, 0.0, atoms), q, [])
     return float(d["windows"]["integral"][0][0])
+
+
+def test_the_product_pass_streams_bit_for_bit():
+    """The product pass feeds its rows a chunk at a time (wave 64a-9: a 400k-row buck held
+    the whole expansion, 457 MB for 155 MB): chunks of any size give the one-pass fields
+    bit for bit (the same recorder calls in the same order)."""
+    rng = np.random.default_rng(7)
+    t = np.cumsum(rng.uniform(0.5, 1.5, 41))
+    rows = rng.normal(size=(41, 3))
+    rows[:, 0] = rows[:, 1] * rows[:, 2]
+    args = ("p(X)", ["p(X)", "u(X)", "i(X)"], t, rows, rows, [(0, 1, 2)])
+    whole = _integral(*args)
+    keep = R._CHUNK
+    try:
+        for n in (1, 2, 7):
+            R._CHUNK = n
+            assert _integral(*args) == whole
+    finally:
+        R._CHUNK = keep
 
 
 def test_the_product_pass_is_simpson_on_two_lines():
@@ -120,12 +138,17 @@ def test_a_newton_devices_absurd_quadrature_start_is_bounded_by_the_steps_ends()
     assert right[0, 0] == 5.0e3
 
 
-def test_ll13_freewheel_diode_power_is_no_longer_absurd():
-    """ll13 active clamp, [0, 6 us]: avg p(D_free) read 4.51e6 W (the exponential law at the
-    fictitious start of the step the diode turns off in: 1.42 V -> 1.7e8 A). Oracles
-    (2026-12-29): pwl at dt/10 0.0136554 W, trbdf2 0.0141046 W. Reads 0.014454 W now: +5.8 %
-    / +2.5 %; the rest is the reference's own step (three steps of conduction: the turn-off
-    step's line from 0.38 A reads 7.9e-9 J for 5.4e-9 J). Band 8 % around the pwl oracle."""
+def test_ll13_freewheel_diode_power_reads_the_same_on_every_reader():
+    """ll13 active clamp, [0, 6 us]: the in-loop Recorder read avg p(D_free) 4.51e6 W, res.avg
+    0.014454 W (bounded) and device_loss_summary 0.00491 W (a product of the v and i lines
+    across the turn-off: negative energy). The step the diode turns off in starts from the
+    restart rule's stage combination q = c*X1 + (1 - c)*X2; the law AT q (1.42 V) is no state
+    the circuit was in. Every reader takes c*p(X1) + (1 - c)*p(X2) there now, the step's own
+    quadrature (the engine's lines carry c and X1). Oracles (2026-12-30): pwl dt/10
+    0.0136545 W, dt/100 0.0136506 W; trbdf2 default 0.0141030 W. Measured at dt: three
+    readers 0.01380 W (+1.1 %), equal to each other within 1e-6. Bands: 2 % between
+    readers, 5 % to dt/10 (the brief's); a reader that missed the stage values reads -64 %
+    or +3e8 %."""
     import v1_reader
     case = v1_reader.load(BENCH / "circuits/switching/isolated/ll13_active_clamp_forward.yaml")
     b, sfn, obs = case.build()
@@ -137,8 +160,19 @@ def test_ll13_freewheel_diode_power_is_no_longer_absurd():
     x0 = None if case.uic else case._dc_start(b, sfn)
     if x0 is not None:
         kw["initial_state"] = x0
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
+    kw["recorders"] = [p.Recorder("r", ["p(D_free)", "i(D_free)"], keep="none",
+                                  windows=[(0.0, 6e-6)])]
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
         r = p.simulate(b, 6e-6, **kw)
-    assert r.avg("p(D_free)", 0.0, 6e-6) == pytest.approx(0.0136554, rel=8e-2)
-    assert r.avg("i(D_free)", 0.0, 6e-6) == pytest.approx(0.016025, rel=8e-2)
+        avg = r.avg("p(D_free)", 0.0, 6e-6)
+        summ = {e["name"]: e for e in p.device_loss_summary(b, r, switch_fn=sfn)}["D_free"]
+    loop = float(r.recorded["r"].windows["p(D_free)"]["avg"][0])
+    assert avg == pytest.approx(0.0136545, rel=5e-2)
+    assert loop == pytest.approx(avg, rel=2e-2)
+    assert summ["P_avg"] == pytest.approx(avg, rel=2e-2)
+    # the charge reads the same stage values
+    assert float(r.recorded["r"].windows["i(D_free)"]["avg"][0]) == pytest.approx(
+        r.avg("i(D_free)", 0.0, 6e-6), rel=2e-2)
+    # no step needed the bound (its warning names the device)
+    assert not [x for x in w if "Newton law cannot be read" in str(x.message)]

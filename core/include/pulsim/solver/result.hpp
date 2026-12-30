@@ -797,6 +797,12 @@ struct SimulationResult {
     std::vector<Size> quadrature_after;
     std::vector<Real> quadrature_times, quadrature_states;
     std::vector<std::uint8_t> quadrature_switch_bits, quadrature_held;
+    /// In a run with a static Newton law (empty otherwise), per line start: `c` (NaN: the
+    /// start is a solved state) and the stage-1 state X1 (width `event_limit_width`) of a
+    /// start that is the stage combination q = c·X1 + (1 − c)·X2, so a reading nonlinear in
+    /// the state takes c·r(X1) + (1 − c)·r(X2) there, not r(q) (ll13's freewheel diode read
+    /// 1.7e8 A at q; its stage values give the step's charge and energy).
+    std::vector<Real> quadrature_stage_c, quadrature_stage1;
 
     /// add-pwl-igbt-and-thyristor 2.2: per sample, the gate bit `g` each
     /// gated device was decided under (the COMMANDED state; the stamped
@@ -1145,6 +1151,11 @@ inline void decimate_accepted(SimulationResult& r, Size n) {
                         r.quadrature_states.begin() + static_cast<std::ptrdiff_t>(out * w));
             std::copy_n(r.quadrature_switch_bits.begin() + static_cast<std::ptrdiff_t>(j * nb), nb,
                         r.quadrature_switch_bits.begin() + static_cast<std::ptrdiff_t>(out * nb));
+            if (!r.quadrature_stage_c.empty()) {
+                r.quadrature_stage_c[out] = r.quadrature_stage_c[j];
+                std::copy_n(r.quadrature_stage1.begin() + static_cast<std::ptrdiff_t>(j * w), w,
+                            r.quadrature_stage1.begin() + static_cast<std::ptrdiff_t>(out * w));
+            }
             ++out;
         }
         r.quadrature_after.resize(out);
@@ -1152,6 +1163,10 @@ inline void decimate_accepted(SimulationResult& r, Size n) {
         r.quadrature_held.resize(out);
         r.quadrature_states.resize(out * w);
         r.quadrature_switch_bits.resize(out * nb);
+        if (!r.quadrature_stage_c.empty()) {
+            r.quadrature_stage_c.resize(out);
+            r.quadrature_stage1.resize(out * w);
+        }
     }
     for (auto& k : r.switch_state_unsolved) if (k < N) k = new_of[k];
     for (auto& rr : r.reinit_records) {

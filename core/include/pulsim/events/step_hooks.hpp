@@ -111,6 +111,10 @@ struct StepRunView {
     /// Set only during an `event` whose right side is not the probe: per history entry, a
     /// capacitor's current at that row (nullptr: read through the probe's companion).
     const Real* cap_event = nullptr;
+    /// Set by `line_stage` for the next `line` only: its start is the stage combination
+    /// c·X1 + (1 − c)·X2 (StepLines::qc_*), X1 here; nullptr: a solved start.
+    const Vector* q1_start = nullptr;
+    Real qc_start = 0;
 };
 
 class StepHooks {
@@ -344,7 +348,14 @@ public:
         sink_(sink_ctx_, t0, &xs, &ms, t, xe, me);
         view_.cap_start = view_.cap_end = nullptr;
         view_.st_start = view_.st_end = nullptr;
+        view_.q1_start = nullptr;
         view_.line = false;
+    }
+    /// The next `line`'s start is a stage combination with weight c and stage 1 `x1`
+    /// (nullptr: a solved start); reset by that `line`.
+    void line_stage(const Vector* x1, Real c) noexcept {
+        view_.q1_start = x1;
+        view_.qc_start = c;
     }
     /// Hand the batched steps to the sink (no-op when none are held).
     void flush_steps() {

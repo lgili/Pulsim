@@ -63,6 +63,7 @@
 #include <array>
 #include <bit>
 #include <cassert>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <span>
@@ -442,6 +443,23 @@ private:
     topology::SwitchStateMask mask_held_;
     Real t_last_ = 0, t_pending_ = 0;
     Size n_steps_ = 0, n_jumps_ = 0, n_events_ = 0, n_dropped_ = 0;
+    // a restart line's start that is a stage combination (StepRunView::q1_start), set
+    // around that start's reading only
+    const Vector* stage_x1_ = nullptr;
+    Real stage_c_ = 0;
+    Vector stage_x2_;
+    struct StageStart {
+        LoopFeed& f;
+        StageStart(LoopFeed& feed, const events::StepRunView& v) noexcept : f(feed) {
+            f.stage_x1_ = v.line && v.q1_start != nullptr && std::isfinite(v.qc_start) &&
+                                  v.qc_start != Real{1}
+                              ? v.q1_start : nullptr;
+            f.stage_c_ = v.qc_start;
+        }
+        ~StageStart() { f.stage_x1_ = nullptr; }
+        StageStart(const StageStart&) = delete;
+        StageStart& operator=(const StageStart&) = delete;
+    };
 
     // A reading at (t, x) under `mask`. `probe_right`: x is a settled
     // post-event probe (TR-BDF2), the histories are still the left side's.
@@ -517,6 +535,20 @@ private:
         }
         case L::Static: {
             pwl::DeviceReading dr;
+            if (stage_x1_ != nullptr) [[unlikely]] {
+                // a line start c·X1 + (1 − c)·X2: the law's own stage values, combined as the
+                // state is (the law AT the combination read ll13's freewheel diode 1.7e8 A)
+                const Real c = stage_c_;
+                stage_x2_ = (x - c * *stage_x1_) / (Real{1} - c);
+                Real r1 = 0, r2 = 0;
+                if (pwl::static_reading(*graph_, *pool_, *stage_x1_, d.branch, dr)) {
+                    r1 = d.power ? dr.power : dr.i_pin[0];
+                }
+                if (pwl::static_reading(*graph_, *pool_, stage_x2_, d.branch, dr)) {
+                    r2 = d.power ? dr.power : dr.i_pin[0];
+                }
+                return c * r1 + (Real{1} - c) * r2;
+            }
             if (!pwl::static_reading(*graph_, *pool_, x, d.branch, dr)) return 0;
             return d.power ? dr.power : dr.i_pin[0];
         }
@@ -867,6 +899,7 @@ private:
             t_last_ = t0;
             started_ = true;
             if (line0) {
+                const StageStart stage(*this, view);
                 eval(t0, xs, ms, row_, false, view.cap_start, view.st_start);
                 for (auto& r : recs_) r.event(row_, Recorder::Resolution::Settled);
                 ++n_jumps_;
@@ -883,6 +916,7 @@ private:
         } else if (!event_at_last_ && (!(ms == mask_last_) || !same(xs, x_last_))) {
             // the engine restarted from another state than it committed
             // (a restart step's line: its start right limit)
+            const StageStart stage(*this, view);
             eval(t0, xs, ms, row_, false, view.cap_start, view.st_start);
             for (auto& r : recs_) r.event(row_, Recorder::Resolution::Settled);
             ++n_jumps_;

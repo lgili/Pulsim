@@ -320,7 +320,7 @@ def mean_step_right_limits(result, st: np.ndarray, mk: "np.ndarray | None",
     return st, mk, True
 
 
-def _quadrature_rows(result, n: int):
+def _quadrature_rows(result, n: int, stage: bool = False):
     """``(rows, states, masks)``: the rows of ``result`` (``n`` of them; a
     :func:`with_inner_events` view's inner rows matched by time, a
     :func:`solved_part`'s offset applied) whose step the restart rule
@@ -353,8 +353,47 @@ def _quadrature_rows(result, n: int):
             sel.append(j)
     if not rows:
         return None
-    return (np.asarray(rows, dtype=np.int64), np.asarray(qs["states"], dtype=float)[sel],
-            np.asarray(qs["switch_states"], dtype=bool)[sel])
+    out = (np.asarray(rows, dtype=np.int64), np.asarray(qs["states"], dtype=float)[sel],
+           np.asarray(qs["switch_states"], dtype=bool)[sel])
+    if stage:   # (c, X1) of each start that is a stage combination (NaN c: a solved start)
+        if "stage_c" not in qs:
+            return None
+        out += (np.asarray(qs["stage_c"], dtype=float)[sel],
+                np.asarray(qs["stage1"], dtype=float)[sel])
+    return out
+
+
+def newton_stage_starts(result, n: int, builder, bid: int):
+    """``(rows, i, p)`` at the line starts of ``result`` (``n`` rows) that are the restart
+    rule's stage combination ``q = c·X1 + (1 − c)·X2`` (``quadrature_starts['stage_c']``):
+    a static Newton device's current and power there as the step integrates them,
+    ``c·r(X1) + (1 − c)·r(X2)``, not the law AT ``q`` (a reading of no state the circuit
+    was in: ll13's freewheel diode turning off inside a step read 1.7e8 A there). ``p`` is
+    ``v(nodes[0], nodes[1])·i`` at each stage. None: no such start, or not such a device."""
+    qr = _quadrature_rows(result, n, stage=True)
+    if qr is None or builder is None:
+        return None
+    rows, q, _, c, x1 = qr
+    ok = np.isfinite(c) & (c != 1.0)
+    if not ok.any():
+        return None
+    rows, q, c, x1 = rows[ok], q[ok], c[ok], x1[ok]
+    from . import _pulsim
+    desc = next((d for d in builder.components() if d.get("branch_id") == bid), None)
+    nodes = (desc or {}).get("nodes") or ()
+    if len(nodes) < 2 or None in nodes[:2]:
+        return None
+    x2 = (q - c[:, None] * x1) / (1.0 - c[:, None])
+    r = []
+    for x in (x1, x2):
+        got = _pulsim.static_device_readings(builder.graph, builder.pool,
+                                             np.ascontiguousarray(x), int(bid))
+        if got is None:
+            return None
+        i = np.asarray(got[0], dtype=float)
+        v = node_voltage_trace(x, int(nodes[0])) - node_voltage_trace(x, int(nodes[1]))
+        r.append((i, v * i))
+    return (rows, c * r[0][0] + (1.0 - c) * r[1][0], c * r[0][1] + (1.0 - c) * r[1][1])
 
 
 def quadrature_limits_view(result, n: int):
