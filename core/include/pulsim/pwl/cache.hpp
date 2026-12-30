@@ -1996,7 +1996,7 @@ public:
             }
             e.solver = sparse::make_default_solver(
                 pool_.state_size(graph_), sparse::Backend::Auto);
-            e.solver->set_pivot_nominal(pivot_nominal_);
+            if (pivot_nominal_) e.solver->set_pivot_nominal(pivot_nominal_);   // undeclared: one test
             const sparse::Matrix& J = e.J;
             if (!analyze_shared_(*e.solver, J, dt > Real{0})) {
                 throw SingularError(std::format(
@@ -2254,7 +2254,7 @@ public:
             // The caller may override via set_rank1_backend(...).
             rank1_solver_ = sparse::make_default_solver(
                 pool_.state_size(graph_), rank1_backend_hint_);
-            rank1_solver_->set_pivot_nominal(pivot_nominal_);
+            if (pivot_nominal_) rank1_solver_->set_pivot_nominal(pivot_nominal_);
             if (!analyze_shared_(*rank1_solver_, J, dt_ > Real{0})) {
                 throw SingularError(std::format(
                     "PwlStateSpaceCache::solve_rank1: initial analyze "
@@ -2755,7 +2755,7 @@ private:
         // paper-comparison purposes.
         auto solver = sparse::make_default_solver(
             pool_.state_size(graph_), sparse::Backend::Auto);
-        solver->set_pivot_nominal(pivot_nominal_);
+        if (pivot_nominal_) solver->set_pivot_nominal(pivot_nominal_);
         if (!analyze_shared_(*solver, J, dt > Real{0})) {
             return std::unexpected(make_cache_error_(
                 CacheError::Kind::StructurallySingular, mask, dt, J,
