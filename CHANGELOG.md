@@ -29,6 +29,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   (95.7307 at `dt`/10, `dt`/100 and `trbdf2`); `ll14` D_buck 0.301381 -> 0.301597 W
   (`dt`/10 0.301769, `trbdf2` 0.301778); `ll15` D_boost 8.95320 -> 8.95323 W (`dt`/10
   8.95969, `trbdf2` 8.95978); E_total of each moves with its P_avg.
+  Not covered (independent review, 2026-12-30): the stage values reach the POWER readings
+  only. `device_loss_summary` `i_avg` / `i_rms` of such a diode still integrate the plain
+  current line on a restart step (`ll13` D_free over [0, 6 µs]: summary `i_avg` 0.014297 A,
+  `res.avg` and the in-loop reader 0.016201 A, `dt`/10 0.016025 A: −11 %, as before). For a
+  level-1 MOSFET / IGBT only the in-loop `Recorder` changed (a half-bridge MOSFET 0.1794 ->
+  0.1644 W, `dt`/10 0.1639 W); `res.avg` still refuses them and their summary is unchanged.
+  At a very coarse step the three readers still differ by up to 1.5 % (was 5.7 %: a Shockley
+  rectifier at 20 steps per period).
 - `res.integral("p(V)")` of a source when a switch closes onto a capacitor between grid
   points (10.3 µs on a 1 µs grid) was refused (`UnsupportedError`): the held factor v(in)
   was looked for on a stored row at the instant. It is read from the first row after it:
