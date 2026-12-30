@@ -55,7 +55,9 @@
 #include <cmath>
 #include <format>
 #include <functional>
+#include <numeric>
 #include <optional>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -3488,7 +3490,7 @@ public:
             }
         }
         d.value = value;
-        graph_.note_nominals_declared();
+        graph_.note_nominal_declared(std::format("{}({})", d.node ? 'v' : 'i', d.name));
         for (auto& x : nominals_) {
             if (x.name == d.name && x.node == d.node) { x = std::move(d); return; }
         }
@@ -3511,13 +3513,55 @@ public:
     /// `through=`, else the largest declared current nominal of a branch
     /// incident on it, else nu_v x 1 S; a branch's own row (a voltage
     /// equation) takes the larger nu of its two pins.
+    /// Derived nominals (with `node_unit`, one per node, as ir::Circuit passes it): a node
+    /// with no declaration takes the largest nominal declared on a node of the same unit
+    /// that it reaches through devices, not through ground (declare a converter's DC bus
+    /// and its switch, phase and rectifier nodes follow; a control or thermal node, or a
+    /// part behind a transformer, does not); a node's row likewise takes the largest
+    /// current nominal declared in its network when none touches it. Example 22 (a PFC + six-step drive) with the bus
+    /// alone declared left its motor phases at 1 V: their weak island failed the Newton
+    /// step test by 1e-9 V and 0.34 % of the solves ran to the budget.
     struct NominalTables { std::vector<Real> nu, rho; };
-    [[nodiscard]] NominalTables nominal_tables() const {
+    [[nodiscard]] NominalTables nominal_tables(std::span<const std::string_view> node_unit = {}) const {
         NominalTables t;
         if (nominals_.empty()) return t;
         const auto n = static_cast<std::size_t>(pool_.state_size(graph_));
         t.nu.assign(n, Real{1});
         std::vector<Real> incident(n, Real{0});
+        const auto n_nodes = static_cast<std::size_t>(graph_.num_nodes());
+        const bool derive = node_unit.size() == n_nodes;
+        std::vector<Index> up(derive ? n_nodes : 0);   // the networks: nodes joined not through ground
+        std::iota(up.begin(), up.end(), Index{0});
+        const auto root = [&](Index i) {
+            while (up[static_cast<std::size_t>(i)] != i) {
+                i = up[static_cast<std::size_t>(i)] = up[static_cast<std::size_t>(up[static_cast<std::size_t>(i)])];
+            }
+            return i;
+        };
+        if (derive) {
+            for (Index b = 0; b < graph_.num_branches(); ++b) {
+                const auto& br = graph_.branch(b);
+                if (br.from == topology::Graph::ground() || br.to == topology::Graph::ground()) continue;
+                up[static_cast<std::size_t>(root(br.from))] = root(br.to);
+            }
+            std::vector<char> declared(n_nodes, 0);
+            for (const auto& d : nominals_) {
+                if (d.node) declared[static_cast<std::size_t>(node_id_of(d.name))] = 1;
+            }
+            for (std::size_t i = 0; i < n_nodes; ++i) {
+                if (declared[i] || node_unit[i] == "?") continue;   // an unknown unit follows nothing
+                Real best = Real{0};
+                for (const auto& d : nominals_) {
+                    if (!d.node) continue;
+                    const auto j = static_cast<std::size_t>(node_id_of(d.name));
+                    if (node_unit[j] == node_unit[i]
+                        && root(static_cast<Index>(j)) == root(static_cast<Index>(i))) {
+                        best = std::max(best, d.value);
+                    }
+                }
+                if (best > Real{0}) t.nu[i] = best;
+            }
+        }
         for (const auto& d : nominals_) {
             if (d.node) {
                 t.nu[static_cast<std::size_t>(node_id_of(d.name))] = d.value;
@@ -3536,6 +3580,20 @@ public:
         for (Index i = 0; i < graph_.num_nodes(); ++i) {
             const auto k = static_cast<std::size_t>(i);
             if (incident[k] > Real{0}) t.rho[k] = incident[k];
+        }
+        // derived: a node no declared current touches takes the largest one declared in its
+        // network on a node of its unit (a rectifier's p / n behind the diodes follow the
+        // source's current: with nu_v x 1 S their rows read 1e7 times too large at 10 uA)
+        for (std::size_t k = 0; derive && k < n_nodes; ++k) {
+            if (incident[k] > Real{0} || node_unit[k] == "?") continue;
+            Real best = Real{0};
+            for (std::size_t j = 0; j < n_nodes; ++j) {
+                if (incident[j] > Real{0} && node_unit[j] == node_unit[k]
+                    && root(static_cast<Index>(j)) == root(static_cast<Index>(k))) {
+                    best = std::max(best, incident[j]);
+                }
+            }
+            if (best > Real{0}) t.rho[k] = best;
         }
         for (const auto& d : nominals_) {
             if (d.node && d.through > Real{0}) {

@@ -6,7 +6,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-### Fixed (wave 64a-10): the loss summary's currents and mode-change steps of Newton devices; inrush sub-stepping on by default
+### Fixed (wave 64a-10): the loss summary's currents and mode-change steps of Newton devices
 
 - `device_loss_summary` of a Shockley diode (and a level-1 MOSFET / IGBT) on a `pwl`
   restart step: its `i_avg` / `i_rms` integrated the current's line from the plain step
@@ -37,8 +37,28 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   (3.26420 / 3.26420); `E_total` of each moves with its `P_avg`. `trbdf2`: `ll13` D_free
   `P_avg` 0.0020476627 -> 0.0020476797; `esdirk43`: 0.0020453684 -> 0.0020453747 (witness
   `trbdf2` rtol 1e-9 0.0020614704: toward).
+  Not covered (independent review, 2026-12-30): at a coarse step the summary now shows
+  the coarse run's own result (it agrees with `res.avg` and the in-loop `Recorder`), and
+  three readings of the reviewer's circuits are further from `pwl` `dt`/100 and `trbdf2`
+  rtol 1e-9 than before, where the negative energies cancelled part of the step error: a
+  clamp diode's `P_avg` -0.49 % -> +1.23 %, an LC rectifier's freewheel diode -3.34 % ->
+  +3.48 %, a boost diode beside a level-1 MOSFET +0.156 % -> +0.167 % (a rectifier into RC
+  improves, -2.24 % -> +0.29 %). The summary and `res.avg` do not agree within 1e-9 on
+  every circuit: that clamp differs by 2.8e-4 and that boost diode by 1.7e-3 (the latter
+  before this change too). And `trbdf2` is no witness for `ll13` D_free `P_avg`: `pwl`
+  reads 0.001638 W at `dt`/10 and `dt`/100, `trbdf2` 0.002053 / 0.002064 / 0.002070 W at
+  rtol 1e-6 / 1e-9 / 1e-11, the gap booked in one spike a period where v(sw_out) reaches
+  1.48e8 V (about 1.5e-9 J each): a `trbdf2` solve defect, open.
+
+### Changed (wave 64a-10): `engine='pwl'` sub-steps an unresolved inrush by default
+
 - `engine='pwl'`: the inrush sub-step judge (round 64a-8) is ON by default;
-  `PULSIM_INRUSH_SUBSTEP=0` in the environment turns it off. Decided by three measured
+  `PULSIM_INRUSH_SUBSTEP=0` in the environment turns it off (read on every run; only the
+  exact value `0` does, `false` / `off` / an empty value leave it on; there is no
+  Python-level option yet). Results change only on runs where the judge fires: an
+  independent review saw 22 steady-state runs bit-identical and, on the 4 of 10 start-ups
+  where it fires, the capacitor voltage closer to `dsed` at every grid point (largest
+  error 3.36 V -> 1.3e-3 V). Decided by three measured
   conditions: no reference reading moves away from `dsed` (two move toward it:
   `boost_pfc_open_loop` D2 / D3 `duty_conducting` 0.3484395 -> 0.3484399, `dsed`
   0.3484832); on the 110 references whose solve it does not change, instructions per
@@ -52,6 +72,26 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   The order test of the event split measures from T/200 now (the judge sub-steps the
   sine / table current cases at T/50 and T/100 only, so a ratio of differences across
   T/50..T/400 mixed two regimes: 1.09 with errors smaller at every N).
+
+### Fixed (nominal values: the cap's warning, its floor, and the undeclared cost on `trbdf2` / esdirk43)
+
+- The cap warning (`NominalWarning`, `trbdf2` / esdirk43) named unknowns nobody declared: a 5 V PWM source into 1 kOhm and 1 uF with only `v(o)` declared warned "nominal 1 A declared for i(V) ... declare about 5e-03 A" (1 A is the default). It now speaks only of declared nominals; a default is still capped, silently. Measured over 40 circuits x 2 engines declared at twice their peaks: 16 runs warned, now 0; the same circuits declared 1000x too large warn once each (80 of 80), as before.
+- An honestly declared run that starts from zero no longer takes steps forced at the h floor at its start ("N step(s) were accepted with the error estimate above tolerance"). The cap followed the state down to zero (`atol x 10 x` a peak that grows from 0), which leaves the error test relative only: the step must be about `rtol^(1/3) t`, under the h floor for the first tens of `h_min` (a two-stage LC took 25 steps under 1e-12 s). The declared nominal is now used as declared over the run's first 1e-6 of its span (it was only before the first nonzero value); nothing changes when nothing is declared. Forced steps over 80 runs (40 circuits x 2 engines) declared at twice their peaks: 30 -> 3 (transformers 2..5 -> 0, two-stage LC 5 -> 0; the 3 left are a half-wave that forces 1 step undeclared too); the tests' half-wave 14 -> 1, their two-stage LC 11 -> 0 (5321 -> 5296 steps; undeclared 5145). Left: the tests' half-wave still forces 1 step (undeclared: 0), at the diode's first turn-on at 22 us, where the inductor current starts from zero again. A cap floor of 1e-3 of the nominal for the whole run cured that one too but let a nominal 1e6x too large move the rectifier's average 2.1e-4 again: not adopted. A nominal 1000x .. 1e8x too large is capped as before (half-wave: 5.26e-8 `trbdf2`, 2.54e-5 esdirk43 from the honest run, the same at every factor); a nominal of 1 on every unknown reads the undeclared run within 2.7e-7 (was 2.5e-6; 2031 steps for 2045, was 2160). Declared runs on these two engines take slightly different steps than in the previous build.
+- The undeclared path of `trbdf2` / esdirk43 cost up to +1.4 % instructions per step against the release line since the cap was added (the interpolation test tested for declared nominals on every unknown of every step, and the tables lived in the engine's frame). The declared tables are now one object made only when something is declared, and the undeclared interpolation loop is the release line's. Instructions per step against the release line, 11 interleaved rounds, LTO builds: RLC +1.44 % -> +0.25 %, RC +0.92 % -> +0.18 %, buck +1.05 % -> +0.30 % (`trbdf2`); RLC +0.67 % -> +0.26 % (esdirk43); at most +0.30 % on the ten cases (control copy within 0.03 %). Undeclared results bit for bit unchanged.
+
+### Added (nominal values: derived nominals, one cap on every engine, pivots on the scaled matrix)
+
+- A node without a declared nominal follows the largest nominal declared on a node of the same unit that it reaches through devices, not through ground (add-variable-nominal-and-units 5.2's leftover). Declare a converter's DC bus and its switch nodes, motor phases and rectifier nodes take the bus's nominal; a gate driver, a control node, a thermal node or a part behind a transformer keeps 1. A KCL row with no declared current on it takes the largest current nominal declared in its network (it took `nominal x 1 S`). Opt-in only by declaring: nothing declared is bit for bit as before, and `nominal_of()` still reads only what was declared (`circuit.nominal_tables()` reads what the engines use). Measured on PulsimGUI example 22 (PFC boost + six-step inverter + PMSM, `pwl`, dt 0.5 us, 0.5 s) with 400 V declared on the DC bus alone: the tables are those of the run with all eleven voltage nodes declared, and the run is that run to the digit (16 of 2 882 098 Newton solves at the iteration budget, 8 292 831 iterations, 0 round-off accepts, 0 dt halvings); before, the bus alone left 2789 of 827 000 solves at the budget in the first 0.15 s. The variable-step engines have no island rule: on the 12-device cut of that input stage `trbdf2` runs to the end with 8.5 % of its Newton solves out of iterations (esdirk43 7.8 %), declared or not, and says so.
+- A nominal declared far too large is now capped on `trbdf2` and esdirk43 too (it was on `pwl` only, while the docs said every engine): the tolerance of an unknown is `atol x min(nominal, 10 x the largest magnitude its kind has reached)`, followed as the run goes (it only rises on the accepted steps, so no step is re-judged), and the run says so once, naming the unknown and the value to declare. The cap has no absolute term there, so a circuit is capped alike per unit at every level; a run that starts from zero is therefore judged more tightly than `atol` until its values arrive (a nominal of 1 on every unknown is no longer the undeclared run bit for bit: 2.7e-7 on a 100 V rectifier, 2031 steps for 2045, with the start rule added above). Measured on a half-wave rectifier with nominals 1000 times too large, against the honestly declared run: `trbdf2` 5.3e-8 (2.4e-4 uncapped), esdirk43 2.5e-5 (6.8e-4 uncapped; the cap leaves 10x the honest tolerance, and esdirk43 follows `atol` in proportion there: 2.8e-5 undeclared at `atol=1e-5`). A 100 V island with 1e5 V declared on esdirk43 reached 557 kV; capped, 150 V, as the honestly declared run (not on every round-off draw: with the values perturbed by a few ulp, 1 of 61 draws read 5.9e7 V on one sample at t = 13.26 ms; see the known limitations).
+- Every warning about nominals is a `pulsim.NominalWarning` (a `UserWarning` subclass; they were plain `UserWarning`s). The raw kernel entries, which cannot read nominals, name the unknowns they drop (the first eight and the count).
+- `sweep_path_aware` and `monte_carlo_path_aware` on a builder that declares nominals run each point through `simulate()`, which reads them (their kernel replay dropped them, with a warning that named `run_transient`). Nothing declared: the replay, as before.
+- `engine='trbdf2'` / esdirk43 read the nominals in every test that used the scalar `atol` (3.1: the jump and commutation-instant tests, the held-inductor and no-state tests, the dense-output floor, the probe rows' noise floors; a current is judged at `atol x` its row's nominal), not only in the local-error scale. The tables are set up before the start code reads a tolerance (set up after it, a thermal RC at 250 uV kept an inconsistent start slot and rejected the first 7 trial steps). Scaling battery, worst per-unit reading against the same circuit at level 1 (levels 1e-6, 1e-3, 1e3, 1e6): `trbdf2` 4.1e-5, 1.8e-6, 1.6e-7, 1.9e-6 -> 3.2e-09, 8.7e-09, 8.9e-09, 7.8e-10; esdirk43 3.0e-7, 2.3e-8, 6.3e-9, 6.3e-9 -> 6.5e-09, 2.2e-09, 2.3e-10, 2.3e-10. Failing battery cells (of 141, pinned with their measured number): 42 -> 32 (the six refused microampere-bridge cells run; what is left is step and reject counts and the bridge's diode-state warning).
+- The singular-pivot test of the step matrix reads the scaled matrix when nominals are declared (4.1): a pivot under the absolute `1e-14` is accepted when it is at least `1e-14 x rho_row / nu_column`. Pivot choice is unchanged and a nominal never tightens the test. A diode bridge at microampere level (1e4 Ohm x 1e6, `g_off` 1e-15 S) was refused by every engine (`pwl` SingularError, `trbdf2` / esdirk43 abort at t = 0, `dsed` "floating island": its port problem factors through the same cache, which is what the 4.3 diagnosis found); declared it runs on all four and reads its 1 A copy's capacitor voltage within 1e-6. Undeclared it is refused as before.
+- The loss summary's diode check ("held in a state its commutation rule forbids") reads the diode's nominal (7.1 / 6.5, new `pulsim/_scale.py`): its 1 mV bands are 1e-3 of it. The warning of the 10 MV rectifier (a landed sample 1.7 mV past a 70 kV threshold; reproduced on `pwl` at dt = 1e-7 for levels 1e5 .. 1e7, not at dt = 1e-6) is gone with nominals declared.
+
+### Fixed (weakly held islands: what the tests check)
+
+- The island reproducer checked the bus only. It now checks the island's own summed current balance (1.1e-10 A, the readers' round-off), and three closed-form islands pin the value: a leak divider (2.5e-10 per unit), two islands (2.8e-10) and a diode bridge held by two leaks (3.2e-4 .. 3.7e-4 against 3.5e-4 undeclared). What pins an island's voltage is its leak balance, not a charge: its level moves 0.3 V per nanoampere over a 3e-9 S hold, so two runs whose inductor current reaches zero one step apart differ by 270 V at that sample while both obey the balance.
 
 ### Fixed (wave 64a-9): readings of Newton devices on restart steps, p(V) off the grid, product-reading memory
 
@@ -454,14 +494,77 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   of the inductor it is fed from). Both sit inside the rectifier pair's current residual,
   which this change reduced and did not remove: a diode's current is read as g_on times a
   difference of recovered node voltages, and in a mode with an inductor cut-set those carry
-  about 2e-6 V of rounding (up to 2.11e-3 A at 1 kS; `docs/known-limitations.md`). `max
-  v(s2)` 98.0181 -> 98.0178 V has no witness (`trbdf2` reads 165.8 V at rtol 1e-9 and
-  170.9 V at 1e-11 there). Four more references are no longer bit-identical and stay below
+  about 2e-6 V of rounding (up to 2.11e-3 A at 1 kS; removed by the next entry). `max
+  v(s2)` 98.0181 -> 98.0178 V moves toward the independent 40-digit solution
+  (`benchmarks/tools/exact_truth.py`: 98.017846 V just after the event at 8.108166 us;
+  `trbdf2` is no witness there, it reads 165.8 V at rtol 1e-9 and 170.9 V at 1e-11). Four more references are no longer bit-identical and stay below
   the readings gate's threshold (differences of 1e-10 to 1e-8 relative):
   `half_bridge_transformer_dc` (its event times equal to 1e-15 s), `inductor_chain_step`,
   `motor_induction_locked_rotor`, `half_bridge_inverter_lc`. The refinement now runs on
   every mode with algebraic unknowns, the rank-deficient ones included, so results move at
   round-off level on circuits with inductor cut-sets.
+- `engine="dsed"`: the stored rows of a mode whose recovery map cancels are exact to
+  rounding of the result. On `psfb_full_bridge_zvs`, while one rectifier diode alone
+  carries the output inductor, the map from the state to the node voltages has entries of
+  1/g_off (1e9 V/A): the plain sums cancelled 2e10 V down to 36 V and left 2e-6 V on the
+  diode's two nodes, 2.1e-3 A through its 1 kS. The diode currents read from the rows
+  missed KCL at the rectifier node by that much (3.3e-3 A in 3.1.0), and a diode's
+  `i_peak` was the largest of those rows. The reduction now keeps the low parts of its
+  refined maps, and stored rows, right limits, the readers' sample points and the in-loop
+  recorders' rows are summed without rounding error and rounded once; guards and
+  propagation are untouched (event
+  times and row times are the same to the bit on the 114 references and the battery).
+  KCL on those rows: 2.1e-3 A -> 1.3e-11 A. Eight `dsed` readings of that reference move,
+  all toward `trbdf2` at rtol 1e-9: D5 / D6 `i_peak` 19.89554 / 20.33251 -> 19.89650 /
+  20.33174 A (witness 19.89652 / 20.33177 A; the 40-digit solution 19.896522 / 20.331774 A;
+  the rows sample the peak 2e-5 / 3e-5 A low, `dt=1e-9` reads it within 9e-6 A), `i_avg`
+  8.17053 / 8.09103 -> 8.170632 / 8.091130 A (witness within 2.1e-7 A), `i_rms` and `P_avg`
+  within 2e-7 A and 5e-9 W. Rows of other circuits change in their last bits only (below
+  1e-9 of a column's scale; no other reading moves past 1e-6).
+- `engine="dsed"` costs what 3.1.0 cost again on runs with many stored rows. Since
+  2026-12-19 the output rule also compared each mode against the flow's first call, and
+  nearly every stored row then solved its step twice and built its sums three times: a
+  snubbed boost took 1.56x the engine time of 3.1.0, a half-wave rectifier at 100 kHz
+  1.41x, a ZVS half bridge 1.29x, on the same events and rows. The second solve can only
+  lengthen the step when its input fits a probe the first solve failed; that is now read
+  on the failing row alone and the solve is skipped when it cannot matter (the same result
+  to the bit: `PULSIM_TEST_CHORD_FULL_G_PASS` runs it whole, and times, events and rows
+  are unchanged on the 114 references and the standing battery). Against 3.1.0, medians of
+  9 interleaved rounds over the 47 comparable battery and cost cases: the snubbed boost
+  1.045x, the half-wave rectifier 0.99x, the ZVS half bridge 0.84x. Re-measured
+  2026-12-30 in instructions per whole `simulate()` call (3 interleaved rounds, spread
+  below 0.5 %; engine CPU on the shared machine spread up to 1.9x within one case that
+  day): 38 of the 47 within 1.03x of 3.1.0 or below, nine above (the snubbed boost 1.11x,
+  a MOSFET leg 1.08x, a flyback 1.06x, a snubbed buck, the half-wave rectifier at 100 kHz
+  and a diode clamp behind 1 GΩ 1.05x, three 1.03-1.04x); `flyback_converter` 1.41x and
+  `cl_buck_pi` 1.31x (2.5 % / 5.5 % more stored rows), not yet traced.
+- `engine="dsed"`: the exact row sums of the entry above now reach every mode whose
+  recovery map can lose digits, not only the modes whose reduction the refinement moved by
+  more than 1e-12. The low parts are kept wherever Skeel's condition of the algebraic block
+  (κ = ‖ |G_aa⁻¹|·|G_aa| ‖∞, an inductor cut-set held by g_off: ~g_on/g_off) times the
+  rounding unit passes 1e-12. A buck whose leakage inductor and output inductor sit in
+  series through an ON diode while the switch is OFF kept a +2.0 mA bias on that diode
+  (plain rows), and with the switch-ON modes cured the two biases no longer cancelled: D1
+  `i_avg` / `i_rms` were 4.5e-4 / 5.6e-4 A off `trbdf2` (rtol 1e-11) before the entry
+  above, 9.7e-4 / 1.2e-3 A with it, 6.3e-7 / 1.1e-6 A now (the witness moves 2.2e-6 A
+  between rtol 1e-9 and 1e-11). KCL at the diode's node on the stored rows: 1.1e-2 A ->
+  8e-13 A; a square wave into the same series pair: 9.4e-3 A -> 1.5e-11 A; three inductors
+  in series through two diodes keep 1.5e-6 A (their states miss the constraint I(L1) = I(L2)
+  by 1.8e-6 A: not a row sum; docs/known-limitations.md). Over 20 own circuits of this kind
+  (g_off 1e-9 to 1e-12, one or two inductors, a transformer in the path; 192 diode
+  readings) none moved away from `trbdf2`. The control ticks and `dsed`'s loss port
+  (`set_device_losses`: its rows at a commutation and its conduction integral) read the
+  same exact values: a 1 µs tick on a three-phase rectifier read a diode current 4.3e-3 A
+  off KCL (6e-11 A now), and a comparator with a 1 mA band 1 mA below the inductor
+  current's peak toggled 14 times where the current crosses twice (2 now); a diode's
+  conduction energy through the port read 1.1e-9 J (4e-6 relative) off `trbdf2`, 1.6e-11 J
+  now. Event times and events are unchanged to the bit (122 references and battery cases;
+  no `dsed` reading of the references moves past 1e-6; stored rows do change on more
+  references than the 7 first counted: an independent review saw 15 of 26 netlists, most
+  by 1 or 2 ulp, the largest `psfb_full_bridge_zvs` 4.4e-6 V, `active_clamp_forward`
+  2.0e-9 V, `forward_converter` 1.1e-9 V). New
+  diagnostics: `diagnostics['output_grid']['n_output_g_pass']` /
+  `['n_output_g_skipped']`, the rule calls whose second solve ran whole / was skipped.
 - `engine="dsed"`: the start warning names each discarded state once, by its device
   (`'C'`; `'Chi', 'Clo'`). It said `'x0'` on a mode without a capacitor loop and
   `'Chi', 'Chi, Clo'` on a half bridge; the start record's `states` of a mode without a

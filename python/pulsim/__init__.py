@@ -538,6 +538,7 @@ from ._ai_guide import ai_guide  # noqa: E402
 
 
 __all__ = [
+    "NominalWarning",
     "ResolutionWarning",
     "SourceTermWarning",
     "ai_guide",
@@ -1037,6 +1038,13 @@ class ResolutionWarning(UserWarning):
     (`res.resolution`). Silence with
     ``warnings.filterwarnings("ignore", category=pulsim.ResolutionWarning)``
     or by leaving ``resolution_diagnostics`` off (the default)."""
+
+
+class NominalWarning(UserWarning):
+    """A warning about declared nominal values (``set_nominal``): a nominal
+    the run capped because nothing of its kind came within a tenth of it, or
+    a raw kernel entry that does not read them. Silence with
+    ``warnings.filterwarnings("ignore", category=pulsim.NominalWarning)``."""
 
 _PKG_DIR = __import__("os").path.join(__import__("os").path.dirname(__file__), "")
 

@@ -2777,6 +2777,7 @@ inline SimulationResult run_transient(
         // pointer (instructions per step, DECISIONS 14/16/18).
         const auto lines_box = restart_rule ? std::make_unique<StepLines>() : nullptr;
         StepLines* const L = lines_box.get();
+        if (L && q_stage) L->want_stage();   // (StepLines::qc_right, q1_right)
         // The step hooks, called in the shared phases (slice 3c,
         // DECISIONS 17): probes R1 (`StepHooks::step`, the step's start
         // state and mask), R2 (`on_event`, the stamps on each side of a
@@ -7657,7 +7658,7 @@ inline SimulationResult run_transient(
                     lines.m_left[j] = stamped_mask;
                     lines.right_ok[j] = false;
                     if (lt_newton) [[unlikely]] lines.p_right_ok[j] = false;
-                    lines.qc_right[j] = std::numeric_limits<Real>::quiet_NaN();
+                    if (q_stage) [[unlikely]] lines.qc_right[j] = std::numeric_limits<Real>::quiet_NaN();
                     lines.n = j + 1;
                     if (caps) {   // the sub-step that ended at a, committed
                         lines.c_left[j].resize(es.size());
@@ -7802,7 +7803,7 @@ inline SimulationResult run_transient(
                 lines.m_right[q] = stamped_mask;
                 lines.right_ok[q] = true;
                 if (lt_newton) [[unlikely]] lines.p_right_ok[q] = false;
-                lines.qc_right[q] = std::numeric_limits<Real>::quiet_NaN();
+                if (q_stage) [[unlikely]] lines.qc_right[q] = std::numeric_limits<Real>::quiet_NaN();
                 lines.held[q] = true;   // quadrature only: no inner event
                 lines.piece[q] = false;
                 lines.n = q + 1;
@@ -9828,10 +9829,11 @@ inline SimulationResult run_transient(
             const bool piece_q = !nl_refresh_effective;
             for (Size j = 0; j < lines.n; ++j) {
                 const bool r = lines.right_ok[j];
-                const bool cj = r && !std::isnan(lines.qc_right[j]);
+                const bool cj = q_stage && r && !std::isnan(lines.qc_right[j]);
                 put_q(lines.t[j], r ? lines.right[j] : lines.left[j],
                       r ? &lines.m_right[j] : &lines.m_left[j],
-                      lines.held[j] && !(lines.piece[j] && piece_q), lines.qc_right[j],
+                      lines.held[j] && !(lines.piece[j] && piece_q),
+                      cj ? lines.qc_right[j] : std::numeric_limits<Real>::quiet_NaN(),
                       cj ? &lines.q1_right[j] : nullptr);
             }
         };
@@ -9867,7 +9869,7 @@ inline SimulationResult run_transient(
                 ca = cap(r ? lines.c_right[j] : lines.c_left[j]);
                 sa = cap(r ? lines.s_right[j] : lines.s_left[j]);
                 q1 = q_stage && r && !std::isnan(lines.qc_right[j]) ? &lines.q1_right[j] : nullptr;
-                qc = lines.qc_right[j];
+                qc = q_stage ? lines.qc_right[j] : std::numeric_limits<Real>::quiet_NaN();
             }
             hooks->line_stage(q1, qc);
             hooks->line(ta, *xa, *ma, t, x, stamped_mask, ca,
@@ -10661,19 +10663,7 @@ inline SimulationResult run_transient(
             }
         }
         if (worst == kInvalidIndex) return;
-        const auto info = pwl::describe_row(graph, pool, worst);
-        std::string who = info.kind == pwl::RowKind::NodeVoltage
-            ? std::format("v({})", graph.node(worst).name)
-            : info.kind == pwl::RowKind::SourceCurrent || info.kind == pwl::RowKind::InductorCurrent
-                ? std::format("i({})", std::string{graph.branch_name(info.index)})
-                : info.label;
-        if (info.kind == pwl::RowKind::OutOfRange) {   // a branch-form switch's current
-            for (Index b = 0; b < graph.num_branches(); ++b) {
-                if (pool.branch_var_id_for_switch(b, graph) != worst) continue;
-                who = std::format("i({})", std::string{graph.branch_name(b)});
-                break;
-            }
-        }
+        const std::string who = pwl::unknown_probe_name(graph, pool, worst);
         const auto uw = static_cast<std::size_t>(worst);
         const std::string u = opts.nominal.unit.size() == state_size && !opts.nominal.unit[uw].empty()
             ? std::format(" {}", opts.nominal.unit[uw]) : std::string{};

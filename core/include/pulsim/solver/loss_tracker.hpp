@@ -169,6 +169,14 @@ struct StepLines {
     Vector q1_start;
     std::vector<Real> qc_right;
     std::vector<Vector> q1_right;
+    // sized only in such a run (want_stage): two allocations a run otherwise, which the
+    // corrected run's operator-new budget does not have (test_zero_alloc.cpp)
+    bool stage = false;
+    void want_stage() {
+        stage = true;
+        qc_right.resize(t.size(), std::numeric_limits<Real>::quiet_NaN());
+        q1_right.resize(t.size());
+    }
     StepLines() { grow(kMax); }
     // every per-row store holds at least m rows (never shrinks: a run's rows are reused)
     void grow(Size m) {
@@ -194,8 +202,10 @@ struct StepLines {
         rl_left_right.resize(m);
         p_right.resize(m);
         p_right_ok.resize(m);
-        qc_right.resize(m, std::numeric_limits<Real>::quiet_NaN());
-        q1_right.resize(m);
+        if (stage) {
+            qc_right.resize(m, std::numeric_limits<Real>::quiet_NaN());
+            q1_right.resize(m);
+        }
     }
     void clear() noexcept {
         start = false;

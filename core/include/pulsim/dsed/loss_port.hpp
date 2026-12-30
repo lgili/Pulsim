@@ -232,10 +232,17 @@ private:
     /// The full MNA vector of x under mask m (the hooks run after the event
     /// moved the adapter to the new mask; a left limit is read under the old).
     [[nodiscard]] Vector full_(Real t, const Vector& x, const MaskT& m) {
-        if (ad_.current_mask() == m) return ad_.recover_full(t, x);
+        // as the stored rows: a mode whose map sum loses digits is read rounded once
+        const auto read = [&] {
+            Vector f = ad_.recover_full(t, x);
+            if constexpr (requires { ad_.refine_full_into(t, x, f, Real{0}); })
+                ad_.refine_full_into(t, x, f, Real{0});
+            return f;
+        };
+        if (ad_.current_mask() == m) return read();
         const MaskT keep = ad_.current_mask();
         ad_.set_mask(m);
-        Vector f = ad_.recover_full(t, x);
+        Vector f = read();
         ad_.set_mask(keep);
         return f;
     }
@@ -293,6 +300,27 @@ private:
         if (it == modes_.end()) {
             const MaskT keep = ad_.current_mask();
             auto e = detail::make_period_mode(ad_, m, obs_, true);
+            // the observable rows from the map's low parts too (as the stored rows): the
+            // plain rows of an ON diode's current carried the map's rounding (a +2 mA bias
+            // through an inductor cut-set held by g_off) into the conduction energy
+            if constexpr (requires { ad_.recover_lo(); }) {
+                const auto [Rl, rl] = ad_.recover_lo();
+                if (Rl != nullptr && Rl->cols() == e.n && Rl->rows() == e.Rx.rows()) {
+                    Vector dc(e.n + 1);
+                    for (std::size_t j = 0; j < obs_.size(); ++j) {
+                        const auto& o = obs_[j];
+                        dc.setZero();
+                        for (const auto& [idx, coef] : o.w) {
+                            dc.head(e.n) += coef * Rl->row(idx).transpose();
+                            dc[e.n] += coef * (*rl)[idx];
+                        }
+                        if (o.bit >= 0) dc *= m.get(static_cast<Size>(o.bit)) ? o.g_on : o.g_off;
+                        e.C.row(static_cast<Index>(j)) += dc.transpose();
+                    }
+                    if (e.modal && !obs_.empty())
+                        e.Rm = (e.C * e.d.cwiseInverse().asDiagonal()).template cast<detail::Cplx>() * e.V;
+                }
+            }
             ad_.set_mask(keep);
             // observables are (v, i) pairs read only as products: a v across an island's
             // boundary (an OFF g_off = 0 element) meets an identically zero i, so v·i = 0

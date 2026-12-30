@@ -205,7 +205,9 @@ Top-level fluent builder. Stores a `Graph` (topology) + `DevicePool` (per-device
 | Method | Notes |
 |---|---|
 | `b.set_nominal(name, value, *, through=None)` | Declares the magnitude of one unknown: a node (`"out"` / `"v(out)"`) or a device state (`"L1"` / `"i(L1)"`). `engine='pwl'` then passes its transient Newton step test per unknown at `tol_newton_dx * max(1, nominal)` (the nominal capped at 10x the largest magnitude of its kind in the iterate, voltages by voltages and currents by currents; one warning per run names a nominal above 10x the largest value its kind reached in the run's converged solves). Refused: a value outside 1e-30 .. 1e30 (`OptionsError`); ground, an unknown name, a name that is both a node and a device (`NetlistError`); the residual tests, the DC operating point and `dsed` are unchanged. With nominals declared `pwl` also passes a step that moves a weakly held island's nodes together when the island's summed current balance cannot tell the iterates apart (`res.newton.nominal_island_accepts`), and `trbdf2` / `integrator='esdirk43'` judge each capacitor voltage and inductor current at `atol * nominal + rtol * max|y|`. The raw kernel entries (`run_transient`, `run_transient_with_chain`, `run_transient_trbdf2`) do not read nominals and warn when the circuit declares any. Nothing declared: every engine runs bit for bit as before. See [Scaling and units](scaling-and-units.md) and [Declaring nominal values](domains.md#declaring-nominal-values). |
-| `b.nominal_of(name)` / `circuit.nominal_of(name)` | The declared value, or `None`. |
+| `b.nominal_of(name)` / `circuit.nominal_of(name)` | The declared value, or `None` (a derived nominal is not a declaration). |
+| `circuit.nominal_tables()` | `(nu, rho)`, what the engines use, per unknown and per row: the declared values, and for a node without one the largest nominal declared on a node of its unit that it reaches through devices (not through ground). Empty when nothing is declared. |
+| `pulsim.NominalWarning` | The category of every warning about nominals (a `UserWarning`): `warnings.simplefilter("error", pulsim.NominalWarning)`. |
 | `pulsim.suggest_nominals(b)` | Proposed values with reasons; applies nothing. |
 
 ### Source devices
@@ -1076,6 +1078,7 @@ Every name in `pulsim.__all__` (3.2), with the first line of its docstring (`hel
 | `NativePwm2Switch` | class | Native 2-switch complementary PWM for DSED. Pass directly as `switch_fn=` to … |
 | `NetlistError` | exception | Inappropriate argument value (of correct type). |
 | `NewtonRoundoffBudgetExceeded` | exception | Unspecified run-time error. |
+| `NominalWarning` | warning | Every warning about declared nominal values (a `UserWarning`): a nominal capped, or dropped by a raw kernel entry. |
 | `OpAmp` | class | Saturating ideal op-amp — y = clamp(gain · (in_pos − in_neg), rails). |
 | `option_capabilities` | function | The option x engine table: ``{keyword: {engine: honoured}}``. |
 | `OptionsError` | exception | Inappropriate argument value (of correct type). |

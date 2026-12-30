@@ -97,15 +97,40 @@ Tick a task only when its whole text holds with a test.
     Halfwave steps 1091 .. 2665 -> 1930 .. 2046 (base 1991): within 5 %; reject counts are
     not (trbdf2 bridge 63 .. 111 against 84; 4 .. 8 rejects where the base has 0 on the buck
     and the thermal RC at kv = 1e-6). 62 -> 42 failing battery cells, re-pinned as measured.
+  - partial (N8, 2026-12-30): T3, T4, T7, T8, N12 and the event tolerances E24 .. E26 read
+    `atol x nominal` too (`atol_u` per unknown, `atol_r` per row; a current is judged at its
+    row's nominal). Left on the scalar: T2 (the q rows, already per row), T5 (transmission
+    lines), T6. The nominal is capped at 10x the largest magnitude of its kind (review of
+    N7, M1; no absolute term, so the cap is the same per unit at every level).
+    Battery, worst per-unit reading at kz = 1 (kv = 1e-6, 1e-3, 1e3, 1e6): trbdf2
+    3.2e-09, 8.7e-09, 8.9e-09, 7.8e-10 (N7: 4.1e-5, 1.8e-6, 1.6e-7, 1.9e-6; the halfwave oracle 1e-5 at kv = 1e-6 is met);
+    esdirk43 6.5e-09, 2.2e-09, 2.3e-10, 2.3e-10 (N7: 3.0e-7, 2.3e-8, 6.3e-9, 6.3e-9). The tables are set up before the start code
+    (after it, the thermal RC rejected its first 7 trial steps at kv <= 1e-5: review L3, cured). The
+    microampere buck (kz = 1e6, kv = 1e-6) still rejects hundreds of steps: its Newton tests are
+    absolute (5.2 on trbdf2, not started).
+  - N9 (2026-12-30): the nominal is used as declared over the run's first 1e-6 of its span (a
+    cap that followed a zero start down left the error test relative only: forced steps on 80
+    runs declared at twice their peaks 30 -> 3, all 3 also forced undeclared; left: 1 on the
+    tests' half-wave at the diode's first turn-on, undeclared 0); the cap warning names declared nominals only (16 of 80
+    honestly declared runs named a default `i(V)`, now 0). Battery: every cell passes or
+    matches its pin (132 passed, fuzz seeds 0..60 clean); its worst-per-unit table was not
+    re-measured.
 - [ ] 3.2 dsed: the output rule's per-state `atol·ν_k` (D1–D3).
   Not started: `output_tol_` is per dsed state and per output row; it needs the map from a
   mode's states (`state_row_indices`) to the unknowns' nominals and the adapter's `nominal`
   view filled from `_dsed_dispatch`.
+  Still not started in N8 (the dsed adapter now receives the nominals for its pivot test
+  only, 4.1). The clamp oracle was not run either.
 - [ ] 3.3 Run the cost gate on the undeclared path: LTO, ≥ 7 interleaved rounds, control copy.
   - N7 (2026-12-29): measured for this round's C++ (44c652acf against 6195a81b8, archive
     builds with LTO, 15 interleaved rounds, a byte copy of the base as control; fixed-engine
     and trbdf2 cases, instructions per step). The run ended after this text was committed:
     its numbers are in the handover's N7 section. Not ticked: the later phases' cost is theirs.
+  - N9 (2026-12-30): N8 cost the undeclared `trbdf2` / esdirk43 path up to +1.44 % per step
+    (carried by a714b07dd's per-unknown branch in the interpolation test); now at most +0.30 %
+    on the review's five circuits per engine and the two N-line cases (LTO archive builds
+    against fbe92e9b8, 11 interleaved rounds, control within 0.03 %; the handover's N9
+    section). Not ticked: the later phases' cost is theirs.
 - **Oracle:**
   - Battery cells: the trbdf2 halfwave at kv = 1e-6 within 1e-5 of the kv = 1 run (today
     +2.1e-3).
@@ -125,6 +150,15 @@ Tick a task only when its whole text holds with a test.
 
 - [ ] 4.1 Pivot tests L1 and L2 become `|pivot| < 1e-14·ρ_r/ν_c` when nominals are declared.
   Pivot choice is unchanged.
+  - partial (N8, 2026-12-30): L1, the full factor's test (`sparse::PivotNominal`, set on
+    every factor of the cache by `sim::Simulation` and by the dsed adapter): a pivot under
+    the absolute 1e-14 passes at `1e-14·ρ_r/ν_c`, only where `ρ_r/ν_c < 1` (a nominal never
+    tightens it). L2, the partial refactor's test, is unchanged: it falls back to the full
+    factor. Direct LU test: `test_pulsim_lu_solver.cpp` (a matrix scaled by 1e-15: refused
+    bare, factored with nominals, a pivot 1e-15 of its row still refused). Battery: the
+    bridge at kz = 1e6 runs on pwl, trbdf2, esdirk43 and dsed and reads v_C within 1e-6 of
+    its kz = 1 copy (`test_nominal_cap_and_derived.py`); undeclared it is refused as before.
+    kz = 1e9 was not run.
 - [ ] 4.2 `kWeak` / `kWeakResistor` / `find_islands` (L3–L5) become `1e-6·ρ/ν`. Apply the
   rcond test (L9) and the right-limit QR (L11) to scaled rows.
   - partial (N7, 2026-12-29): the `1e-6·ρ/ν` weak rule exists at one call site only, the
@@ -133,6 +167,11 @@ Tick a task only when its whole text holds with a test.
 - [ ] 4.3 Diagnose the dsed refusal at kz = 1e6 ("settled diode mode violates the law of D4")
   before converting it: likely D10 / D11, but confirm the mechanism with numbers. Convert the
   band that decides it.
+  - done (N8, 2026-12-30): not D10 / D11. The refusal is the cache's LU pivot test at node
+    n (pivot about 1e-15 S under the absolute 1e-14): dsed's port problem (`port_solve_` ->
+    `cache_.solve_at`) factors through the same cache and `refuse_on_island_` relabels the
+    singular factor as a floating island. pwl, trbdf2 and esdirk43 fail at the same pivot.
+    Cured by 4.1 on all four engines; no dsed band was converted.
 - **Oracle:** the 1e4 Ω bridge at kz = 1e6 and 1e9 runs on pwl, trbdf2, esdirk43 and dsed
   with nominals declared, taking 10 of 10 recharges, with v_C per unit within the battery band
   (today all three engines refuse). With no nominal declared it still refuses with the same
@@ -182,10 +221,22 @@ Tick a task only when its whole text holds with a test.
     0.3647 s at the 1150 s cap, 4.7 % at the budget). With the three motor phases left
     undeclared: 0.2976 s at the cap, 1.2 % at the budget (the failing step is on an
     undeclared node: the rule needs a nominal on every node of the island).
+  - N8 (2026-12-30), derived nominals: an undeclared node follows the largest nominal declared
+    on a same-unit node of its galvanic network, a node row the largest declared current
+    (`CircuitBuilder::nominal_tables(node_unit)`; only on the declared path). Example 22 with
+    the DC bus alone declared: tables equal to the eleven-node declaration; 0.5 s reached,
+    16 of 2 882 098 solves at the budget (0.00056 %), every state's rms / average / last /
+    max equal to the fully declared run (difference 0). Known cost (review, 2026-12-30): a
+    95 uV sense node beside a declared 325 V bus is judged at 325 on trbdf2 (4.2e-4 against
+    3.4e-5 undeclared) until it is declared; documented, no per-unknown cap yet.
 - [ ] 5.3 The trbdf2 "unresolvable" test becomes per node (N11).
 - [ ] 5.4 Run the device × range matrix: MOSFET L1, IGBT, Shockley, Lauritzen, saturable
   inductor, at nA, µA, A and kA, with nominals from `suggest_nominals`. Grade each reading
   against dsed (value oracle) before landing. Fuzz seeds 0..60 at 1e-12.
+  - N8 (2026-12-30): run UNDECLARED as the bit-identity control (MOSFET L1, IGBT, Shockley,
+    saturable inductor x nA / uA / A / kA x pwl / trbdf2 / esdirk43; `.scratch/n8/matrix54.py`):
+    48 of 48 cells equal to the N7 package. Not run with `suggest_nominals`, not graded
+    against dsed, Lauritzen not in the matrix.
 - **Oracle:**
   - the battery's Newton-device circuits (buck MOSFET L1) are per-unit invariant across
     kz × kv;
@@ -218,6 +269,12 @@ Tick a task only when its whole text holds with a test.
     `python/pulsim/__init__.py`. Not reproduced on today's head: the battery's halfwave
     (V_f form and V_th = 0.7·kv form) and bridge on pwl at kv = 1, 1e3, 1e4, 1e5, 1e6 give no
     warning and 0 rule violations. 6.1 .. 6.4 not started.
+  - done (N8, 2026-12-30): reproduced with the design's own script (halfwave, V_th form,
+    pwl at dt = 1e-7: one sample 1.7 mV past the 70 kV threshold at kv = 1e5 and 1e6, eleven
+    samples at 1e7; nothing at dt = 1e-6, which is why N7 saw none). The reader's bands are
+    1e-3 of the diode's nominal when nominals are declared (`_scale.node_nominal`, read only
+    where a violation was found): no warning at kv = 1e5 .. 1e7 declared
+    (`test_readers_nominal.py`). Undeclared: unchanged. 6.1 .. 6.4 not started.
 - **Oracle:**
   - the battery's commutation counts are per-unit invariant;
   - the pwl kv = 1e5 warning is gone;
@@ -239,6 +296,9 @@ Tick a task only when its whole text holds with a test.
 - [ ] 7.1 Readers P1–P5, R8 and L10 read ν from the result through the new module
   `pulsim/_scale.py`. The implausible-voltage warning judges a declared node against its own
   nominal (O4, P6). Hints (D12) are in the node's nominal.
+  - partial (N8, 2026-12-30): `pulsim/_scale.py` exists (`node_nominal`, declared or
+    derived) with one reader on it, the diode forbidden-state check (6.5). P1 .. P5, R8, L10,
+    the implausible-voltage warning and the hints are untouched.
 - [ ] 7.2 Add a "Scaling and units" docs page. Tolerance pages state "per unit of nominal"
   when declared. Update `known-limitations.md` rows by their measured outcome. Add a CHANGELOG
   entry.
@@ -249,6 +309,10 @@ Tick a task only when its whole text holds with a test.
 - [ ] 7.3 Remove every remaining battery xfail, or keep it with its measured reason.
   - partial (N7): the weak-island xfail is removed. The battery has no xfail: its 42 failing
     cells (of 141) are pinned in `MEASURED` with the measured number. 7.1 not started.
+  - N8: 45 pinned cells -> 32 failing of 141 (35 pinned: three pass unperturbed and are kept as
+    round-off pins). Cured: the six refused bridge cells at kz = 1e6 (4.1), the thermal RC's
+    rejects, the halfwave drifts. Left: step / reject counts beyond 5 % (dsed rows, the bridge and
+    halfwave rejects, the microampere buck) and the bridge's diode-state warning on trbdf2 / esdirk43.
 - **Oracle:** the battery is green or every xfail is justified. No reader floors at 1 pA or
   1 mV on a declared nominal (diode forbidden-state check at a 1 µV, 1 nA diode with nominals
   declared).

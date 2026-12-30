@@ -854,3 +854,50 @@ TEST_CASE("PulsimSparseLuSolver trailing columns: off without set_trailing_colum
     REQUIRE(c.analyze(S));
     CHECK_FALSE(c.trailing_active());
 }
+
+// add-variable-nominal-and-units 4.1: the singular-pivot test on the scaled matrix.
+TEST_CASE("PulsimSparseLuSolver: a matrix scaled by 1e-15 is refused undeclared and factored with its nominals",
+          "[sparse][pulsim_lu][factorize][singular][nominal]") {
+    // a microampere circuit's conductance matrix: every entry 1e-15 of its ampere copy
+    const Real k = 1e-15;
+    std::vector<Eigen::Triplet<Real>> tr = {{0, 0, 3 * k}, {0, 1, -1 * k}, {1, 0, -1 * k},
+                                            {1, 1, 2 * k}, {1, 2, -1 * k}, {2, 1, -1 * k}, {2, 2, 2 * k}};
+    Matrix A(3, 3);
+    A.setFromTriplets(tr.begin(), tr.end());
+    A.makeCompressed();
+    PulsimSparseLuSolver bare;
+    REQUIRE(bare.analyze(A));
+    CHECK_FALSE(bare.factorize(A));           // 3e-15 < 1e-14: the absolute test
+    CHECK(bare.numeric_singular());
+
+    // rows in 1e-15 A, unknowns in 1 V: rho / nu = 1e-15, the pivots are 1 .. 3 of it
+    PulsimSparseLuSolver scaled;
+    scaled.set_pivot_nominal(std::make_shared<const PivotNominal>(
+        PivotNominal{std::vector<Real>(3, k), std::vector<Real>(3, Real{1})}));
+    REQUIRE(scaled.analyze(A));
+    REQUIRE(scaled.factorize(A));
+    Vector b(3), x(3);
+    b << 1 * k, 0, 1 * k;
+    scaled.solve(b, x);
+    CHECK((A * x - b).cwiseAbs().maxCoeff() <= 1e-12 * k);
+
+    // the scaled test still refuses: a pivot 1e-15 of its row's scale
+    std::vector<Eigen::Triplet<Real>> ts = {{0, 0, 1 * k}, {0, 1, 1 * k}, {1, 0, 1 * k},
+                                            {1, 1, (1 + 4e-16) * k}};
+    Matrix S(2, 2);
+    S.setFromTriplets(ts.begin(), ts.end());
+    S.makeCompressed();
+    PulsimSparseLuSolver sing;
+    sing.set_pivot_nominal(std::make_shared<const PivotNominal>(
+        PivotNominal{std::vector<Real>(2, k), std::vector<Real>(2, Real{1})}));
+    REQUIRE(sing.analyze(S));
+    CHECK_FALSE(sing.factorize(S));
+
+    // a nominal never tightens: rho / nu above 1 keeps the absolute test
+    Matrix B = A * (Real{1} / k);
+    PulsimSparseLuSolver loose;
+    loose.set_pivot_nominal(std::make_shared<const PivotNominal>(
+        PivotNominal{std::vector<Real>(3, Real{1e6}), std::vector<Real>(3, Real{1})}));
+    REQUIRE(loose.analyze(B));
+    CHECK(loose.factorize(B));
+}

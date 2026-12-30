@@ -92,3 +92,103 @@ def test_nothing_declared_takes_no_island_step():
     one it was, bit for bit: the readings gate)."""
     _, r = _stage(nominal=None)
     assert r.newton.nominal_island_accepts == 0
+
+
+# --- what pins the island's own voltage (review of round N7, L2) ---------------------------
+#
+# The island has no capacitor to the rest of the circuit, so its level is algebraic: the leak
+# balance  sum g_off (v_island - v_neighbour) = the current entering it. That balance, the
+# island's summed KCL, is what the island step test compares (16 eps of what the rows sum).
+# The level itself moves 0.3 V per nanoampere of residual inductor current over the 3e-9 S
+# hold, so two runs whose inductor current reaches zero one step apart differ by 270 V at
+# that sample (measured: declared against undeclared, t = 0.2055 ms) while both obey the
+# balance: the balance is the comparable quantity, and closed-form islands the value oracle.
+
+
+def _island_kcl(r):
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        i = {n: np.asarray(r.i(n)) for n in ("Da", "Db", "Db0", "Q")}
+    return float(np.max(np.abs(i["Da"] + i["Db"] - i["Db0"] - i["Q"])))
+
+
+def test_the_stored_island_obeys_its_summed_kcl():
+    """{rp, x, sw}: what enters through the bridge leaves through the boost diode and the
+    MOSFET, on every stored sample. Measured 1.1e-10 A declared and 1.06e-10 A undeclared
+    (the readers' own round-off: 1e3 S x 300 V x eps = 6.7e-11 A); a common mode accepted
+    at the step test's cap (1e-4 of 400 V) would read 0.04 V x 1e3 S = 40 A on a
+    conducting bridge diode and 1.2e-10 A on the hold alone, so the bound also asks the
+    declared run to be no worse than the undeclared one."""
+    _, r = _stage()
+    _, r0 = _stage(nominal=None)
+    k, k0 = _island_kcl(r), _island_kcl(r0)
+    assert k <= 1e-9
+    assert k <= 2.0 * k0 + 1e-10
+
+
+_SH = (1e-12, 1.0, 0.025852, 1e-12)
+
+
+def _leak_islands(pairs, nominal):
+    """Floating 100 V / 50 Hz sources, each into a Shockley diode + 1 kOhm, each held to
+    ground by two leaks R1, R2 only: v(s1) / R1 + v(s2) / R2 = 0 at every instant."""
+    b = p.CircuitBuilder()
+    for s, r1, r2 in pairs:
+        b.add_sine_voltage_source("V" + s, s + "1", s + "2", 0.0, 100.0, 50.0)
+        b.add_shockley_diode("D" + s, s + "1", s + "a", *_SH)
+        b.add_resistor("RL" + s, s + "a", s + "2", 1e3)
+        b.add_resistor("Rl1" + s, s + "1", "gnd", r1)
+        b.add_resistor("Rl2" + s, s + "2", "gnd", r2)
+        if nominal is not None:
+            for n in (s + "1", s + "2", s + "a"):
+                b.set_nominal(n, nominal)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(b, 40e-3, dt=1e-5, engine="pwl")
+    err = 0.0
+    for s, r1, r2 in pairs:
+        v1, v2 = r.v(s + "1"), r.v(s + "2")
+        err = max(err, float(np.max(np.abs(v1 - (v1 - v2) * r1 / (r1 + r2)))) / 100.0)
+    return err, r
+
+
+@pytest.mark.parametrize("pairs", [(("x", 1e9, 3e9),), (("x", 1e9, 3e9), ("y", 2e9, 2e9))],
+                         ids=["leak divider", "two islands"])
+def test_a_leak_held_island_sits_on_its_divider(pairs):
+    """Closed form (the reviewer's circuits). Measured per unit of 100 V: 2.5e-10 one
+    island, 2.8e-10 two, declared (2.5e-10 undeclared); an island accepted at the step
+    test's cap would read 1e-4."""
+    err, r = _leak_islands(pairs, 100.0)
+    assert r.newton.nominal_island_accepts > 0   # the rule did run (measured 13 / 36)
+    assert err <= 1e-6
+
+
+def test_a_bridge_island_obeys_its_leak_balance():
+    """A diode bridge (1e-9 S off) on 47 uF || 1 kOhm, floating, held by 1 GOhm at p and
+    3 GOhm at n: v(p) / 1 GOhm + v(n) / 3 GOhm = 0. In units of 100 V / 1 GOhm the engine
+    reads 3.5e-4 undeclared (eps x the 1e5 A its rows sum over a conducting diode) and
+    3.2e-4 .. 3.7e-4 declared: the declared run is held to the undeclared one's level."""
+    def run(nominal):
+        b = p.CircuitBuilder()
+        b.add_sine_voltage_source("V", "a", "c", 0.0, 100.0, 50.0)
+        for n, x, y in (("D1", "a", "p"), ("D2", "c", "p"), ("D3", "n", "a"), ("D4", "n", "c")):
+            b.add_diode(n, x, y, 1e3, 1e-9, 0.7)
+        b.add_capacitor("C", "p", "n", 47e-6, 0.0)
+        b.add_resistor("RL", "p", "n", 1e3)
+        b.add_resistor("Rl1", "p", "gnd", 1e9)
+        b.add_resistor("Rl2", "n", "gnd", 3e9)
+        b.add_sine_voltage_source("Vg", "g1", "gnd", 0.0, 20.0, 1e3)   # a grounded Newton part
+        b.add_shockley_diode("Dg", "g1", "g2", *_SH)
+        b.add_capacitor("Cg", "g2", "gnd", 1e-6)
+        b.add_resistor("Rg", "g2", "gnd", 100.0)
+        if nominal is not None:
+            for n in "acpn":
+                b.set_nominal(n, nominal)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            r = p.simulate(b, 40e-3, dt=1e-5, engine="pwl")
+        return float(np.max(np.abs(r.v("p") / 1e9 + r.v("n") / 3e9))) * 1e9 / 100.0, r
+    e0, _ = run(None)
+    e1, r = run(100.0)
+    assert r.newton.nominal_island_accepts > 0   # measured 2475
+    assert e1 <= 3.0 * e0 and e1 <= 2e-3

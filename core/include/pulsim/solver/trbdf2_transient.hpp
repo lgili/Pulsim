@@ -136,6 +136,7 @@
 #include <cmath>
 #include <functional>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -461,6 +462,133 @@ namespace detail_trbdf2 {
 using events::crossing_signal;
 using events::forbidden;
 using events::held_tolerance;
+
+// add-variable-nominal-and-units 3.1: with nominals declared, the absolute tolerance of
+// unknown k is atol x its effective nominal, nu_k capped at 10 P with P the largest
+// magnitude the unknowns of k's kind reached on the accepted states so far and on the step
+// being judged; a row's (a current) is atol x rho_r capped alike by the largest branch
+// current. Nothing seen yet, nu_k itself: before P is first nonzero and over the run's first
+// 1e-6 of its span (round N9). A floor that follows a zero start down leaves the error test
+// relative only, h ~ rtol^(1/3) t, under the h floor until t ~ 50 h_min at rtol 1e-5: 5 .. 14
+// steps forced there on honestly declared runs (a two-stage LC: 25 steps under 1e-12 s, the
+// last at 1.2e-12 s). A floor of 1e-3 nu_k for the whole run also cured it, but let a
+// nominal 1e6x too large move a rectifier's average 2.1e-4 again (review of N9).
+// Its own object, made only when something is declared: the undeclared engine holds one
+// null pointer (round N9: four vectors, a flag and their closures in the engine's frame
+// cost +1 % instructions per step with nothing declared).
+struct NominalFloors {
+    NominalView nom;
+    Real atol = Real{0};
+    Size n = 0, nn = 0;
+    std::vector<Real> u, r, peak, peak_t;
+    bool capped = false;   // a nominal is above its cap: the peaks are followed
+
+    [[nodiscard]] Real of(const pwl::HistoryEntry& e) const {   // a stored state's floor
+        if (e.kind != pwl::DevicePool::StoredKind::Capacitor) {
+            return u[static_cast<Size>(e.inductor_branch_var_id)];
+        }
+        Real a = Real{0};   // a capacitor: the larger of its two nodes'
+        for (const Index p : {e.from, e.to}) {
+            if (p != topology::Graph::ground()) a = std::max(a, u[static_cast<Size>(p)]);
+        }
+        return a > Real{0} ? a : atol;
+    }
+    [[nodiscard]] Real across(Index a, Index b) const {   // a voltage across (a, b)
+        Real v = Real{0};
+        for (const Index p : {a, b}) {
+            if (p != topology::Graph::ground()) v = std::max(v, u[static_cast<Size>(p)]);
+        }
+        return v > Real{0} ? v : atol;
+    }
+    [[nodiscard]] Real through(Index a, Index b) const {   // a current through (a, b)
+        if (r.empty()) return atol;
+        Real v = Real{0};
+        for (const Index p : {a, b}) {
+            if (p != topology::Graph::ground()) v = std::max(v, r[static_cast<Size>(p)]);
+        }
+        return v > Real{0} ? v : atol;
+    }
+    // The peaks over the accepted state `xs` (kept) and the trial `xt` (not kept: a
+    // rejected trial may be wild), the floors from them, and each stored state's floor
+    // into `est` when given. Past the start window P of the accepted states only grows: an
+    // accepted step's floor only loosens towards the declared one, so none is re-judged.
+    Real t_seen = -std::numeric_limits<Real>::infinity();   // before it: as declared
+    PULSIM_STEP_DRIVER void refresh(const Vector& xs, const Vector* xt, Real t_now,
+                                    std::vector<Real>* est = nullptr,
+                                    const std::vector<pwl::HistoryEntry>* entries = nullptr) {
+        const auto kd = [&](Size k) {
+            return nom.kind.size() == n ? Size{nom.kind[k]} : Size{0};
+        };
+        peak.resize(256, Real{0});   // a kind id is one byte
+        Real p_i = Real{0};
+        for (Size k = 0; k < n; ++k) {
+            auto& m = peak[kd(k)];
+            m = std::max(m, std::abs(xs[static_cast<Index>(k)]));
+        }
+        peak_t = peak;
+        for (Size k = 0; xt != nullptr && k < n; ++k) {
+            auto& m = peak_t[kd(k)];
+            const Real a = std::abs((*xt)[static_cast<Index>(k)]);
+            if (a > m && std::isfinite(a)) m = a;
+        }
+        for (Size k = nn; k < n; ++k) p_i = std::max(p_i, peak_t[kd(k)]);
+        // Nothing seen yet: as declared. No exception for a nominal at or below 1: the rule
+        // has no absolute term, or a circuit and its copy at another level are judged
+        // differently (tried: the battery's failing cells went 32 -> 44).
+        const bool seen = t_now >= t_seen;
+        const auto cap = [seen](Real nominal, Real pk) {
+            return pk > Real{0} && seen ? std::min(nominal, Real{10} * pk) : nominal;
+        };
+        u.resize(n);
+        capped = false;
+        for (Size k = 0; k < n; ++k) {
+            if (nom.nu[k] > Real{10} * peak_t[kd(k)]) capped = true;
+            u[k] = atol * cap(nom.nu[k], peak_t[kd(k)]);
+        }
+        if (nom.rho.size() == n) {
+            r.resize(nn);
+            for (Size q = 0; q < nn; ++q) r[q] = atol * cap(nom.rho[q], p_i);
+        }
+        if (est != nullptr) fill(*est, *entries);
+    }
+    void fill(std::vector<Real>& est, const std::vector<pwl::HistoryEntry>& entries) const {
+        for (Size i = 0; i < entries.size(); ++i) est[i] = of(entries[i]);
+    }
+    // At the end of a run: a DECLARED nominal still above its cap was never used as
+    // declared; say which (simulate() warns with it). A default nominal (1) the user did
+    // not write is capped silently (round N9: "nominal 1 A declared for i(V)" named an
+    // unknown nobody declared); a derived one follows a declared node of its kind, which
+    // is named itself.
+    PULSIM_STEP_DRIVER std::string cap_note(const Vector& x, const topology::Graph& graph,
+                                            const pwl::DevicePool& pool) {
+        refresh(x, nullptr, std::numeric_limits<Real>::infinity());
+        const auto cap_of = [&](Size k) {   // a kind that stayed at 0 has no cap: not reported
+            const Size kd = nom.kind.size() == n ? Size{nom.kind[k]} : Size{0};
+            return peak[kd] > Real{0} ? Real{10} * peak[kd] : std::numeric_limits<Real>::infinity();
+        };
+        const auto& declared = graph.nominal_names();
+        Size worst = n, n_over = 0;
+        for (Size k = 0; k < n; ++k) {
+            if (!(nom.nu[k] > cap_of(k))) continue;
+            if (std::ranges::find(declared, pwl::unknown_probe_name(graph, pool, static_cast<Index>(k)))
+                == declared.end()) continue;
+            ++n_over;
+            if (worst == n || nom.nu[k] / cap_of(k) > nom.nu[worst] / cap_of(worst)) worst = k;
+        }
+        if (worst == n) return {};
+        const std::string un = nom.unit.size() == n && !nom.unit[worst].empty()
+            ? std::format(" {}", nom.unit[worst]) : std::string{};
+        return std::format(
+            "simulate(engine='trbdf2'): nominal {:.6g}{} declared for {}, but no unknown of its kind "
+            "exceeded {:.6g}{} on this run's accepted steps: the tolerance floor atol x nominal is "
+            "capped at 10x its kind's magnitude, so the declared value was not used; declare "
+            "about {:.0e}{}.{}",
+            nom.nu[worst], un, pwl::unknown_probe_name(graph, pool, static_cast<Index>(worst)),
+            cap_of(worst) / Real{10}, un, cap_of(worst) / Real{10}, un,
+            n_over > 1 ? std::format(" {} more declared nominal(s) were likewise unused.", n_over - 1)
+                       : std::string{});
+    }
+};
 
 }  // namespace detail_trbdf2
 
@@ -860,6 +988,14 @@ inline SimulationResult run_transient_trbdf2(
 
     const Size state_size = pool.state_size(graph);
     Vector x = Vector::Zero(static_cast<Index>(state_size));
+    // add-variable-nominal-and-units 3.1: the declared run's absolute floors
+    // (detail_trbdf2::NominalFloors), made where the start code first reads a tolerance;
+    // null when nothing is declared, and every site then reads opts.atol itself, bit for bit.
+    std::unique_ptr<detail_trbdf2::NominalFloors> nomf;
+    const auto atol_k = [&](Index k) { return nomf ? nomf->u[static_cast<Size>(k)] : opts.atol; };
+    const auto atol_of = [&](const pwl::HistoryEntry& e) { return nomf ? nomf->of(e) : opts.atol; };
+    const auto atol_v = [&](Index a, Index b) { return nomf ? nomf->across(a, b) : opts.atol; };
+    const auto atol_i = [&](Index a, Index b) { return nomf ? nomf->through(a, b) : opts.atol; };
     if (initial_state.has_value()) {
         if (initial_state->size()
             != static_cast<Index>(state_size)) {
@@ -1538,14 +1674,17 @@ inline SimulationResult run_transient_trbdf2(
             // above the tolerance (it falls as 1/h^2), as a stalled one.
             if (ok && cm_u && dt_try < dt_cap && cm_c > Real{0}) [[unlikely]] {
                 Real i_scale = 0;
+                const bool i_nom = nomf && !nomf->r.empty();
+                Real i_at = i_nom ? Real{0} : opts.atol;
                 for (const auto& e : history.entries()) {
                     if (e.kind == pwl::DevicePool::StoredKind::Capacitor) {
                         i_scale = std::max(i_scale, std::abs(e.i_prev));
+                        if (i_nom) i_at = std::max(i_at, atol_i(e.from, e.to));
                     }
                 }
                 const Real noise = Real{8} * std::numeric_limits<Real>::epsilon() * cm_amax
                                    * Real{2} * cm_c / dt_try;
-                if (noise > opts.rtol * i_scale + opts.atol) ok = false;   // counted as a retry
+                if (noise > opts.rtol * i_scale + i_at) ok = false;   // counted as a retry
             }
             last_probe_dt = dt_try;
             last_probe_ok = ok;
@@ -2344,6 +2483,18 @@ inline SimulationResult run_transient_trbdf2(
     const auto& couplings = history.transformer_couplings();
     std::vector<Size> partner(entries.size(), Size(-1));
     std::vector<Real> partner_M(entries.size(), Real{0});
+    // Set up here, before the start's probes and its consistency test read a tolerance: set up
+    // after them, a 250 uV thermal RC's inconsistent start was judged at the scalar atol,
+    // kept its slot and cost the run's first 7 trial steps (review of N7, L3). Out of line.
+    if (opts.nominal.nu.size() == state_size) [&]() PULSIM_STEP_DRIVER {
+        nomf = std::make_unique<detail_trbdf2::NominalFloors>();
+        nomf->nom = opts.nominal;
+        nomf->atol = opts.atol;
+        nomf->n = state_size;
+        nomf->nn = static_cast<Size>(graph.num_nodes());
+        nomf->t_seen = opts.t_start + Real{1e-6} * span;
+        nomf->refresh(x, nullptr, opts.t_start);
+    }();
     for (const auto& tc : couplings) {
         if (tc.p_entry_idx < entries.size()
             && tc.s_entry_idx < entries.size()) {
@@ -2402,7 +2553,7 @@ inline SimulationResult run_transient_trbdf2(
         for (auto& e : hv) {
             if (e.kind != pwl::DevicePool::StoredKind::Capacitor) continue;
             const Real va = entry_v(e, x), vb = entry_v(e, x0), dv = vb - va;
-            if (std::abs(dv) <= opts.atol + opts.rtol * std::max(std::abs(va), std::abs(vb))) {
+            if (std::abs(dv) <= atol_of(e) + opts.rtol * std::max(std::abs(va), std::abs(vb))) {
                 continue;
             }
             rec.states.emplace_back(graph.branch_name(e.branch_id));
@@ -3346,7 +3497,7 @@ inline SimulationResult run_transient_trbdf2(
             const Real mag = std::max(std::abs(stamping::read_node_voltage(xv, e.from)),
                                       std::abs(stamping::read_node_voltage(xv, e.to)));
             return Real{8} * kEps * mag * Real{2} * e.C_or_L / dt
-                   > opts.rtol * std::abs(e.i_prev) + opts.atol;
+                   > opts.rtol * std::abs(e.i_prev) + atol_i(e.from, e.to);
         };
         bool any = false;
         for (const auto& e : entries) {
@@ -3496,7 +3647,7 @@ inline SimulationResult run_transient_trbdf2(
                 if (e.kind != pwl::DevicePool::StoredKind::Capacitor) continue;
                 const Real ya = entry_v(e, x), yb = entry_v(e, x_trial);
                 if (!(std::abs(yb - ya)
-                      <= opts.atol + opts.rtol * std::max(std::abs(ya), std::abs(yb)))) {
+                      <= atol_of(e) + opts.rtol * std::max(std::abs(ya), std::abs(yb)))) {
                     return true;
                 }
             }
@@ -3595,7 +3746,7 @@ inline SimulationResult run_transient_trbdf2(
                 const Real ya = cap ? entry_v(e, x) : x[e.inductor_branch_var_id];
                 const Real yb = cap ? entry_v(e, x_trial) : x_trial[e.inductor_branch_var_id];
                 if (!(std::abs(yb - ya)
-                      <= opts.atol + opts.rtol * std::max(std::abs(ya), std::abs(yb)))) {
+                      <= atol_of(e) + opts.rtol * std::max(std::abs(ya), std::abs(yb)))) {
                     return true;
                 }
             }
@@ -4097,7 +4248,7 @@ inline SimulationResult run_transient_trbdf2(
                                     : x_rec[e.inductor_branch_var_id];
                 const Real yb = cap ? entry_v(e, x_rec2)
                                     : x_rec2[e.inductor_branch_var_id];
-                instant = std::abs(ya - yb) <= opts.atol
+                instant = std::abs(ya - yb) <= atol_of(e)
                     + opts.rtol * std::max(std::abs(ya), std::abs(yb));
             }
             if (!instant) {
@@ -4135,7 +4286,7 @@ inline SimulationResult run_transient_trbdf2(
                         const auto& e = entries[i];
                         if (e.kind == pwl::DevicePool::StoredKind::Capacitor) continue;
                         const Index v = e.inductor_branch_var_id;
-                        if (solved && std::abs(x_rec[v] - x_rec2[v]) <= opts.atol
+                        if (solved && std::abs(x_rec[v] - x_rec2[v]) <= atol_k(v)
                                           + opts.rtol * std::max(std::abs(x_rec[v]), std::abs(x_rec2[v])))
                             continue;   // held: not the turn-off's leftover
                         const Real ii = std::abs(x_sig[v]);
@@ -4150,7 +4301,7 @@ inline SimulationResult run_transient_trbdf2(
                         const Real rho = d1 != Real{0} ? d2 / d1 : Real{-1};
                         if (!material && solved && rho > Real{0} && rho < Real{1}) {
                             const Real i_s = x_sig[v] - d1 * (Real{1} + rho) / (Real{1} - rho);
-                            material = std::abs(i_s) > opts.atol + opts.rtol * ii;
+                            material = std::abs(i_s) > atol_k(v) + opts.rtol * ii;
                         }
                     }
                     if (material) h = std::min(h, Real{10} * dt_rec);
@@ -4393,6 +4544,7 @@ inline SimulationResult run_transient_trbdf2(
     // O(h) at every h (8e4 at 3e-14 s, 812 at 3e-16 s) and the step sat on
     // h_min = span * 1e-11. The floor then decided the run: forced-accepted
     // at 5e-16 s (50 us), Newton numerically singular at 3e-17 s (3 us).
+    if (nomf) nomf->refresh(x, nullptr, t);   // the start state's magnitudes, for the cap
     bool start_probe_ok = false;
     std::optional<SwitchStateMask> start_probe_m;
     auto start_consistent = [&](bool stateful) {
@@ -4446,7 +4598,7 @@ inline SimulationResult run_transient_trbdf2(
                 const auto& a = hist_rec0[i];
                 const bool cap = a.kind == pwl::DevicePool::StoredKind::Capacitor;
                 const Real y = cap ? a.v_prev : a.i_prev;
-                if (!(std::abs(d[i]) * h / a.C_or_L <= opts.atol + opts.rtol * std::abs(y))) {
+                if (!(std::abs(d[i]) * h / a.C_or_L <= atol_of(a) + opts.rtol * std::abs(y))) {
                     return false;
                 }
             }
@@ -4583,7 +4735,7 @@ inline SimulationResult run_transient_trbdf2(
             const Real ya = cap ? entry_v(e, x) : x[e.inductor_branch_var_id];
             const Real yb = cap ? entry_v(e, x_trial) : x_trial[e.inductor_branch_var_id];
             moved = !(std::abs(yb - ya)
-                      <= opts.atol + opts.rtol * std::max(std::abs(ya), std::abs(yb)));
+                      <= atol_of(e) + opts.rtol * std::max(std::abs(ya), std::abs(yb)));
         }
         const bool commit = refresh && (moved || dtp > h_probe_floor * Real{1.0001});
         const Real t_plus = t + dtp;
@@ -4739,25 +4891,12 @@ inline SimulationResult run_transient_trbdf2(
     std::vector<pwl::HistoryEntry> hist_snap, hist_s1, hist_s2, hist_f;
     std::vector<Real> est_v, est_sc;
     // add-variable-nominal-and-units 3.1 (T1): the absolute floor of each differential state's
-    // LTE scale, atol x its nominal (a capacitor: the larger of its two nodes'; an inductor: its
-    // current's). Nothing declared: atol itself, bit for bit. Out of line: it runs once.
+    // LTE scale, atol x its effective nominal (NominalFloors::of). Nothing declared: atol
+    // itself, bit for bit. Out of line: it runs once (and per step while a cap binds).
     std::vector<Real> est_at;
     [&]() PULSIM_STEP_DRIVER {
         est_at.assign(entries.size(), opts.atol);
-        const auto nu = opts.nominal.nu;
-        if (nu.size() != state_size) return;
-        for (Size i = 0; i < entries.size(); ++i) {
-            const auto& e = entries[i];
-            Real v = Real{0};
-            if (e.kind == pwl::DevicePool::StoredKind::Capacitor) {
-                for (const Index p : {e.from, e.to}) {
-                    if (p != topology::Graph::ground()) v = std::max(v, nu[static_cast<Size>(p)]);
-                }
-            } else {
-                v = nu[static_cast<Size>(e.inductor_branch_var_id)];
-            }
-            if (v > Real{0}) est_at[i] *= v;
-        }
+        if (nomf) nomf->fill(est_at, entries);
     }();
     sparse::Matrix noise_J;
     Vector noise_bc, noise_r, noise_rhs, noise_y, noise_y0;
@@ -5938,6 +6077,7 @@ inline SimulationResult run_transient_trbdf2(
             Size n_err = 0;
             est_v.assign(entries.size(), Real{0});
             est_sc.assign(entries.size(), Real{1});
+            if (nomf && nomf->capped) [[unlikely]] nomf->refresh(x, &x_1, t, &est_at, &entries);   // a cap binds
             for (Size i = 0; i < entries.size(); ++i) {
                 const auto& e = entries[i];
                 const Real vg1 = entry_v(e, x_g);
@@ -6478,6 +6618,8 @@ inline SimulationResult run_transient_trbdf2(
                     // a Newton stage holds only to its tolerance: not a bend
                     const Real fl = opts.atol
                         + (nl_effective ? Real{10} * opts.tol_newton_dx : Real{0});
+                    // declared nominals (N12): the atol part is each unknown's own
+                    const Real* fl_u = nomf ? nomf->u.data() : nullptr;
                     ip_gs.setZero();
                     for (Index j = 0; j < ns; ++j) {
                         const Index g = ip_grp[static_cast<std::size_t>(j)];
@@ -6498,7 +6640,8 @@ inline SimulationResult run_transient_trbdf2(
                         const Real d = std::abs(x_g[j] - (x0[j] + ip_c * (x_1[j] - x0[j])));
                         ip_sr[g] = std::max(ip_sr[g], d / ip_gs[g]);
                     }
-                    auto ratio = [&](bool noise) {
+                    // kNom: declared; the undeclared loop is the release line's (N9: cost)
+                    auto ratio = [&]<bool kNom>(bool noise) {
                         Real m = Real{0};
                         for (Index j = 0; j < ns; ++j) {
                             if (j < nn && ip_pin[static_cast<std::size_t>(j)]) continue;
@@ -6508,20 +6651,30 @@ inline SimulationResult run_transient_trbdf2(
                             const Real sk = j < nn ? s_v : s_i;
                             const Real sj = g >= 0 ? std::max(ip_gs[g], Real{1e-3} * sk) : sk;
                             const Real src = g >= 0 ? Real{2} * ip_sr[g % nn] * sj : Real{0};
-                            const Real r = d / (ip_tol * sj + src + fl
-                                                + (noise ? Real{4} * noise_y[j] : Real{0}));
+                            Real r;
+                            if constexpr (kNom) {
+                                r = d / (ip_tol * sj + src + (fl - opts.atol + fl_u[j])
+                                         + (noise ? Real{4} * noise_y[j] : Real{0}));
+                            } else {
+                                r = d / (ip_tol * sj + src + fl
+                                         + (noise ? Real{4} * noise_y[j] : Real{0}));
+                            }
                             m = std::max(m, r);
                         }
                         return m;
                     };
-                    ip_r = ratio(false);
+                    const auto ratio_of = [&](bool noise) {
+                        return fl_u == nullptr ? ratio.template operator()<false>(noise)
+                                               : ratio.template operator()<true>(noise);
+                    };
+                    ip_r = ratio_of(false);
                     // A deviation within the solve's round-off is no bend (a
                     // capacitor loop's switch current, 2e-11 A of noise at
                     // atol 1e-12, was chased to 5e-12 s and v drifted 8.5e-9 V).
                     // Linear steps only: a Newton step has its 10x tol_dx floor.
                     if (ip_r > Real{1} && !nl_effective) {
                         fill_noise_y();
-                        ip_r = ratio(true);
+                        ip_r = ratio_of(true);
                     }
                 }
             }
@@ -7323,7 +7476,7 @@ inline SimulationResult run_transient_trbdf2(
                         const Real sx = detail_trbdf2::crossing_signal(diodes, cross_idx, x);
                         const Real spike = sx * ce.g_on / ce.g_off;
                         return sx > Real{0}
-                            && spike > opts.atol + opts.rtol * x.cwiseAbs().maxCoeff()
+                            && spike > atol_v(ce.from, ce.to) + opts.rtol * x.cwiseAbs().maxCoeff()
                             && !(sx <= noise_at(cross_idx)
                                  && spike <= x.head(graph.num_nodes()).cwiseAbs().maxCoeff());
                     }();
@@ -7644,7 +7797,7 @@ inline SimulationResult run_transient_trbdf2(
                     const auto& ce = diodes.entries()[cross_idx];
                     const bool turn_off = ce.is_on && ce.g_off > Real{0};
                     const Real v_tol =
-                        opts.atol + opts.rtol * x.cwiseAbs().maxCoeff();
+                        atol_v(ce.from, ce.to) + opts.rtol * x.cwiseAbs().maxCoeff();
                     // Round-off floor: a signal within the solve's own noise
                     // cannot be bracketed further (it walked to h_min).
                     // The noise acceptance is capped by the spike it lets
@@ -7663,7 +7816,7 @@ inline SimulationResult run_transient_trbdf2(
                     // step: 7.6 mV, a 7.6 A row where dsed reads 2.23 A).
                     // Bracket a turn-on until g_on*s is within the current
                     // tolerance atol + rtol*max|i| of the run's currents.
-                    const Real i_tol = opts.atol + opts.rtol
+                    const Real i_tol = atol_i(ce.from, ce.to) + opts.rtol
                         * (x.size() > static_cast<Eigen::Index>(graph.num_nodes())
                                ? x.tail(x.size() - static_cast<Eigen::Index>(graph.num_nodes()))
                                      .cwiseAbs().maxCoeff()
@@ -8265,7 +8418,7 @@ inline SimulationResult run_transient_trbdf2(
                                 for (Size i = 0; i < w && !rl_row; ++i) {
                                     const Real a = xr[i], c = xp_row[static_cast<Index>(i)];
                                     rl_row = !(std::abs(a - c)
-                                               <= opts.atol + opts.rtol * std::max(std::abs(a), std::abs(c)));
+                                               <= atol_k(static_cast<Index>(i)) + opts.rtol * std::max(std::abs(a), std::abs(c)));
                                 }
                             }
                             if (rl_row) {
@@ -8866,6 +9019,9 @@ inline SimulationResult run_transient_trbdf2(
         st.n_line_bound_steps = lines->n_at_bound();
     }
     result.newton = newton_ws.take_counters();
+    // add-variable-nominal-and-units (review of N7, M1): a declared nominal still above its
+    // cap at the end was never used as declared; say which (simulate() warns with the note).
+    if (nomf && nomf->capped) result.newton.nominal_cap_note = nomf->cap_note(x, graph, pool);
     if (sens.on()) result.sensitivity = sens.take_trace();
     result.gate_mask_fn = nullptr;   // it reads this frame's diode state
     if (lt) lt->write(result, t);   // an edge landed at t: the next run's
