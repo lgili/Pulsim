@@ -22,7 +22,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   (now +58.5 / +2.4 / +0.4 / +0.2 % of the `dt` 1e-8 energy: the coarse run's own
   trajectory). The 4× bound stays for a start that is not a stage combination, with its
   warning. `dt`/10 on `ll13`: `res.avg` 0.0136545 -> 0.0136542 W, the summary 0.013581 ->
-  0.013600 W (toward `dt`/100).
+  0.013600 W (toward `dt`/100). Readings on the 114 `pwl` references: 8 move, all
+  `device_loss_summary` of Shockley diodes, every one toward its witness (`dsed` cannot run
+  a Shockley diode; witnesses `pwl` `dt`/10 and `trbdf2`): `ll13` D_free P_avg 0.000588747
+  -> 0.00165605 W (`dt`/10 0.00163201, `dt`/100 0.00163801), D_fwd 95.7325 -> 95.7312 W
+  (95.7307 at `dt`/10, `dt`/100 and `trbdf2`); `ll14` D_buck 0.301381 -> 0.301597 W
+  (`dt`/10 0.301769, `trbdf2` 0.301778); `ll15` D_boost 8.95320 -> 8.95323 W (`dt`/10
+  8.95969, `trbdf2` 8.95978); E_total of each moves with its P_avg.
 - `res.integral("p(V)")` of a source when a switch closes onto a capacitor between grid
   points (10.3 µs on a 1 µs grid) was refused (`UnsupportedError`): the held factor v(in)
   was looked for on a stored row at the instant. It is read from the first row after it:
