@@ -215,53 +215,43 @@ def grade(circuit, engine, kz, kv):
 # the base has none (thermal_rc and buck at kv = 1e-6: 4 .. 8 against 0), the
 # tests of the engine that are still absolute (T3 .. T8, N12) seeing the level.
 MEASURED: "dict[tuple, str]" = {
-    # decided at round-off: 0 rejects unperturbed, 52 on 15 of 61 fuzz seeds (tools/fuzzplug.py)
-    ('thermal_rc', 'trbdf2', 1e+06, 1e4): 'rejects 52 vs 0 at an ulp perturbation (round-off)',
-    # passes unperturbed (13 vs 14); the base reads 16 at some fuzz seeds
-    ('bridge', 'esdirk43', 0.001, 1e-06): 'rejects 13 vs 16 at an ulp perturbation (round-off)',
-    ('bridge', 'esdirk43', 1, 1e-06): 'rejects 13 vs 16 at an ulp perturbation (round-off)',
-    ('halfwave', 'trbdf2', 0.001, 1): 'rejects 142 vs 112',
-    ('halfwave', 'esdirk43', 1e+06, 1e-06): 'P_D2 -2.77e-06 rel',
-    ('halfwave', 'dsed', 0.001, 1e-06): 'steps 10422 vs 11312',
-    ('halfwave', 'dsed', 1, 1e-06): 'steps 10062 vs 11312',
-    ('halfwave', 'dsed', 1e+06, 1e-06): 'steps 10062 vs 11312',
-    ('bridge', 'pwl', 1e+06, 1e-06): 'refused: SingularError: run_transient: the step ending at t ',
-    ('bridge', 'pwl', 1e+06, 1): 'refused: SingularError: run_transient: the step ending at t ',
-    ('bridge', 'pwl', 1e+06, 10000): 'refused: SingularError: run_transient: the step ending at t ',
-    ('bridge', 'trbdf2', 0.001, 1e-06): 'rejects 111 vs 84',
-    ('bridge', 'trbdf2', 0.001, 1): "rejects 73 vs 84; warns: simulate(engine='trbdf2'): the variable-step engine h",
-    ('bridge', 'trbdf2', 0.001, 10000): "rejects 63 vs 84; warns: simulate(engine='trbdf2'): the variable-step engine h",
-    ('bridge', 'trbdf2', 1, 1e-06): 'rejects 103 vs 84',
-    ('bridge', 'trbdf2', 1, 10000): "rejects 63 vs 84; warns: simulate(engine='trbdf2'): the variable-step engine h",
-    ('bridge', 'trbdf2', 1e+06, 1e-06): 'refused: SimulationAborted: run_transient_trbdf2: at t = 0 t',
-    ('bridge', 'trbdf2', 1e+06, 1): 'refused: SimulationAborted: run_transient_trbdf2: at t = 0 t',
-    ('bridge', 'trbdf2', 1e+06, 10000): 'refused: SimulationAborted: run_transient_trbdf2: at t = 0 t',
-    ('bridge', 'esdirk43', 0.001, 1): "warns: simulate(engine='trbdf2'): the variable-step engine h",
-    ('bridge', 'esdirk43', 0.001, 10000): "warns: simulate(engine='trbdf2'): the variable-step engine h",
-    ('bridge', 'esdirk43', 1, 10000): "rejects 17 vs 14; warns: simulate(engine='trbdf2'): the variable-step engine h",
-    ('bridge', 'esdirk43', 1e+06, 1e-06): 'refused: SimulationAborted: run_transient_trbdf2: at t = 0 t',
-    ('bridge', 'esdirk43', 1e+06, 1): 'refused: SimulationAborted: run_transient_trbdf2: at t = 0 t',
-    ('bridge', 'esdirk43', 1e+06, 10000): 'refused: SimulationAborted: run_transient_trbdf2: at t = 0 t',
     ('bridge', 'dsed', 0.001, 1e-06): 'steps 4250 vs 4751',
     ('bridge', 'dsed', 0.001, 10000): 'steps 9898 vs 4751',
     ('bridge', 'dsed', 1, 1e-06): 'steps 3900 vs 4751',
-    ('bridge', 'dsed', 1e+06, 1e-06): 'refused: UnsupportedError: dsed at t = 4.456483993e-05 s: th',
-    ('bridge', 'dsed', 1e+06, 1): 'refused: UnsupportedError: dsed at t = 4.456483993e-05 s: th',
-    ('bridge', 'dsed', 1e+06, 10000): 'refused: UnsupportedError: dsed at t = 4.456483993e-05 s: th',
-    ('buck_l1', 'pwl', 1e+06, 1e-06): 'vo -4.90e-04 rel; iL_rms -4.83e-04 rel; P_D -4.17e-04 rel',
-    ('buck_l1', 'trbdf2', 1e+06, 1e-06): 'steps 1418 vs 1120; rejects 691 vs 6',
-    ('buck_l1', 'esdirk43', 1, 1e-06): 'rejects 8 vs 0',
-    ('buck_l1', 'esdirk43', 1e+06, 1e-06): 'vo -6.04e-04 rel; iL_rms -5.77e-04 rel; P_D -5.33e-04 rel; steps 1167 vs 1106; rejects 157 vs 0',
-    ('buck_l1', 'esdirk43', 1e+06, 1): 'rejects 8 vs 0',
-    ('thermal_rc', 'trbdf2', 0.001, 1e-06): 'rejects 7 vs 0',
-    ('thermal_rc', 'trbdf2', 1, 1e-06): 'rejects 7 vs 0',
-    ('thermal_rc', 'trbdf2', 1e+06, 1e-06): 'rejects 7 vs 0',
-    ('thermal_rc', 'esdirk43', 0.001, 1e-06): 'rejects 4 vs 0',
-    ('thermal_rc', 'esdirk43', 1, 1e-06): 'rejects 4 vs 0',
-    ('thermal_rc', 'esdirk43', 1e+06, 1e-06): 'rejects 4 vs 0',
+    ('bridge', 'dsed', 1000000.0, 1e-06): 'steps 3493 vs 4751',
+    ('bridge', 'dsed', 1000000.0, 1): 'steps 4510 vs 4751',
+    # passes unperturbed (13 vs 14); the base reads 16 at some fuzz seeds
+    ('bridge', 'esdirk43', 0.001, 1e-06): 'rejects 13 vs 16 at an ulp perturbation (round-off)',
+    ('bridge', 'esdirk43', 0.001, 1): "warns: simulate(engine='trbdf2'): the variable-step engine held dio",
+    ('bridge', 'esdirk43', 0.001, 10000): "warns: simulate(engine='trbdf2'): the variable-step engine held dio",
+    ('bridge', 'esdirk43', 1, 1e-06): 'rejects 13 vs 16 at an ulp perturbation (round-off)',
+    ('bridge', 'esdirk43', 1, 10000): "warns: simulate(engine='trbdf2'): the variable-step engine held dio",
+    ('bridge', 'esdirk43', 1000000.0, 1): "warns: simulate(engine='trbdf2'): the variable-step engine held dio",
+    ('bridge', 'esdirk43', 1000000.0, 10000): "warns: simulate(engine='trbdf2'): the variable-step engine held dio",
+    ('bridge', 'trbdf2', 0.001, 1e-06): 'rejects 73 vs 62',
+    ('bridge', 'trbdf2', 0.001, 1): "rejects 93 vs 62; warns: simulate(engine='trbdf2'): the variable-step engine held dio",
+    ('bridge', 'trbdf2', 0.001, 10000): "rejects 73 vs 62; warns: simulate(engine='trbdf2'): the variable-step engine held dio",
+    ('bridge', 'trbdf2', 1, 1e-06): 'rejects 84 vs 62',
+    ('bridge', 'trbdf2', 1, 10000): "rejects 84 vs 62; warns: simulate(engine='trbdf2'): the variable-step engine held dio",
+    ('bridge', 'trbdf2', 1000000.0, 1): "warns: simulate(engine='trbdf2'): the variable-step engine held dio",
+    ('bridge', 'trbdf2', 1000000.0, 10000): "warns: simulate(engine='trbdf2'): the variable-step engine held dio",
+    ('buck_l1', 'esdirk43', 0.001, 1e-06): 'rejects 19 vs 22',
+    ('buck_l1', 'esdirk43', 1, 1e-06): 'rejects 1 vs 22',
+    ('buck_l1', 'esdirk43', 1000000.0, 1e-06): 'vo -6.04e-04 rel; iL_rms -5.77e-04 rel; P_D -5.32e-04 rel; rejects 153 vs 22',
+    ('buck_l1', 'esdirk43', 1000000.0, 1): 'rejects 1 vs 22',
+    ('buck_l1', 'pwl', 1000000.0, 1e-06): 'vo -4.90e-04 rel; iL_rms -4.83e-04 rel; P_D -4.17e-04 rel',
+    ('buck_l1', 'trbdf2', 1000000.0, 1e-06): 'steps 1455 vs 1156; rejects 642 vs 9',
+    ('halfwave', 'dsed', 0.001, 1e-06): 'steps 10422 vs 11312',
+    ('halfwave', 'dsed', 1, 1e-06): 'steps 10062 vs 11312',
+    ('halfwave', 'dsed', 1000000.0, 1e-06): 'steps 10062 vs 11312',
+    ('halfwave', 'trbdf2', 0.001, 1e-06): 'rejects 156 vs 121',
+    ('halfwave', 'trbdf2', 0.001, 10000): 'rejects 156 vs 121',
+    ('halfwave', 'trbdf2', 1, 10000): 'rejects 156 vs 121',
     ('thermal_rc', 'dsed', 0.001, 1e-06): 'steps 441 vs 2668',
     ('thermal_rc', 'dsed', 1, 1e-06): 'steps 442 vs 2668',
-    ('thermal_rc', 'dsed', 1e+06, 1e-06): 'steps 441 vs 2668',
+    ('thermal_rc', 'dsed', 1000000.0, 1e-06): 'steps 441 vs 2668',
+    # decided at round-off: 0 rejects unperturbed, 52 on 15 of 61 fuzz seeds (tools/fuzzplug.py)
+    ('thermal_rc', 'trbdf2', 1000000.0, 10000): 'rejects 52 vs 0 at an ulp perturbation (round-off)',
 }
 
 
@@ -353,12 +343,14 @@ def test_failure_kind_check_catches_a_crash_and_a_moved_drift():
 @pytest.mark.parametrize("circuit,engine",
                          [(c, e) for c in CIRCUITS for e in _engines(c) if e != "pwl"])
 def test_declared_nominals_change_no_number(circuit, engine):
-    """The undeclared-path control. dsed does not read nominals yet: declaring
-    them changes nothing. trbdf2 / esdirk43 read them in the local-error floor
-    (3.1, atol * nu): a nominal of 1 on every unknown is the scalar atol, so
-    every time and state of a run is bit-identical to the same run without
-    them (at the battery's extreme level and at the base). The fixed engine
-    reads them in its Newton step test (5.2): test_newton_nominal_scaling.py."""
+    """The undeclared-path control. dsed reads nominals in its pivot test only
+    (4.1), which a healthy factor never reaches: declaring them changes no
+    number of a run that ran without them. trbdf2 / esdirk43 read them in every
+    atol test (3.1, atol * nu): a nominal of 1 on every unknown is the scalar
+    atol (a nominal at or below 1 is not capped), so every time and state of a
+    run is bit-identical to the same run without them (at the battery's
+    extreme level and at the base). The fixed engine reads them in its Newton
+    step test (5.2): test_newton_nominal_scaling.py."""
     def declared(kz, kv):
         if engine == "dsed":
             return run_cell(circuit, engine, kz, kv)
@@ -372,9 +364,13 @@ def test_declared_nominals_change_no_number(circuit, engine):
     for kz, kv in ((1.0, 1.0), (1e6, 1e-6)):
         try:
             *_, a = run_cell(circuit, engine, kz, kv, nominals=False)
-        except Exception as exc:   # a refused cell must refuse the same way declared
-            with pytest.raises(type(exc)):
+        except Exception as exc:
+            if engine == "dsed":   # the microampere bridge: refused bare, factored declared (4.1)
+                assert "singular" in str(exc)
                 declared(kz, kv)
+            else:                  # nominals of 1 scale no pivot: refused the same way
+                with pytest.raises(type(exc)):
+                    declared(kz, kv)
             continue
         *_, d = declared(kz, kv)
         assert np.array_equal(np.asarray(a.times), np.asarray(d.times))
