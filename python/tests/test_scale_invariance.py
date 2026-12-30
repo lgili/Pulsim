@@ -357,10 +357,11 @@ def test_declared_nominals_change_no_number(circuit, engine):
     nominals in its pivot test only (4.1), which a healthy factor never
     reaches: every time and state is bit-identical. trbdf2 / esdirk43 read
     them in every atol test (3.1, atol * nu) under the cap (10 x the largest
-    magnitude of the kind so far): a run that starts from zero is judged more
-    tightly than atol until its values arrive, so at the base level the
-    readings agree within 1e-5 (measured worst 2.5e-6, halfwave P_D2 on
-    trbdf2, 2160 steps for 2045; the others <= 1.5e-8) and are not bit-equal.
+    magnitude of the kind so far, never under 1e-3 of the nominal): a run that
+    starts from zero is judged more tightly than atol until its values arrive,
+    so at the base level the readings agree within 1e-5 (measured worst 2.4e-8,
+    halfwave P_D2 on trbdf2, 2102 steps for 2045; 2.5e-6 before the 1e-3
+    floor; the others <= 1.8e-8) and are not bit-equal.
     At the microvolt level they are not compared: 1 is a nominal 1e4 times
     too large there and is capped, and the undeclared run is the one that is
     off (P_D2 2.0e-3, iL_rms 4.9e-4 apart). The fixed engine reads them in

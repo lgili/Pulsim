@@ -108,6 +108,12 @@ Tick a task only when its whole text holds with a test.
     (after it, the thermal RC rejected its first 7 trial steps at kv <= 1e-5: review L3, cured). The
     microampere buck (kz = 1e6, kv = 1e-6) still rejects hundreds of steps: its Newton tests are
     absolute (5.2 on trbdf2, not started).
+  - N9 (2026-12-30): the cap never goes below 1e-3 of the nominal (a cap that followed a zero
+    start down left the error test relative only: 5 .. 14 steps forced at the h floor on runs
+    declared at twice their peaks, now 0); the cap warning names declared nominals only (16 of
+    80 honestly declared runs named a default `i(V)`, now 0). Battery: every cell passes or
+    matches its pin (132 passed, fuzz seeds 0..60 clean); its worst-per-unit table was not
+    re-measured.
 - [ ] 3.2 dsed: the output rule's per-state `atol·ν_k` (D1–D3).
   Not started: `output_tol_` is per dsed state and per output row; it needs the map from a
   mode's states (`state_row_indices`) to the unknowns' nominals and the adapter's `nominal`
@@ -119,6 +125,11 @@ Tick a task only when its whole text holds with a test.
     builds with LTO, 15 interleaved rounds, a byte copy of the base as control; fixed-engine
     and trbdf2 cases, instructions per step). The run ended after this text was committed:
     its numbers are in the handover's N7 section. Not ticked: the later phases' cost is theirs.
+  - N9 (2026-12-30): N8 cost the undeclared `trbdf2` / esdirk43 path up to +1.44 % per step
+    (carried by a714b07dd's per-unknown branch in the interpolation test); now at most +0.33 %
+    on the review's five circuits per engine and the two N-line cases (LTO archive builds
+    against fbe92e9b8, 11 interleaved rounds, control within 0.03 %; the handover's N9
+    section). Not ticked: the later phases' cost is theirs.
 - **Oracle:**
   - Battery cells: the trbdf2 halfwave at kv = 1e-6 within 1e-5 of the kv = 1 run (today
     +2.1e-3).

@@ -94,10 +94,14 @@ def _bridge_leak(nominal):
 
 
 # Decided at round-off: with every R and C perturbed by a few ulp (tools/fuzzplug.py, seeds
-# 0..60) the island is held on 60 draws and reads 5.9e7 V on one (seed 57). The run starts
-# from zero, where nothing has been seen and the declared 1e5 V is used for the first step;
-# a trial that goes wild there raises its own cap. Not cured: docs/known-limitations.md.
-@pytest.mark.xfail(strict=False, reason="held on 60 of 61 ulp draws; 5.9e7 V on one (zero start)")
+# 0..60) the island is held on 58 draws and passes 2e3 V on 3 (seeds 30, 36, 56: 2.9 kV,
+# 3.2 MV, 0.94 MV; N8's build: 1 draw, seed 57, 5.9e7 V). Not at the zero start: each is ONE
+# sample, on a sliver step (1e-13 .. 1e-11 s) committed right after a landing mid-run (35.2,
+# 15.2, 15.2 ms; seed 57 on N8 at 13.26 ms), where the whole island (a, c, p, n) moves
+# together and the next sample is back. The honestly declared run does it too (seed 56,
+# 100 V declared: 1.83 kV at 23.26 ms, on N8's build as well): not the cap's doing. Not
+# cured: docs/known-limitations.md.
+@pytest.mark.xfail(strict=False, reason="held on 58 of 61 ulp draws; one sliver-step sample moves the island")
 def test_a_100_kv_nominal_on_a_100_v_island_is_capped_on_esdirk43():
     """The review's second case (esdirk43, first step 1e-5 s): with 1e5 V declared on a 100 V
     island the tolerance floor was 1 mV and the island's nodes reached 557 kV. Capped, they
@@ -121,7 +125,62 @@ def test_a_100_kv_nominal_on_a_100_v_island_is_capped_on_esdirk43():
     assert vd_big == pytest.approx(vd, rel=5e-4)
 
 
-# --- L1 ------------------------------------------------------------------------------------
+def _pwm_rc():
+    """The review's recipe (round N9): a 5 V PWM source into 1 kOhm and 1 uF."""
+    b = p.CircuitBuilder()
+    b.add_pwm_voltage_source("V", "in", "gnd", 5.0, 0.0, 10e3, 0.5)
+    b.add_resistor("R", "in", "o", 1e3)
+    b.add_capacitor("C", "o", "gnd", 1e-6)
+    return b
+
+
+@pytest.mark.parametrize("engine", VARIABLE)
+def test_the_cap_warning_names_only_what_was_declared(engine):
+    """Only v(o) declared (5 V, its honest value): i(V) keeps the default nominal 1 A while it
+    reaches 5 mA, and the run warned "nominal 1 A declared for i(V)" on N8. A default is
+    capped silently; a declared nominal far too large is still named, once."""
+    kw = dict(engine="trbdf2", **VARIABLE[engine])
+    b = _pwm_rc()
+    b.set_nominal("o", 5.0)
+    r, w = _run(b, 1e-3, **kw)
+    assert not [x for x in w if issubclass(x.category, p.NominalWarning)], [str(x.message) for x in w]
+    assert r.newton.nominal_cap_note == ""
+    b = _halfwave(None)
+    b.set_nominal("i(L)", 1e4)   # 1000x the inductor's 10 A
+    r, w = _run(b, 40e-3, **kw)
+    said = [str(x.message) for x in w if issubclass(x.category, p.NominalWarning)]
+    assert len(said) == 1 and "declared for i(L)" in said[0], said
+
+
+def _two_stage_lc(declare):
+    """The review's two-stage LC behind a Shockley diode (50 V / 400 Hz into 20 Ohm)."""
+    b = p.CircuitBuilder()
+    b.add_sine_voltage_source("V", "a", "gnd", 0.0, 50.0, 400.0)
+    b.add_shockley_diode("D", "a", "k", 1e-12, 1.0, 0.025852, 1e-12)
+    b.add_inductor("L1", "k", "m", 1e-3)
+    b.add_capacitor("C1", "m", "gnd", 10e-6)
+    b.add_inductor("L2", "m", "o", 1e-3)
+    b.add_capacitor("C2", "o", "gnd", 10e-6)
+    b.add_resistor("R", "o", "gnd", 20.0)
+    if declare:   # 2x each unknown's peak on the undeclared run
+        for n, v in {"a": 100.0, "k": 98.5, "m": 117.3, "o": 125.7, "i(L1)": 9.03, "i(L2)": 7.17}.items():
+            b.set_nominal(n, v)
+    return b
+
+
+def test_an_honestly_declared_run_from_zero_is_not_forced_at_the_h_floor():
+    """N8's cap followed the state to zero at the start (atol x 10 x a peak that grows from
+    0), which leaves the error test relative only: LTE ~ h^3 against rtol |x| ~ rtol t needs
+    h -> 0 as t -> 0, and this run took 11 steps forced at the h floor in its first ns (the
+    undeclared run: none). The cap now stops at 1e-3 of the nominal. Bound: at most one
+    forced step (the undeclared runs of the review's ten circuits have 0 or 1)."""
+    r, w = _run(_two_stage_lc(True), 5e-3, engine="trbdf2", dt=1e-6)
+    assert r._trbdf2_stats.get("n_forced_accepts", 0) <= 1, r._trbdf2_stats.get("n_forced_accepts")
+    t = np.asarray(r.times)
+    assert np.count_nonzero(np.diff(t[t < 1e-6]) < 1e-12) <= 1   # N8: 25 such steps (11 forced)
+
+
+# --- L1------------------------------------------------------------------------------------
 
 
 def _newton_rc(nu=None):
