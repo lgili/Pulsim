@@ -1,4 +1,4 @@
-"""pwl, opt-in (PULSIM_INRUSH_SUBSTEP=1; round 64a-8): an inrush inside one restart step
+"""pwl (round 64a-8; on by default since 64a-10, PULSIM_INRUSH_SUBSTEP=0 turns it off): an inrush inside one restart step
 (dt >~ the charging time constant) is sub-stepped, so the products read after the run and in
 the loop match the exact engine.
 

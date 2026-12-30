@@ -1198,11 +1198,12 @@ inline SimulationResult run_transient(
         Real f = 0;     // its amplitude on the judged diode's crossing signal
         Real tol = 0;   // that signal's noise band (events::held_tolerance)
     } rs_sub;
-    // inrush_judge is opt-in: PULSIM_INRUSH_SUBSTEP=1 in the environment (anything but "0").
-    // Its matrix passes and no reference reading moves away from dsed, but two move (toward
-    // it), so the default flips with a readings baseline (docs/known-limitations.md).
+    // inrush_judge is on by default (round 64a-10: no reading moves away from dsed, two move
+    // toward it; +1.0 % instructions at worst on the references it does not touch; no cell of
+    // the device x h/tau energy matrix worse). PULSIM_INRUSH_SUBSTEP=0 in the environment is
+    // the off switch (any other value: on).
     struct InrushOpt {
-        bool on = false;
+        bool on = true;
         Real state = Real{1e-4}, prod = Real{1e-3}, zmin = Real{-0.2};
     } inrush_opt;
     if (const char* e = std::getenv("PULSIM_INRUSH_SUBSTEP")) inrush_opt.on = !(e[0] == '0' && e[1] == 0);
