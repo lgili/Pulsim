@@ -174,5 +174,38 @@ def test_ll13_freewheel_diode_power_reads_the_same_on_every_reader():
     # the charge reads the same stage values
     assert float(r.recorded["r"].windows["i(D_free)"]["avg"][0]) == pytest.approx(
         r.avg("i(D_free)", 0.0, 6e-6), rel=2e-2)
+    # ... in the summary too (round 64a-10): its current integrated the line from the plain
+    # start, i_avg 0.0142974 A (-11.7 %) and i_rms 0.102733 A (-16 %) against res.avg / res.rms
+    # 0.0162009 / 0.122334 A (pwl dt/10 0.0160246 / 0.122337, trbdf2 rtol 1e-9 0.0160193 /
+    # 0.122336). Now equal to res.avg / res.rms: same stored rows, same lines (1e-6 band).
+    assert summ["i_avg"] == pytest.approx(r.avg("i(D_free)", 0.0, 6e-6), rel=1e-6)
+    assert summ["i_rms"] == pytest.approx(r.rms("i(D_free)", 0.0, 6e-6), rel=1e-6)
+    assert summ["i_avg"] == pytest.approx(0.0160246, rel=5e-2)
     # no step needed the bound (its warning names the device)
     assert not [x for x in w if "Newton law cannot be read" in str(x.message)]
+
+
+def test_a_shockley_diode_turning_off_inside_a_plain_step_reads_the_same_in_the_summary():
+    """A rectifier (20 V 1 kHz sine, 0.5 Ohm, Shockley diode, 100 uF || 50 Ohm) at dt 50 us:
+    the diode turns off inside five ordinary steps (no restart). The summary multiplied its v
+    and i lines there (negative energy, -0.13 W*step) and read P_avg 0.641917 W; res.avg keeps
+    the line of p on such a step (_product_pass's sign rule): 0.647122 W. pwl dt/10 0.652087 W,
+    trbdf2 rtol 1e-9 0.652147 W: the summary moved toward both. Now the same rule: equal to
+    res.avg within 1e-6 (same stored rows). The in-loop Recorder (0.65186 W) keeps the line of
+    p on EVERY step (a documented O(h^2) shortcut, record/loop_feed.hpp), so it is not
+    compared here."""
+    b = p.CircuitBuilder()
+    b.add_sine_voltage_source("V", "a", "gnd", 0.0, 20.0, 1e3)
+    b.add_resistor("Rs", "a", "x", 0.5)
+    b.add_shockley_diode("D", "x", "o")
+    b.add_capacitor("C", "o", "gnd", 100e-6, 0.0)
+    b.add_resistor("RL", "o", "gnd", 50.0)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(b, 3e-3, engine="pwl", dt=5e-5)
+        s = {e["name"]: e for e in p.device_loss_summary(b, r)}["D"]
+    assert s["P_avg"] == pytest.approx(r.avg("p(D)", 0.0, 3e-3), rel=1e-6)
+    assert s["i_avg"] == pytest.approx(r.avg("i(D)", 0.0, 3e-3), rel=1e-6)
+    assert s["i_rms"] == pytest.approx(r.rms("i(D)", 0.0, 3e-3), rel=1e-6)
+    # the witness: dt/10 0.652087 W; a summary without the rule reads -1.56 % from it
+    assert s["P_avg"] == pytest.approx(0.652087, rel=1.2e-2)

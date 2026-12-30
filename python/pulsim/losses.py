@@ -2115,27 +2115,51 @@ def _impulse_cause(builder, result, rec) -> str:
 
 
 def _newton_stage_steps(result, builder, bid: int, times, a: float, b: float,
-                        v, i, v_s, i_s) -> float:
-    """What a static Newton device's steps from a stage-combination start (the restart
-    rule's, ``_result_views.newton_stage_starts``) add over the product of its v and i
-    lines: such a step is its power's line from the stage power to the end's, as
-    ``res.avg('p(X)')`` reads it. The product of the lines across a turn-off inside the
-    step (0.83 V, 0.38 A -> -12.8 V, ~0 A) booked a negative energy: ll13's freewheel diode
-    read 0.00491 W against 0.0137 W at dt/10. Steps cut by the window keep the product
+                        v, i, v_s, i_s):
+    """``(dE, i_s')``: what a static Newton device's steps add over the product of its v
+    and i lines, and its step-start currents ``i_s`` with the stage values in (a copy).
+    A step from a stage-combination start (the restart rule's,
+    ``_result_views.newton_stage_starts``) is its power's line from the stage power to the
+    end's, and its current's line from the stage current, as ``res.avg`` reads them (the
+    current from the plain start read ll13's freewheel diode i_avg -11.7 %, i_rms -16 %).
+    Any other step whose product of lines takes the sign opposite to both end powers
+    inside it (the device changed mode in the step: a Shockley diode turning off,
+    0.83 V, 0.38 A -> -12.8 V, ~0 A) is its power's line too, ``_recorders._product_pass``'s
+    rule: the product booked a negative energy (ll13 0.00491 W against 0.0137 W at dt/10;
+    a rectifier at dt 50 us -0.8 %). Steps cut by the window keep the product
     (shortcut: a window bound inside such a step; upgrade if a window must end there)."""
     from ._result_views import newton_stage_starts
-    got = newton_stage_starts(result, times.size, builder, bid)
-    if got is None:
-        return 0.0
-    rows, _, p_s = got
-    ok = rows + 1 < times.size
-    r, p_s = rows[ok], p_s[ok]
-    ok = (times[r] >= a) & (times[r + 1] <= b)
-    r, p_s = r[ok], p_s[ok]
-    h = times[r + 1] - times[r]
-    prod = h * (2.0 * v_s[r] * i_s[r] + v_s[r] * i[r + 1] + v[r + 1] * i_s[r]
-                + 2.0 * v[r + 1] * i[r + 1]) / 6.0
-    return float(np.sum(0.5 * h * (p_s + v[r + 1] * i[r + 1]) - prod))
+    n = times.size
+    got = newton_stage_starts(result, n, builder, bid)
+    stage = np.zeros(n, dtype=bool)
+    dE = 0.0
+    i_out = i_s
+    if got is not None:
+        rows, i_st, p_s = got
+        ok = rows + 1 < n
+        rows, i_st, p_s = rows[ok], i_st[ok], p_s[ok]
+        i_out = i_s.copy()
+        i_out[rows] = i_st
+        stage[rows] = True
+        ok = (times[rows] >= a) & (times[rows + 1] <= b)
+        r, p_s = rows[ok], p_s[ok]
+        h = times[r + 1] - times[r]
+        prod = h * (2.0 * v_s[r] * i_s[r] + v_s[r] * i[r + 1] + v[r + 1] * i_s[r]
+                    + 2.0 * v[r + 1] * i[r + 1]) / 6.0
+        dE = float(np.sum(0.5 * h * (p_s + v[r + 1] * i[r + 1]) - prod))
+    # the mode-change steps (the product pass's test, on the plain starts)
+    k = np.arange(n - 1)
+    k = k[~stage[:-1] & (times[:-1] >= a) & (times[1:] <= b) & (times[1:] > times[:-1])]
+    u0, i0, du, di = v_s[k], i_s[k], v[k + 1] - v_s[k], i[k + 1] - i_s[k]
+    with np.errstate(divide="ignore", invalid="ignore"):
+        sv = -0.5 * (u0 / du + i0 / di)        # the product parabola's vertex
+        qv = (u0 + du * sv) * (i0 + di * sv)
+    p0, p1 = u0 * i0, v[k + 1] * i[k + 1]
+    flip = (np.isfinite(sv) & (sv > 0) & (sv < 1) & (qv * p0 <= 0) & (qv * p1 <= 0)
+            & (np.abs(qv) > 1e-9 * np.maximum(np.abs(p0), np.abs(p1))))
+    if flip.any():   # line - product = h/6 * du * di per step
+        dE += float(np.sum((times[k + 1] - times[k])[flip] * du[flip] * di[flip]) / 6.0)
+    return dE, i_out
 
 
 def _diode_names(builder) -> set:
@@ -2947,12 +2971,16 @@ def device_loss_summary(
             i_full_s = np.asarray(_kmod.static_device_readings(
                 builder.graph, builder.pool, states_e, int(bid))[0], float)
             i_D, i_D_s = win.cont(i_full, i_full_s)
+            i_q_s = i_D_s   # the current's line starts (stage values on restart steps)
             if times.size > 1 and T > 0:
-                i_avg = _views.pl_integral(times_w, i_D, i_D_s) / T
                 E = _views.pl_integral_product(times_w, v_D, i_D,
                                                v_D_s, i_D_s)
-                E += _newton_stage_steps(result, builder, int(bid), times, win.a, win.b,
-                                         v_full, i_full, v_full_s, i_full_s)
+                dE, i_st = _newton_stage_steps(result, builder, int(bid), times, win.a, win.b,
+                                               v_full, i_full, v_full_s, i_full_s)
+                E += dE
+                if i_st is not i_full_s:
+                    i_q_s = win.cont(i_full, i_st)[1]
+                i_avg = _views.pl_integral(times_w, i_D, i_q_s) / T
             else:
                 i_avg, E = float(i_D.mean()), 0.0
             summary.append({
@@ -2961,7 +2989,7 @@ def device_loss_summary(
                 "name": name,
                 **{k: float(prm[k]) for k in ("I_S", "n", "V_T", "BV")},
                 "i_avg": float(i_avg),
-                "i_rms": _time_weighted_rms(i_D, times_w, i_D_s),
+                "i_rms": _time_weighted_rms(i_D, times_w, i_q_s),
                 **_peak_at(times_w, i_D, i_D_s),
                 "P_avg": (float(E) / T if times.size > 1 and T > 0
                           else float((v_D * i_D).mean())),
@@ -3042,11 +3070,20 @@ def device_loss_summary(
                     "resistor in series and read its v*i.", UserWarning,
                     stacklevel=2)
                 continue
-            v_D, v_D_s = win.cont(_branch_v(states, nodes), _branch_v(states_e, nodes))
-            i_D, i_D_s = win.cont(np.asarray(rd[0], float), np.asarray(rd_s[0], float))
+            v_full, v_full_s = _branch_v(states, nodes), _branch_v(states_e, nodes)
+            i_full, i_full_s = np.asarray(rd[0], float), np.asarray(rd_s[0], float)
+            v_D, v_D_s = win.cont(v_full, v_full_s)
+            i_D, i_D_s = win.cont(i_full, i_full_s)
+            i_q_s = i_D_s
             if times.size > 1 and T > 0:
-                i_avg = _views.pl_integral(times_w, i_D, i_D_s) / T
                 E = _views.pl_integral_product(times_w, v_D, i_D, v_D_s, i_D_s)
+                if kind in ("mosfet_level1", "igbt_level1"):   # as the Shockley diode's
+                    dE, i_st = _newton_stage_steps(result, builder, int(bid), times, win.a,
+                                                   win.b, v_full, i_full, v_full_s, i_full_s)
+                    E += dE
+                    if i_st is not i_full_s:
+                        i_q_s = win.cont(i_full, i_st)[1]
+                i_avg = _views.pl_integral(times_w, i_D, i_q_s) / T
             else:
                 i_avg, E = float(i_D.mean()), 0.0
             extra = {}
@@ -3063,7 +3100,7 @@ def device_loss_summary(
                 **extra,
                 "name": name,
                 "i_avg": float(i_avg),
-                "i_rms": _time_weighted_rms(i_D, times_w, i_D_s),
+                "i_rms": _time_weighted_rms(i_D, times_w, i_q_s),
                 **_peak_at(times_w, i_D, i_D_s),
                 "P_avg": (float(E) / T if times.size > 1 and T > 0
                           else float((v_D * i_D).mean())),
