@@ -22,10 +22,8 @@ FACTORIES = {
     "pwm": lambda f: p.make_pwm_switch_fn(f, 0.5, 0, 1, 0.0),
     "dead_time_pair": lambda f: p.make_dead_time_pwm_pair_fn(f, 0.5, 0, 1, 2, 1e-7),
     "spwm_carrier": lambda f: p.make_spwm_pair_fn(f, 50.0, 0.8, 0, 1, 2, 1e-7),
-    "spwm_modulation": lambda f: p.make_spwm_pair_fn(1e4, f, 0.8, 0, 1, 2, 1e-7),
     "phase_shift_full_bridge": lambda f: p.make_phase_shift_full_bridge_fn(f, 1.0, 0, 1, 2, 3, 4, 1e-7),
     "three_phase_carrier": lambda f: p.make_three_phase_spwm_fn(f, 50.0, 0.8, LEGS, 6, 1e-7),
-    "three_phase_modulation": lambda f: p.make_three_phase_spwm_fn(1e4, f, 0.8, LEGS, 6, 1e-7),
 }
 
 
@@ -36,6 +34,20 @@ def test_every_switch_function_factory_refuses_a_frequency_that_cannot_switch(fa
         FACTORIES[factory](bad)
     assert isinstance(e.value, ValueError)
     FACTORIES[factory](2e4)   # the control: the same call with a real frequency builds
+
+
+@pytest.mark.parametrize("make", [
+    lambda f: p.make_spwm_pair_fn(1e4, f, 0.8, 0, 1, 2, 1e-7),
+    lambda f: p.make_three_phase_spwm_fn(1e4, f, 0.8, LEGS, 6, 1e-7),
+], ids=["spwm", "three_phase"])
+def test_a_modulation_frequency_must_be_a_number_and_may_be_zero_or_negative(make):
+    """0 Hz is a DC reference and a negative frequency the reversed sequence: both built before
+    and still do. NaN / inf made a reference of NaN (no switching, without a word)."""
+    for bad in (math.nan, math.inf):
+        with pytest.raises(p.OptionsError, match="modulation_frequency = .* is not a finite number"):
+            make(bad)
+    for ok in (0.0, -50.0, 50.0):
+        make(ok)
 
 
 @pytest.mark.parametrize("call", [

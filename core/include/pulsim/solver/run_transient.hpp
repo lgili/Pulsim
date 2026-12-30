@@ -7141,7 +7141,10 @@ inline SimulationResult run_transient(
                        events::crossing_signal(diodes, q, x), events::held_tolerance(diodes, q, x));
             }
             // and the closed switches (a bank switched onto another through a resistor, no
-            // diode in the loop: the step booked 0.283 J of the 0.25 J that was lost)
+            // diode in the loop: the step books 0.283 J of the 0.25 J that was lost).
+            // shortcut: measured 2026-12-30, this does NOT fire on that bank (booked / lost
+            // stays 1.134, the same rows with the judge off); kept as the place to cure it,
+            // docs/known-limitations.md has the numbers.
             if (ev || chain) {
                 for (const auto& sw : inrush_sw) {
                     if (!stamped_mask.get(sw.bit)) continue;

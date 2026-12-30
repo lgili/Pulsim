@@ -14,7 +14,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   mode's state or its energy is off by more than 1e-4 / 1e-3. Measured (default -> opt-in):
   100 V through 5 mΩ onto 1 mF, the first step's energy at `dt`/τ = 0.25 / 0.5 / 1 / 2:
   +0.44 / +1.51 / +4.49 / +9.92 % -> +0.012 / +0.013 / +0.012 / +0.010 % (4 and 8: +0.016 /
-  +0.061 % either way); half-wave `p(D)` +8.3 -> +0.007 %, bridge `p(D1)` +7.4 -> +0.006 %,
+  +0.061 % either way; the default's own figures were +1.43 / +5.32 / +18.29 / +52.87 % before
+  the exact product reading below, which reads the same rows: the state after that step is
+  as wrong as it was, −6.5e-4 … −0.50 V); half-wave `p(D)` +8.3 -> +0.007 %, bridge `p(D1)` +7.4 -> +0.006 %,
   three-phase `p(Dah)` −96.7 -> +0.031 %, bank `p(S)` +4.6 -> +0.010 %; three-phase rectifier
   at `dt` 20 µs, the bus after 1 / 2 / 5 steps within 0.002 / 0.001 / 0.000 V of `dsed`
   (166.356 V at 2 `dt`; +10.8 / +2.2 / +0.06 V without).
@@ -33,9 +35,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   64a-7 sentence above ("in any field of any device") holds.
 - PWM inputs are checked everywhere they are given (the PWM voltage-source device: see
   64a-7 above): `make_spwm_pair_fn`,
-  `make_three_phase_spwm_fn`, `make_phase_shift_full_bridge_fn` (a carrier, modulation or
-  switching frequency that is not a finite number > 0; a non-finite modulation index, phase
-  or dead time) and the phase / dead time of `make_pwm_switch_fn` /
+  `make_three_phase_spwm_fn`, `make_phase_shift_full_bridge_fn` (a carrier or switching
+  frequency that is not a finite number > 0; a non-finite modulation frequency, modulation
+  index, phase or dead time; a modulation frequency of 0, a DC reference, or below 0, the
+  reversed sequence, builds as before) and the phase / dead time of `make_pwm_switch_fn` /
   `make_dead_time_pwm_pair_fn` raise `OptionsError`; a control graph's `PwmGenerator` with a
   negative or non-finite frequency raises `ControlGraphBuildError` at build (it held 0
   silently; exactly 0 stays the block's "no carrier", 0 out, as the Python class).
@@ -65,7 +68,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   law there (`ll13_active_clamp_forward`: `p(D_free)` 4.5e6 W over [0, 6 µs] from one step).
   A quadrature-start reading of a Newton device more than 4× the larger of the step's two
   end readings is bounded by them (the READER only: the device law and the solve are
-  untouched): 0.014454 W now (`dt`/10: 0.013655 W, `trbdf2` 0.014105 W).
+  untouched): 0.014454 W now (`dt`/10: 0.013655 W, `trbdf2` 0.014105 W). The bound is a
+  repair, not the step's truth, and the reader says so (`RuntimeWarning` naming the device):
+  where the device carries an inrush shorter than the step, the bounded reading is low (a
+  Shockley diode charging 1 µF through 1 Ω: −100 % at `dt`/τ 5 and 10, −55 % at 2; it read
+  +1e9 % and +41 % unbounded). See `docs/known-limitations.md`.
 - `engine='pwl'`, a capacitor loop closed inside one step (the loss summary's
   `E_impulse_total` per device):
   - parallel devices between the same two nodes (two diodes, two resistors) are one element

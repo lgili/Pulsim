@@ -5134,7 +5134,7 @@ void init_module(py::module_& m) {
         [spwm_carrier](Real fc, Real fm, Real M, Size hs, Size ls, Size n, Real td,
                        Real cph, Real mph, const std::string& carrier) {
             check_freq("make_spwm_pair_fn", "carrier_frequency", fc);
-            check_freq("make_spwm_pair_fn", "modulation_frequency", fm);
+            check_finite("make_spwm_pair_fn", "modulation_frequency", fm);   // (0: a DC reference; < 0: reversed)
             for (const auto& [nm, v] : {std::pair{"modulation_index", M}, std::pair{"dead_time", td},
                                         std::pair{"carrier_phase", cph}, std::pair{"modulation_phase", mph}})
                 check_finite("make_spwm_pair_fn", nm, v);
@@ -5269,7 +5269,7 @@ void init_module(py::module_& m) {
         [spwm_carrier](Real fc, Real fm, Real M, const sources::ThreePhaseLegIndices& legs,
                        Size n, Real td, Real mph, Real cph, const std::string& carrier) {
             check_freq("make_three_phase_spwm_fn", "carrier_frequency", fc);
-            check_freq("make_three_phase_spwm_fn", "modulation_frequency", fm);
+            check_finite("make_three_phase_spwm_fn", "modulation_frequency", fm);
             for (const auto& [nm, v] : {std::pair{"modulation_index", M}, std::pair{"dead_time", td},
                                         std::pair{"modulation_phase", mph}, std::pair{"carrier_phase", cph}})
                 check_finite("make_three_phase_spwm_fn", nm, v);

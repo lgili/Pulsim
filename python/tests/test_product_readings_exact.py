@@ -109,11 +109,14 @@ def test_a_newton_devices_absurd_quadrature_start_is_bounded_by_the_steps_ends()
     right = np.array([[1.44158963, 1.25], [0.97735046, 0.84], [1.67666565e8, 1.08e9]])
     want = right.copy()
     want[2] = [0.37974, 0.31]   # 1.7e8 A against ends of 0.38 A and 0: bounded; the others kept
-    R._bound_newton_starts(res, ["i(D)", "p(D)"], left, np.array([0, 1, 2]), right)
+    with pytest.warns(RuntimeWarning, match=r"reading 'D': 1 step\(s\) start in a state its Newton law"):
+        R._bound_newton_starts(res, ["i(D)", "p(D)"], left, np.array([0, 1, 2]), right)
     assert right == pytest.approx(want)
     # a linear device's start is the line's own: never touched
     right = np.array([[5.0e3, 1.0]])
-    R._bound_newton_starts(res, ["i(R)", "p(R)"], left, np.array([2]), right)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")   # nothing bounded, nothing said
+        R._bound_newton_starts(res, ["i(R)", "p(R)"], left, np.array([2]), right)
     assert right[0, 0] == 5.0e3
 
 

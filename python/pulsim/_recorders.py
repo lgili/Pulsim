@@ -1036,6 +1036,18 @@ def _bound_newton_starts(res, atoms, left, rows, right, factor: float = 4.0) -> 
         if a[0] in "ip" and newton.get(dev[c]):
             b = np.abs(right[:, c]) > factor * np.maximum(np.abs(lo[:, c]), np.abs(hi[:, c]))
             bad[dev[c]] = bad.get(dev[c], False) | b
+    for d, b in bad.items():
+        if np.any(b):
+            # the bound is a repair of a reading the law cannot give, not the step's truth: say so
+            # (a Shockley diode charging 1 uF through 1 Ohm, pwl against dt = 1e-8: charge and
+            # energy -100 % at dt/tau 5 and 10, -55 % at 2; unbounded +1e9 % and +41 %)
+            warnings.warn(
+                f"reading {d!r}: {int(np.count_nonzero(b))} step(s) start in a state its Newton law "
+                f"cannot be read at (the reading there was more than {factor:g}x both ends of the "
+                f"step and is bounded by them). The current / power of {d!r} over such a step is "
+                f"not resolved: right to a few % where {d!r} turns off inside the step, up to "
+                f"100 % low where it carries an inrush shorter than the step. Use a smaller dt, "
+                f"or engine='trbdf2'.", RuntimeWarning, stacklevel=2)
     for c in range(len(atoms)):
         b = bad.get(dev[c])
         if b is not None and np.any(b):
