@@ -1,0 +1,141 @@
+"""res.avg / res.integral / res.rms of a PRODUCT of readings (round 64a-8, item 4).
+
+Between two stored rows every reading is a line, so ``p(X) = v * i`` is a parabola; the readers
+joined the product's samples by a line (per step off by -h/6 * dv * di: ``p(Q1)`` of a pulsed
+buck at dt 1e-7 read +2.35e-5). They hold each interval at its 3-point Gauss values now, which
+is exact for a product of two lines and for its square.
+
+Oracle: for a resistor ``p = R * i^2``, and ``res.rms("i(R)")`` integrates the square of the
+line exactly (``h(a^2 + ab + b^2)/3``), on any window. Before: +6e-6 at dt 2e-6 on pwl,
++1.6e-6 on trbdf2 (measured 2026-12-29 on 47603364b); now 1e-15. The bound 1e-9 is an identity
+between two readings of the same stored rows, not a pinned value.
+"""
+import sys
+import warnings
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+import pulsim as p
+from pulsim import _pulsim
+from pulsim import _recorders as R
+
+BENCH = Path(__file__).resolve().parents[2] / "benchmarks"
+sys.path.insert(0, str(BENCH / "tools"))
+
+
+def _buck():
+    b = p.CircuitBuilder()
+    b.add_voltage_source("V", "in", "gnd", 24.0)
+    b.add_switch("Q1", "in", "sw", 1e2, 1e-9)
+    b.add_diode("D1", "gnd", "sw", 1e2, 1e-9)
+    b.add_inductor("L", "sw", "out", 100e-6, 0.0)
+    b.add_capacitor("C", "out", "gnd", 100e-6, 0.0)
+    b.add_resistor("R", "out", "gnd", 2.0)
+    return b, p.make_pwm_switch_fn(50e3, 0.4, b.switch_index_of("Q1"), b.graph.num_switches, 0.0)
+
+
+@pytest.fixture(scope="module", params=[("pwl", dict(dt=2e-6)), ("trbdf2", {})], ids=["pwl", "trbdf2"])
+def run(request):
+    b, fn = _buck()
+    eng, kw = request.param
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        return p.simulate(b, 1e-3, engine=eng, switch_fn=fn, **kw)
+
+
+# the whole run, a window whose bounds fall inside steps, one inside a single step
+WINDOWS = [(None, None), (1.234567e-4, 7.654321e-4), (3.1e-4, 3.1e-4 + 0.37e-7)]
+
+
+@pytest.mark.parametrize("win", WINDOWS, ids=["run", "cut", "inside_a_step"])
+@pytest.mark.parametrize("probe", ["p(R)", "v(out)*i(R)"])
+def test_power_of_a_resistor_is_r_times_its_exact_mean_square(run, win, probe):
+    a, b = win
+    span = 1e-3 if a is None else b - a
+    exact = run.rms("i(R)", a, b) ** 2 * 2.0 * span
+    assert run.integral(probe, a, b) == pytest.approx(exact, rel=1e-9)
+    assert run.avg(probe, a, b) * span == pytest.approx(exact, rel=1e-9)
+
+
+def test_a_bare_reading_never_takes_the_product_pass(run, monkeypatch):
+    """One bare v() / i() is read as before, bit for bit (the reference readings)."""
+    def refuse(*a, **k):
+        raise AssertionError("a bare reading took the product pass")
+    monkeypatch.setattr(R, "_product_pass", refuse)
+    assert run.avg("v(out)") > 0 and run.rms("i(L)") > 0 and run.integral("i(Q1)", 1e-4, 2e-4) > 0
+
+
+def _integral(probe, atoms, t, left, right, pf, mode=None):
+    q = R._product_pass(np.asarray(t, float), np.asarray(left, float), np.arange(len(t)),
+                        np.asarray(right, float), pf, [t[0], t[-1]], mode)
+    d = _pulsim._record_pass([probe], "none", 1, [(float(t[0]), float(t[-1]))], 0.0, 0.0, atoms, *q, [], None)
+    return float(d["windows"]["integral"][0][0])
+
+
+def test_the_product_pass_is_simpson_on_two_lines():
+    # u: 1 -> 3, i: 2 -> 5 over 1 s: the integral of (1 + 2s)(2 + 3s) is 2 + 7/2 + 2 = 7.5
+    # (the samples' line reads (2 + 15) / 2 = 8.5)
+    rows = [[2.0, 1.0, 2.0], [15.0, 3.0, 5.0]]
+    assert _integral("p(X)", ["p(X)", "u(X)", "i(X)"], [0.0, 1.0], rows, rows, [(0, 1, 2)]) == pytest.approx(7.5, rel=1e-12)
+    assert _integral("v(x)*i(X)", ["p(X)", "v(x)", "i(X)"], [0.0, 1.0], rows, rows, []) == pytest.approx(7.5, rel=1e-12)
+
+
+def test_a_device_that_changes_mode_inside_the_step_keeps_the_line_of_its_samples():
+    """ll13's Shockley freewheel diode, the step it turns off in: 0.83 V, 0.38 A -> -12.8 V,
+    -1e-12 A. The two lines' product is negative (-0.71 J here); the device dissipated at
+    both ends, so p keeps the samples' line: (0.3154 + 1.28e-11) / 2."""
+    rows = [[0.83 * 0.38, 0.83, 0.38], [12.8e-12, -12.8, -1e-12]]
+    got = _integral("p(X)", ["p(X)", "u(X)", "i(X)"], [0.0, 1.0], rows, rows, [(0, 1, 2)])
+    assert got == pytest.approx(0.5 * 0.83 * 0.38, rel=1e-9)
+    # a row pair flagged as two modes (trbdf2's 1 ps gate-edge interval) does the same
+    rows = [[2.0, 1.0, 2.0], [15.0, 3.0, 5.0]]
+    for probe, pf in (("p(X)", [(0, 1, 2)]), ("v(x)*i(X)", [])):
+        got = _integral(probe, ["p(X)", "v(x)", "i(X)"], [0.0, 1.0], rows, rows, pf, np.array([True, False]))
+        assert got == pytest.approx(8.5, rel=1e-12)
+
+
+def test_a_newton_devices_absurd_quadrature_start_is_bounded_by_the_steps_ends():
+    """The reader's bound, on the three rows ll13 stores around the turn-off (i, then p)."""
+    b = p.CircuitBuilder()
+    b.add_voltage_source("V", "a", "gnd", 1.0)
+    b.add_shockley_diode("D", "a", "k")
+    b.add_resistor("R", "k", "gnd", 10.0)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        res = p.simulate(b, 1e-6, engine="pwl", dt=1e-7)
+    left = np.array([[0.0, 0.0], [0.89063, 0.76], [0.37974, 0.31], [-0.0, 0.0]])
+    right = np.array([[1.44158963, 1.25], [0.97735046, 0.84], [1.67666565e8, 1.08e9]])
+    want = right.copy()
+    want[2] = [0.37974, 0.31]   # 1.7e8 A against ends of 0.38 A and 0: bounded; the others kept
+    R._bound_newton_starts(res, ["i(D)", "p(D)"], left, np.array([0, 1, 2]), right)
+    assert right == pytest.approx(want)
+    # a linear device's start is the line's own: never touched
+    right = np.array([[5.0e3, 1.0]])
+    R._bound_newton_starts(res, ["i(R)", "p(R)"], left, np.array([2]), right)
+    assert right[0, 0] == 5.0e3
+
+
+def test_ll13_freewheel_diode_power_is_no_longer_absurd():
+    """ll13 active clamp, [0, 6 us]: avg p(D_free) read 4.51e6 W (the exponential law at the
+    fictitious start of the step the diode turns off in: 1.42 V -> 1.7e8 A). Oracles
+    (2026-12-29): pwl at dt/10 0.0136554 W, trbdf2 0.0141046 W. Reads 0.014454 W now: +5.8 %
+    / +2.5 %; the rest is the reference's own step (three steps of conduction: the turn-off
+    step's line from 0.38 A reads 7.9e-9 J for 5.4e-9 J). Band 8 % around the pwl oracle."""
+    import v1_reader
+    case = v1_reader.load(BENCH / "circuits/switching/isolated/ll13_active_clamp_forward.yaml")
+    b, sfn, obs = case.build()
+    kw = dict(engine="pwl", dt=case.dt, t_start=case.t_start)
+    if sfn is not None:
+        kw["switch_fn"] = sfn
+    if obs is not None:
+        kw["step_observer"] = obs
+    x0 = None if case.uic else case._dc_start(b, sfn)
+    if x0 is not None:
+        kw["initial_state"] = x0
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(b, 6e-6, **kw)
+    assert r.avg("p(D_free)", 0.0, 6e-6) == pytest.approx(0.0136554, rel=8e-2)
+    assert r.avg("i(D_free)", 0.0, 6e-6) == pytest.approx(0.016025, rel=8e-2)

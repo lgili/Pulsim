@@ -1234,6 +1234,7 @@ public:
     void rearm_if_restarted(Real t) {
         if (n_calls_ == 0 || !(t < last_t_)) return;
         n_calls_ = 0;
+        nonfinite_note_.clear();   // the unused-channel note is told once per RUN
         after_ticks_ = false;
         if (!dt_given_) solver_dt_ = Real{0};
         for (auto& g : groups_) { g.k = 0; g.pending = false; }

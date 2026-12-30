@@ -142,6 +142,21 @@ def test_a_nan_on_a_channel_nothing_consumes_warns_once_and_the_run_is_unchanged
 
 
 @pytest.mark.parametrize("engine, kw", ENGINES, ids=[e for e, _ in ENGINES])
+def test_the_unused_channel_note_is_told_once_per_run_not_once_per_graph(engine, kw):
+    """The note was kept per graph: a second run of the same loop object said nothing, so a
+    sweep reusing its controller was told about the first point only."""
+    b = _buck()
+    loop = _graph_loop(b, _duty_and_monitor)
+    counts = []
+    for _ in range(2):
+        with warnings.catch_warnings(record=True) as w:
+            warnings.simplefilter("always")
+            p.simulate(b, 2 * T_BAD, engine=engine, closed_loops=[loop], **kw)
+        counts.append(sum(x.category is RuntimeWarning and "channel 'eff'" in str(x.message) for x in w))
+    assert counts == [1, 1]
+
+
+@pytest.mark.parametrize("engine, kw", ENGINES, ids=[e for e, _ in ENGINES])
 def test_a_nan_a_comparator_would_hide_is_refused_at_its_source(engine, kw):
     """NaN > threshold is False: the comparator turns it into a finite duty 0. The source
     channel reaches the PWM duty through that block, so it is refused there, stating the

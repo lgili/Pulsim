@@ -2121,6 +2121,25 @@ def _diode_names(builder) -> set:
         return set()
 
 
+def _warn_unsplit_loop(result, rec, cause, named) -> None:
+    """Once per summary call and loop (the summary reads a view of the result): a capacitor
+    loop whose energy is conserved but not split between its devices (the engine's walk
+    follows one series path only)."""
+    told = result.__dict__.setdefault("_unsplit_loop_warned", set()) if hasattr(result, "__dict__") else set()
+    key = (cause, tuple(named))
+    if key in told:
+        return
+    told.add(key)
+    warnings.warn(
+        f"losses: the capacitor loop closed at t = {float(rec.t):.9g} s through "
+        f"{', '.join(repr(n) for n in named)} is not one series path with one time constant (a "
+        f"branch point, a third capacitor, a device whose share has no closed form such as a "
+        f"diode with a forward drop): its energy "
+        f"dW = {float(rec.dW):.6g} J is conserved but not split between the devices. All of it "
+        f"is booked to {cause!r}; the other devices of the loop read too little by their share. "
+        f"engine='dsed' splits it by each device's law.", RuntimeWarning, stacklevel=3)
+
+
 def impulse_losses(builder, result, *, t_from: Optional[float] = None,
                    t_to: Optional[float] = None) -> Dict[str, Dict[str, Any]]:
     """Impulsive re-initialisation energy per causing switch
@@ -2165,6 +2184,9 @@ def impulse_losses(builder, result, *, t_from: Optional[float] = None,
                           getattr(rec, "energies", None) or ()))
         cause = _impulse_cause(builder, result, rec)
         floor = 1e-6 * abs(float(rec.dW))
+        named = list(getattr(rec, "energy_devices", None) or ())
+        if named and not shares and getattr(rec, "kind", "") == "capacitor_loop" and abs(float(rec.dW)) > 0.0:
+            _warn_unsplit_loop(result, rec, cause, named)
         shares = {k: float(v) for k, v in shares.items() if k != cause and abs(v) > floor}
         shares[cause] = float(rec.dW) - sum(shares.values())
         for name, E in shares.items():

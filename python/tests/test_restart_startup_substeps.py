@@ -212,6 +212,23 @@ def test_a_resolved_startup_is_not_substepped():
     assert r.counters["restart_substeps"] == 0
 
 
+def test_the_inrush_judge_is_opt_in_and_sub_steps_that_start_up(monkeypatch):
+    """Round 64a-8. "Resolved" at tau = 4*dt still leaves v(out) +1.05e-2 V off the closed
+    form after the first step and the diode's energy +0.30 % high (+3.0 % at tau = dt). The
+    inrush judge (PULSIM_INRUSH_SUBSTEP=1, opt-in until the default flips with a readings
+    baseline) sub-steps it: +4.1e-4 V, +0.021 % (+0.010 % at tau = dt)."""
+    dt = DT / 40
+
+    def err(r):
+        return abs(float(np.interp(dt, np.asarray(r.times), np.asarray(r.v("out")))) - _truth(200.0, dt))
+
+    r0 = _run(200.0, dt)
+    assert r0.counters["restart_substeps"] == 0 and err(r0) > 5e-3
+    monkeypatch.setenv("PULSIM_INRUSH_SUBSTEP", "1")
+    r1 = _run(200.0, dt)
+    assert r1.counters["restart_substeps"] > 0 and err(r1) < 2e-3
+
+
 def _rig(g, dt, losses=False):
     b = p.CircuitBuilder()
     b.add_sine_voltage_source("V", "in", "gnd", 0.0, A, F, PH)

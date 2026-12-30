@@ -4969,9 +4969,25 @@ void init_module(py::module_& m) {
             if (PyErr_WarnEx(PyExc_UserWarning, msg.c_str(), 1) != 0) throw py::error_already_set();
         }
     };
+    // every other factory that takes a frequency: the same rule; a phase, dead time or
+    // modulation index that is no number built a schedule of NaN edges (no switching at all)
+    static const auto check_freq = [](const char* fn, const char* name, Real f) {
+        if (!(f > Real{0}) || !std::isfinite(f)) {
+            throw sim::OptionsError(name, std::format(
+                "{}: {} = {} Hz; it must be a finite number > 0 (to hold a switch, "
+                "use make_constant_switch_fn).", fn, name, f));
+        }
+    };
+    static const auto check_finite = [](const char* fn, const char* name, Real v) {
+        if (!std::isfinite(v)) {
+            throw sim::OptionsError(name, std::format(
+                "{}: {} = {} is not a finite number.", fn, name, v));
+        }
+    };
     m.def("make_pwm_switch_fn",
         [](Real frequency, Real duty, Size switch_idx, Size num_switches, Real phase) {
             check_pwm("make_pwm_switch_fn", frequency, duty);
+            check_finite("make_pwm_switch_fn", "phase", phase);
             return sources::make_pwm_switch_fn(frequency, duty, switch_idx, num_switches, phase);
         },
         py::arg("frequency"), py::arg("duty"),
@@ -5092,6 +5108,8 @@ void init_module(py::module_& m) {
         [](Real frequency, Real duty, Size hs_switch_idx, Size ls_switch_idx,
            Size num_switches, Real dead_time, Real phase) {
             check_pwm("make_dead_time_pwm_pair_fn", frequency, duty);
+            check_finite("make_dead_time_pwm_pair_fn", "dead_time", dead_time);
+            check_finite("make_dead_time_pwm_pair_fn", "phase", phase);
             return sources::make_dead_time_pwm_pair_fn(frequency, duty, hs_switch_idx,
                                                        ls_switch_idx, num_switches,
                                                        dead_time, phase);
@@ -5115,6 +5133,11 @@ void init_module(py::module_& m) {
     m.def("make_spwm_pair_fn",
         [spwm_carrier](Real fc, Real fm, Real M, Size hs, Size ls, Size n, Real td,
                        Real cph, Real mph, const std::string& carrier) {
+            check_freq("make_spwm_pair_fn", "carrier_frequency", fc);
+            check_freq("make_spwm_pair_fn", "modulation_frequency", fm);
+            for (const auto& [nm, v] : {std::pair{"modulation_index", M}, std::pair{"dead_time", td},
+                                        std::pair{"carrier_phase", cph}, std::pair{"modulation_phase", mph}})
+                check_finite("make_spwm_pair_fn", nm, v);
             return sources::make_spwm_pair_fn(fc, fm, M, hs, ls, n, td, cph, mph,
                                               spwm_carrier(carrier));
         },
@@ -5219,7 +5242,15 @@ void init_module(py::module_& m) {
         "when every part is a SwitchSchedule, else inf.");
 
     m.def("make_phase_shift_full_bridge_fn",
-        &sources::make_phase_shift_full_bridge_fn,
+        [](Real f, Real phase_shift, Size a_hs, Size a_ls, Size b_hs, Size b_ls, Size n, Real td,
+           Real cph) {
+            check_freq("make_phase_shift_full_bridge_fn", "switching_frequency", f);
+            for (const auto& [nm, v] : {std::pair{"phase_shift", phase_shift}, std::pair{"dead_time", td},
+                                        std::pair{"carrier_phase", cph}})
+                check_finite("make_phase_shift_full_bridge_fn", nm, v);
+            return sources::make_phase_shift_full_bridge_fn(f, phase_shift, a_hs, a_ls, b_hs, b_ls, n,
+                                                            td, cph);
+        },
         py::arg("switching_frequency"),
         py::arg("phase_shift"),
         py::arg("leg_a_hs_idx"), py::arg("leg_a_ls_idx"),
@@ -5237,6 +5268,11 @@ void init_module(py::module_& m) {
     m.def("make_three_phase_spwm_fn",
         [spwm_carrier](Real fc, Real fm, Real M, const sources::ThreePhaseLegIndices& legs,
                        Size n, Real td, Real mph, Real cph, const std::string& carrier) {
+            check_freq("make_three_phase_spwm_fn", "carrier_frequency", fc);
+            check_freq("make_three_phase_spwm_fn", "modulation_frequency", fm);
+            for (const auto& [nm, v] : {std::pair{"modulation_index", M}, std::pair{"dead_time", td},
+                                        std::pair{"modulation_phase", mph}, std::pair{"carrier_phase", cph}})
+                check_finite("make_three_phase_spwm_fn", nm, v);
             return sources::make_three_phase_spwm_fn(fc, fm, M, legs, n, td, mph, cph,
                                                      spwm_carrier(carrier));
         },

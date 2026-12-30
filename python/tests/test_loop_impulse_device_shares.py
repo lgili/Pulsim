@@ -7,8 +7,9 @@ booked all of dW to S's ``E_impulse_total``: D got nothing. ``dsed`` resolves th
 transient: S 0.22866 J, D 0.022866 J (the 10:1 ratio of the on-resistances of one series
 path). The record now names every dissipating device with its share, booked to each
 device's ``E_impulse_total``; ``E_total`` keeps meaning the regular part (unchanged). A loop
-whose share cannot be derived (parallel paths) names them without shares and leaves dW to
-its cause, as before. ``res.avg`` / ``res.integral`` of ``p(X)`` keep the regular part and
+that is not one series path with one time constant (a branch point, a third capacitor)
+names them without shares, leaves dW to its cause and says so (64a-8); parallel devices
+between the same two nodes and an inductor in series are shared (64a-8). ``res.avg`` / ``res.integral`` of ``p(X)`` keep the regular part and
 warn once, naming the excluded energy.
 """
 
@@ -95,19 +96,6 @@ def test_a_power_reading_warns_once_naming_the_excluded_energy():
     assert len(msgs) == 1, msgs
     assert "E_impulse_total" in msgs[0]
     assert e1 < 1e-2 * DSED_E_D   # the reading itself keeps the regular part (unchanged)
-
-
-def test_parallel_paths_name_the_devices_without_shares():
-    b, sw, r = _bank(parallel=True)
-    rec = _closure(r)
-    assert {"D", "D2"} <= set(rec.energy_devices)
-    assert list(rec.energies) == []          # not derived: the record says so
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        summ = {e["name"]: e for e in p.device_loss_summary(b, r, switch_fn=sw)}
-    # dW stays the cause's impulsive category, outside E_total (nothing invented)
-    assert summ["S"]["E_impulse_total"] == pytest.approx(rec.dW, rel=1e-9)
-    assert summ["S"]["E_total"] < 0.1 * rec.dW
 
 
 # engine='dsed' at dt 1e-8 over [0, 20 us] (review_2026-12-28a5/work/dsed.json, case sRd)
@@ -253,10 +241,111 @@ def test_a_resistor_in_a_capacitors_own_leg_gets_its_share(where):
         assert summ[name]["E_impulse_total"] == pytest.approx(exact, rel=2.5e-2), name
 
 
-def test_a_return_leg_the_walk_cannot_follow_is_not_booked():
-    """Two resistors from C2's return node to ground: its jump is carried by no single
-    named element, so the path is not found and nothing is shared (devices named only)."""
-    r, summ = _bank_esr("c2_return", ry=True)
+# ---- round 64a-8, item 3: parallel elements, an inductor in the loop, a source's own part -----
+
+# engine='dsed' at dt 10 ns over [0, 20 us] (2026-12-29; the closed form is dW * R_k / sum(R)
+# with a parallel pair as 1 / sum(G), each member by its conductance)
+DSED_PARALLEL = {"S": 0.23506110069485783, "D": 0.010447160026304794, "D2": 0.005223580013152397}
+DSED_RY = {"S": 0.18587927038770952, "D": 0.018587927028470945,
+           "Rx": 0.023225817352521255, "Ry": 0.023225817352521255}
+
+
+def _booked(summ, name):
+    return float(summ[name].get("E_total", 0.0) or 0.0) + float(summ[name].get("E_impulse_total", 0.0) or 0.0)
+
+
+def test_parallel_devices_between_the_same_nodes_share_by_conductance():
+    """Two diodes in parallel are a cycle KCL does not decide: the record named them without
+    shares and all of dW stayed with S (0.2486 J for dsed's 0.2351 J; D, D2 nothing)."""
+    b, sw, r = _bank(parallel=True)
     rec = _closure(r)
-    assert list(rec.energies) == []
-    assert not summ["Rx"].get("E_impulse_total") and not summ["Ry"].get("E_impulse_total")
+    assert len(rec.energies) == len(rec.energy_devices) >= 3
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        summ = {e["name"]: e for e in p.device_loss_summary(b, r, switch_fn=sw, t_to=20e-6)}
+    for name, exact in DSED_PARALLEL.items():
+        assert _booked(summ, name) == pytest.approx(exact, rel=2.5e-2), name
+    q = dict(zip(rec.devices, rec.charges))
+    assert q["D"] == pytest.approx(2.0 * q["D2"], rel=1e-9)   # the charge splits 2 : 1 too
+
+
+def test_two_resistors_in_a_return_leg_share_by_conductance():
+    r, summ = _bank_esr("c2_return", ry=True)
+    assert len(_closure(r).energies) == len(_closure(r).energy_devices)
+    for name, exact in DSED_RY.items():
+        assert _booked(summ, name) == pytest.approx(exact, rel=2.5e-2), name
+
+
+def _two_banks(extra):
+    """100 uF at 100 V switched onto 100 uF at 0 V through S (10 mOhm), a diode (1 mOhm) and
+    Rf (2 mOhm): 0.25 J lost in tau = 0.65 us, inside one 10 us step (review 64a-7, l4d.py)."""
+    b = p.CircuitBuilder()
+    b.add_capacitor("C1", "a", "gnd", 100e-6, 100.0)
+    b.add_switch("S", "a", "bs", 1e2, 1e-9)
+    b.add_diode("DX", "bs", "b", 1e3, 1e-9)
+    if extra == "inductor":
+        b.add_inductor("L", "b", "m", 1e-9)
+        b.add_resistor("Rf", "m", "c", 2e-3)
+    else:
+        b.add_resistor("Rf", "b", "c", 2e-3)
+    b.add_capacitor("C2", "c", "gnd", 100e-6, 0.0)
+    if extra == "third_capacitor":
+        b.add_resistor("R3", "c", "d", 3e-3)
+        b.add_capacitor("C3", "d", "gnd", 50e-6, 0.0)
+    sw = p.make_pwm_switch_fn(500.0, 0.6, b.switch_index_of("S"), b.graph.num_switches, 10.3e-6)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(b, 60e-6, engine="pwl", dt=10e-6, switch_fn=sw)
+    return b, sw, r
+
+
+def test_an_inductor_in_the_loop_carries_the_current_and_takes_no_share():
+    """1 nH in series: the walk stopped at it and S took all 0.25 J. The series current is
+    common whatever the inductor stores and returns: dsed S 0.19231 / DX 0.019231 / Rf
+    0.038462 J, i.e. 0.25 J * (10, 1, 2) / 13."""
+    b, sw, r = _two_banks("inductor")
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        summ = {e["name"]: e for e in p.device_loss_summary(b, r, switch_fn=sw)}
+    for name, exact in (("S", 0.19231), ("DX", 0.019231), ("Rf", 0.038462)):
+        assert _booked(summ, name) == pytest.approx(exact, rel=2.5e-2), name
+
+
+def test_a_loop_that_is_not_one_series_path_is_told_by_name_and_not_overbooked():
+    """A third capacitor behind its own resistor: two time constants, no closed-form share.
+    The conserved dW stays with the closing switch (dsed: S 0.2256 / DX 0.0226 / Rf 0.0451 /
+    R3 0.0067 J of 0.3000 J) and the summary says so, once per call and loop, naming the
+    loop's devices."""
+    b, sw, r = _two_banks("third_capacitor")
+    rec = [q for q in r.reinit_records if q.kind == "capacitor_loop"][0]
+    assert list(rec.energies) == [] and {"S", "DX"} <= set(rec.energy_devices)
+    with pytest.warns(RuntimeWarning, match=r"capacitor loop closed at t = .* is not one series path") as w:
+        summ = {e["name"]: e for e in p.device_loss_summary(b, r, switch_fn=sw)}
+    told = [x for x in w if "is not one series path" in str(x.message)]
+    assert len(told) == 1 and "'S'" in str(told[0].message) and "'DX'" in str(told[0].message)
+    assert summ["S"]["E_impulse_total"] == pytest.approx(rec.dW, rel=1e-9)
+    lost = 0.5 * 100e-6 * 100.0 ** 2 - sum(
+        0.5 * c * float(r.v(n)[-1]) ** 2 for n, c in (("a", 100e-6), ("c", 100e-6), ("d", 50e-6)))
+    booked = sum(_booked(summ, n) for n in ("S", "DX", "Rf", "R3"))
+    assert booked <= lost * (1.0 + 1e-3)   # never more than was lost
+
+
+def test_a_capacitor_across_the_source_is_charged_by_the_source_not_through_the_switch():
+    """10 V, 1 uF across the source and 1 uF behind the switch, both empty: one record of
+    1.0e-4 J, all of it booked to S. Half is the source charging its own capacitor in zero
+    time (dsed and trbdf2 record that loop alone, 5.0e-5 J, with no device); S dissipates
+    5.0000e-5 J on dsed, 5.0019e-5 J on trbdf2."""
+    b = p.CircuitBuilder()
+    b.add_voltage_source("V", "in", "0", 10.0)
+    b.add_capacitor("C0", "in", "0", 1e-6, 0.0)
+    b.add_switch("S", "in", "a", 1e3, 1e-9)
+    b.add_capacitor("C", "a", "0", 1e-6, 0.0)
+    b.add_resistor("R", "a", "0", 1e3)
+    fn = p.make_pwm_switch_fn(1e4, 0.9, 0, 1, 0.0)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(b, 5e-6, engine="pwl", dt=1e-7, switch_fn=fn)
+        summ = {e["name"]: e for e in p.device_loss_summary(b, r, switch_fn=fn)}
+    assert _booked(summ, "S") == pytest.approx(5.0e-5, rel=2.5e-2)
+    rec = [q for q in r.reinit_records if q.kind == "capacitor_loop"][0]
+    assert dict(zip(rec.energy_devices, rec.energies))["V"] == pytest.approx(5.0e-5, rel=1e-6)
