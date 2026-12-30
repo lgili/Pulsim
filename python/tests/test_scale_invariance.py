@@ -252,6 +252,16 @@ MEASURED: "dict[tuple, str]" = {
     ('thermal_rc', 'dsed', 1000000.0, 1e-06): 'steps 441 vs 2668',
     # decided at round-off: 0 rejects unperturbed, 52 on 15 of 61 fuzz seeds (tools/fuzzplug.py)
     ('thermal_rc', 'trbdf2', 1000000.0, 10000): 'rejects 52 vs 0 at an ulp perturbation (round-off)',
+    # decided at round-off (fuzz seeds 0..60 on the N8 build, tools/fuzzplug.py): the halfwave's reject count on
+    # trbdf2 is 121 or 156, the bridge's 62 / 73 / 84 / 117 (esdirk43 14 / 17); these cells pass unperturbed and
+    # fail on 29 .. 36 of 61 seeds (the esdirk43 bridge on 4)
+    ('halfwave', 'trbdf2', 1000000.0, 1e-06): 'rejects 156 vs 121 at an ulp perturbation (round-off)',
+    ('halfwave', 'trbdf2', 1000000.0, 1): 'rejects 156 vs 121 at an ulp perturbation (round-off)',
+    ('halfwave', 'trbdf2', 1000000.0, 10000): 'rejects 156 vs 121 at an ulp perturbation (round-off)',
+    ('halfwave', 'trbdf2', 1, 1e-06): 'rejects 156 vs 121 at an ulp perturbation (round-off)',
+    ('halfwave', 'trbdf2', 0.001, 1): 'rejects 121 vs 156 at an ulp perturbation (round-off)',
+    ('bridge', 'trbdf2', 1000000.0, 1e-06): 'rejects 62 vs 117 at an ulp perturbation (round-off)',
+    ('bridge', 'esdirk43', 1000000.0, 1e-06): 'rejects 14 vs 17 at an ulp perturbation (round-off)',
 }
 
 
