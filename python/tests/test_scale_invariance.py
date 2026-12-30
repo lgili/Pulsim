@@ -343,14 +343,18 @@ def test_failure_kind_check_catches_a_crash_and_a_moved_drift():
 @pytest.mark.parametrize("circuit,engine",
                          [(c, e) for c in CIRCUITS for e in _engines(c) if e != "pwl"])
 def test_declared_nominals_change_no_number(circuit, engine):
-    """The undeclared-path control. dsed reads nominals in its pivot test only
-    (4.1), which a healthy factor never reaches: declaring them changes no
-    number of a run that ran without them. trbdf2 / esdirk43 read them in every
-    atol test (3.1, atol * nu): a nominal of 1 on every unknown is the scalar
-    atol (a nominal at or below 1 is not capped), so every time and state of a
-    run is bit-identical to the same run without them (at the battery's
-    extreme level and at the base). The fixed engine reads them in its Newton
-    step test (5.2): test_newton_nominal_scaling.py."""
+    """A nominal of 1 on every unknown against nothing declared. dsed reads
+    nominals in its pivot test only (4.1), which a healthy factor never
+    reaches: every time and state is bit-identical. trbdf2 / esdirk43 read
+    them in every atol test (3.1, atol * nu) under the cap (10 x the largest
+    magnitude of the kind so far): a run that starts from zero is judged more
+    tightly than atol until its values arrive, so at the base level the
+    readings agree within 1e-5 (measured worst 2.5e-6, halfwave P_D2 on
+    trbdf2, 2160 steps for 2045; the others <= 1.5e-8) and are not bit-equal.
+    At the microvolt level they are not compared: 1 is a nominal 1e4 times
+    too large there and is capped, and the undeclared run is the one that is
+    off (P_D2 2.0e-3, iL_rms 4.9e-4 apart). The fixed engine reads them in
+    its Newton step test (5.2): test_newton_nominal_scaling.py."""
     def declared(kz, kv):
         if engine == "dsed":
             return run_cell(circuit, engine, kz, kv)
@@ -359,11 +363,12 @@ def test_declared_nominals_change_no_number(circuit, engine):
             b.set_nominal(("v" if name.startswith("V(") else "i") + name[name.index("("):], 1.0)
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            return (p.simulate(b, t_end, **ENGINES[engine]),)
+            r = p.simulate(b, t_end, **ENGINES[engine])
+            return CIRCUITS[circuit](kz, kv)[3](r), r
 
     for kz, kv in ((1.0, 1.0), (1e6, 1e-6)):
         try:
-            *_, a = run_cell(circuit, engine, kz, kv, nominals=False)
+            va, *_, a = run_cell(circuit, engine, kz, kv, nominals=False)
         except Exception as exc:
             if engine == "dsed":   # the microampere bridge: refused bare, factored declared (4.1)
                 assert "singular" in str(exc)
@@ -372,6 +377,10 @@ def test_declared_nominals_change_no_number(circuit, engine):
                 with pytest.raises(type(exc)):
                     declared(kz, kv)
             continue
-        *_, d = declared(kz, kv)
-        assert np.array_equal(np.asarray(a.times), np.asarray(d.times))
-        assert np.array_equal(np.asarray(a.states), np.asarray(d.states))
+        vd, *_, d = declared(kz, kv)
+        if engine == "dsed":
+            assert np.array_equal(np.asarray(a.times), np.asarray(d.times))
+            assert np.array_equal(np.asarray(a.states), np.asarray(d.states))
+        elif kv == 1.0:
+            for k, ref in va.items():
+                assert vd[k] == pytest.approx(ref, rel=1e-5, abs=1e-300), k

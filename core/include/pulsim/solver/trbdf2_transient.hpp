@@ -863,8 +863,7 @@ inline SimulationResult run_transient_trbdf2(
     // add-variable-nominal-and-units 3.1: with nominals declared, the absolute tolerance of
     // unknown k is atol x its effective nominal, min(nu_k, 10 P) with P the largest magnitude
     // the unknowns of k's kind reached on the accepted states so far and on the step being
-    // judged (nominal_refresh, below; nu_k itself while P is 0 or when nu_k <= 1, which is
-    // no looser than the undeclared tolerance); a row's (a current) is
+    // judged (nominal_refresh, below; nu_k itself while P is 0); a row's (a current) is
     // atol x min(rho_r, 10 x the largest branch current). Both empty when nothing is
     // declared: every site then reads opts.atol itself, bit for bit.
     std::vector<Real> atol_u, atol_r, nom_peak, nom_peak_t;
@@ -2422,16 +2421,16 @@ inline SimulationResult run_transient_trbdf2(
             if (a > m && std::isfinite(a)) m = a;
         }
         for (Size k = nn; k < state_size; ++k) p_i = std::max(p_i, nom_peak_t[kd(k)]);
-        // Nothing seen yet: as declared. At or below 1 a nominal is no looser than the
-        // undeclared tolerance and is used as declared: an unknown without a declaration
-        // (it counts as 1) keeps the scalar atol exactly, beside declared ones too.
+        // Nothing seen yet: as declared. No exception for a nominal at or below 1: the rule
+        // has no absolute term, or a circuit and its copy at another level are judged
+        // differently (tried: the battery's failing cells went 32 -> 44).
         const auto capped = [](Real nominal, Real peak) {
-            return nominal > Real{1} && peak > Real{0} ? std::min(nominal, Real{10} * peak) : nominal;
+            return peak > Real{0} ? std::min(nominal, Real{10} * peak) : nominal;
         };
         atol_u.resize(state_size);
         nom_capped = false;
         for (Size k = 0; k < state_size; ++k) {
-            if (nu[k] > Real{1} && nu[k] > Real{10} * nom_peak_t[kd(k)]) nom_capped = true;
+            if (nu[k] > Real{10} * nom_peak_t[kd(k)]) nom_capped = true;
             atol_u[k] = opts.atol * capped(nu[k], nom_peak_t[kd(k)]);
         }
         if (rho.size() == state_size) {
@@ -8957,8 +8956,7 @@ inline SimulationResult run_transient_trbdf2(
         const auto nu = opts.nominal.nu;
         const auto cap_of = [&](Size k) {   // a kind that stayed at 0 has no cap: not reported
             const Size kd = opts.nominal.kind.size() == state_size ? Size{opts.nominal.kind[k]} : Size{0};
-            return nu[k] > Real{1} && nom_peak[kd] > Real{0} ? Real{10} * nom_peak[kd]
-                                                              : std::numeric_limits<Real>::infinity();
+            return nom_peak[kd] > Real{0} ? Real{10} * nom_peak[kd] : std::numeric_limits<Real>::infinity();
         };
         Size worst = state_size, n_over = 0;
         for (Size k = 0; k < state_size; ++k) {
