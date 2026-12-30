@@ -1480,17 +1480,18 @@ readings.
 The passive-mode check (a reduced state equation that creates energy is refused by name)
 reads only circuits of sources, R, L, C, transformers, switches and diodes, and only an
 error that creates energy: a wrong matrix that happens to dissipate (the 2026-12-21 LLC
-defect put -116 S as often as +116 S on the capacitor's row) passes it. On
-`psfb_full_bridge_zvs` the diode currents still miss KCL at the rectifier node by up to
-2.11e-3 A in 20 A (3.29e-3 A before wave 70): the recovered node voltages of modes with an
-inductor cut-set carry about 2e-8 of rounding, times the diodes' 1e3 S. Every reading of
-those two diodes' currents sits inside that residual. Against `trbdf2` at rtol 1e-9 (equal
-to rtol 1e-12 within 1e-7): D5 `i_peak` 19.89554 A for 19.89652 A (-4.9e-5; 19.89619 A
-before wave 70), D6 `i_peak` 20.33251 A for 20.33177 A (+3.7e-5, above the 20.33174 A peak
-of the inductor that feeds it; 20.33130 A before), D5 / D6 `i_avg` 8.17053 / 8.09103 A for
-8.17063 / 8.09113 A (-1.3e-5), `i_rms` -1.3e-5, `P_avg` -2.7e-5. The inductor current, the
-node voltages and the event times do not carry it (it is the difference of two node
-voltages 20 mV apart, times 1 kS, that does).
+defect put -116 S as often as +116 S on the capacitor's row) passes it.
+
+On `psfb_full_bridge_zvs` the rectifier diodes' currents obey KCL on the stored rows to
+1.3e-11 A (2.11e-3 A before 2026-12-29, 3.29e-3 A in 3.1.0: the rows of a mode whose
+recovery map holds entries of 1/g_off are now summed without rounding error). What is left
+on those two diodes against `trbdf2` at rtol 1e-9 and the 40-digit solution: `i_peak`
+19.89650 / 20.33174 A for 19.89652 / 20.33177 A (2.2e-5 / 2.9e-5 A low: a peak is the
+largest stored row, and the output rule's rows bracket it 0.5 ns away; `dt=1e-9` reads it
+within 9e-6 A), `i_avg`, `i_rms` within 2.1e-7 A, `P_avg` within 5e-9 W. The refined sums
+cover the stored rows, the right limits and the readers; the guards read the plain map, so
+an event time of such a mode still carries the plain sum's rounding (event times are the
+same to the bit as before the change).
 
 `dsed` engine CPU against 3.1.0 (medians of 9 interleaved rounds, 2026-12-29, same events
 and rows in both): a snubbed boost 1.56x, a half-wave rectifier at 100 kHz 1.41x, a ZVS
