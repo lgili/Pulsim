@@ -381,6 +381,8 @@ def _output_grid_reference(native_res, ncol, t_start):
     og["n_output_samples"] = int(native_res.get("n_output_samples", 0))
     og["n_output_floored"] = int(native_res.get("n_output_floored", 0))
     og["n_output_inconsistent"] = int(native_res.get("n_output_inconsistent", 0))   # F-X-8
+    for k in ("n_output_g_pass", "n_output_g_skipped"):   # F-X-8 second solves (round 71c)
+        og[k] = int(native_res.get(k, 0))
     fr = np.asarray(native_res.get("output_floor_row", []), dtype=float)
     og["output_floor_max"] = float(fr.max()) if fr.size else 0.0
     og["output_floor_by_column"] = fr[-ncol:] if fr.size >= ncol > 0 else np.zeros(ncol)
@@ -406,7 +408,8 @@ def _output_grid_reference(native_res, ncol, t_start):
 def test_the_output_grid_dict_is_the_python_definition(ncol, t_start, budget):
     from pulsim import _pulsim as k
     raw = {"n_output_capped": 2, "n_output_unbounded": 1, "n_output_samples": 41,
-           "n_output_floored": 3, "output_floor_row": [1e-15, 4e-15, 2e-15, 3e-15, 5e-16],
+           "n_output_floored": 3, "n_output_g_pass": 4, "n_output_g_skipped": 9,
+           "output_floor_row": [1e-15, 4e-15, 2e-15, 3e-15, 5e-16],
            "n_projections": 5, "projection_max_row": [0.5, 2.0, 0.0, 7.0, 1.0],
            "projection_records": np.array([(1e-5, 2.0, 1, 1e-12), (2e-5, 7.0, 3, 2e-12),
                                            (3e-5, 1.0, 4, 1e-12), (4e-5, 0.5, -1, 1e-12)]),
