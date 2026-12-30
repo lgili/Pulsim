@@ -403,8 +403,37 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   to the bit: `PULSIM_TEST_CHORD_FULL_G_PASS` runs it whole, and times, events and rows
   are unchanged on the 114 references and the standing battery). Against 3.1.0, medians of
   9 interleaved rounds over the 47 comparable battery and cost cases: the snubbed boost
-  1.045x, the half-wave rectifier 0.99x, the ZVS half bridge 0.84x; 41 cases within 1.03x
-  or faster, six above (the snubbed boost and five leakage-sweep cases at 1.031-1.034x).
+  1.045x, the half-wave rectifier 0.99x, the ZVS half bridge 0.84x. Re-measured
+  2026-12-30 in instructions per whole `simulate()` call (3 interleaved rounds, spread
+  below 0.5 %; engine CPU on the shared machine spread up to 1.9x within one case that
+  day): 38 of the 47 within 1.03x of 3.1.0 or below, nine above (the snubbed boost 1.11x,
+  a MOSFET leg 1.08x, a flyback 1.06x, a snubbed buck, the half-wave rectifier at 100 kHz
+  and a diode clamp behind 1 GΩ 1.05x, three 1.03-1.04x); `flyback_converter` 1.41x and
+  `cl_buck_pi` 1.31x (2.5 % / 5.5 % more stored rows), not yet traced.
+- `engine="dsed"`: the exact row sums of the entry above now reach every mode whose
+  recovery map can lose digits, not only the modes whose reduction the refinement moved by
+  more than 1e-12. The low parts are kept wherever Skeel's condition of the algebraic block
+  (κ = ‖ |G_aa⁻¹|·|G_aa| ‖∞, an inductor cut-set held by g_off: ~g_on/g_off) times the
+  rounding unit passes 1e-12. A buck whose leakage inductor and output inductor sit in
+  series through an ON diode while the switch is OFF kept a +2.0 mA bias on that diode
+  (plain rows), and with the switch-ON modes cured the two biases no longer cancelled: D1
+  `i_avg` / `i_rms` were 4.5e-4 / 5.6e-4 A off `trbdf2` (rtol 1e-11) before the entry
+  above, 9.7e-4 / 1.2e-3 A with it, 6.3e-7 / 1.1e-6 A now (the witness moves 2.2e-6 A
+  between rtol 1e-9 and 1e-11). KCL at the diode's node on the stored rows: 1.1e-2 A ->
+  8e-13 A; a square wave into the same series pair: 9.4e-3 A -> 1.5e-11 A; three inductors
+  in series through two diodes keep 1.5e-6 A (their states miss the constraint I(L1) = I(L2)
+  by 1.8e-6 A: not a row sum; docs/known-limitations.md). Over 20 own circuits of this kind
+  (g_off 1e-9 to 1e-12, one or two inductors, a transformer in the path; 192 diode
+  readings) none moved away from `trbdf2`. The control ticks and `dsed`'s loss port
+  (`set_device_losses`: its rows at a commutation and its conduction integral) read the
+  same exact values: a 1 µs tick on a three-phase rectifier read a diode current 4.3e-3 A
+  off KCL (6e-11 A now), and a comparator with a 1 mA band 1 mA below the inductor
+  current's peak toggled 14 times where the current crosses twice (2 now); a diode's
+  conduction energy through the port read 1.1e-9 J (4e-6 relative) off `trbdf2`, 1.6e-11 J
+  now. Event times and events are unchanged to the bit (122 references and battery cases;
+  rows of 7 change, no `dsed` reading of the references moves past 1e-6). New
+  diagnostics: `diagnostics['output_grid']['n_output_g_pass']` /
+  `['n_output_g_skipped']`, the rule calls whose second solve ran whole / was skipped.
 - `engine="dsed"`: the start warning names each discarded state once, by its device
   (`'C'`; `'Chi', 'Clo'`). It said `'x0'` on a mode without a capacitor loop and
   `'Chi', 'Chi, Clo'` on a half bridge; the start record's `states` of a mode without a
