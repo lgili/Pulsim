@@ -528,6 +528,12 @@ struct SimulationResult {
     /// 1/g_off; the next step starts from the states) and, of them, those whose
     /// solve failed (also counted in n_right_limit_fallbacks)
     Size n_right_limit_late = 0, n_right_limit_late_failed = 0;
+    /// pwl: of n_right_limit_fallbacks, the counted rows that need no word: those that
+    /// ARE stored (a located turn-off solved through g_off, an in-step impulse's row)
+    /// and those at a re-initialisation with no switch change (a source closing onto
+    /// a capacitor: its ReinitRecord holds the jump). The rest are due rows that are
+    /// missing (a decimated run has no event rows to tell them apart by)
+    Size n_right_limit_solved = 0;
     /// Row 0 (pwl / trbdf2) kept the start vector because the Newton solve
     /// of the circuit's static laws (Shockley / PWL-Newton diode, level-1
     /// MOSFET / IGBT) at t_start did not converge (pwl/consistent_row.hpp).

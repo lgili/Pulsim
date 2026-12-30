@@ -27,6 +27,17 @@
 
 namespace pulsim_bindings_common {
 
+/// > 0 while a Python switch function is being evaluated (this thread): a control graph's
+/// get() made there decides a gate (BlockChain.gate_read: used, refused when non-finite);
+/// made anywhere else (a step observer, after the run) it is monitoring.
+inline thread_local int in_switch_fn = 0;
+struct InSwitchFn {
+    InSwitchFn() noexcept { ++in_switch_fn; }
+    ~InSwitchFn() { --in_switch_fn; }
+    InSwitchFn(const InSwitchFn&) = delete;
+    InSwitchFn& operator=(const InSwitchFn&) = delete;
+};
+
 struct SwitchFnAdapter {
     std::function<pulsim::topology::SwitchStateMask(pulsim::Real)> fn;
     /// Empty when the object has no analytic edge oracle.
@@ -76,6 +87,7 @@ inline SwitchFnAdapter adapt_switch_fn(const pybind11::object& obj) {
         a.fn = [fn = obj.cast<std::function<
                     pulsim::topology::SwitchStateMask(Real)>>()](Real t) {
             try {
+                const InSwitchFn in_fn;
                 return fn(t);
             } catch (const py::cast_error& e) {
                 std::string why = e.what();
@@ -98,6 +110,7 @@ inline std::function<pulsim::Real(pulsim::Real)> py_next_edge(const pybind11::ob
     return [fn = obj.attr("next_edge_after").cast<std::function<pulsim::Real(pulsim::Real)>>()](
                pulsim::Real t) {
         try {
+            const InSwitchFn in_fn;   // the oracle decides the gate's edges: a gate read too
             return fn(t);
         } catch (const py::cast_error&) {
             throw std::invalid_argument(

@@ -167,6 +167,17 @@ RUN_MESSAGES: ContextVar[Optional[list]] = ContextVar("pulsim_run_messages",
                                                       default=None)
 
 
+def refuse_text_times(**times: Any) -> None:
+    """``simulate(b, "1ms")`` was a bare TypeError from a comparison inside the planner:
+    name the argument. Called only once such a TypeError is on its way."""
+    from .errors import options_error
+    for name, v in times.items():
+        if v is not None and not hasattr(v, "__float__"):
+            raise options_error(name, (
+                f"simulate(): {name} = {v!r} ({type(v).__name__}) is not a number; times "
+                "are floats in seconds (1 ms is 1e-3)")) from None
+
+
 def emit(code: str, message: str, category: type = UserWarning,
          stacklevel: int = 1) -> None:
     """``warnings.warn(message, category, stacklevel)`` as seen from the

@@ -98,8 +98,15 @@ def pwm_on(t: float, period: float, duty: float, phase: float = 0.0) -> bool:
     so ``D*T/dt`` whole steps give exactly that many on-steps per
     period. ``(t % T) / T < D`` puts the edge a step early or late at
     random (50/51 of 50 at 100 kHz, dt = 1e-7) and inverts the phase
-    at ``k*T``.
+    at ``k*T``. A duty that is NaN or inf raises ``NonFiniteControlError``.
     """
+    if not math.isfinite(duty):   # NaN read as OFF and inf as ON before: refused
+        from ._pulsim import NonFiniteControlError  # type: ignore[import-not-found]
+        e = NonFiniteControlError(
+            f"control: the PWM duty is {duty} at t = {t:.12g} s; the run is stopped rather "
+            f"than reading it as OFF / ON. To hold a switch off, give the duty 0.")
+        e.t, e.value, e.detail = float(t), float(duty), "PWM duty"
+        raise e
     x = (t - phase) / period
     tol = 64 * 2.220446049250313e-16 * max(1.0, (abs(t) + abs(phase)) / period)
     u = x - math.floor(x)
@@ -187,6 +194,15 @@ class PIController:
 
         # Hard clamp on output.
         u_clamped = max(self.output_min, min(self.output_max, u_unclamped))
+        if not math.isfinite(new_int):   # the clamp would read a NaN as a limit
+            from ._pulsim import NonFiniteControlError  # type: ignore[import-not-found]
+            e = NonFiniteControlError(
+                f"control: the PIController integrator state is {new_int} (setpoint "
+                f"{setpoint}, measured {measured}); refused rather than held at a limit.")
+            # no clock here: a control graph re-raises it with the block's name, t and what it drives
+            e.t, e.value = math.nan, float(new_int)
+            e.detail = f"PIController integrator state (setpoint {setpoint}, measured {measured})"
+            raise e
 
         # Commit.
         self.integrator_state = new_int
@@ -1588,6 +1604,7 @@ def bind_pi_to_duty_callable(
 
     def duty_get() -> float:
         return cxx.sink_value("duty")
+    duty_get()   # the duty is read by the caller's switch function: a consumer from the start
     duty_get._closed_loop = "bind_pi_to_duty_callable"  # type: ignore[attr-defined]
     duty_get._graph = graph  # type: ignore[attr-defined]
 

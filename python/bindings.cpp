@@ -303,6 +303,13 @@ void init_module(py::module_& m) {
     for (const char* a : {"engine", "feature", "device", "kind"}) {
         unsupported_exc.attr(a) = "";
     }
+    // A control value that is no finite number (events::NonFiniteControlError): a
+    // ValueError naming the channel, the block and t (every engine stops at the first).
+    static py::object nonfinite_exc =
+        pulsim_error_type("NonFiniteControlError", PyExc_ValueError);
+    for (const char* a : {"channel", "block", "detail", "drives"}) {
+        nonfinite_exc.attr(a) = "";
+    }
     py::register_exception_translator(
         [](std::exception_ptr pe) {
             if (!pe) {
@@ -330,6 +337,15 @@ void init_module(py::module_& m) {
                 inst.attr("device") = e.device();
                 inst.attr("node") = e.node();
                 PyErr_SetObject(netlist_exc.ptr(), inst.ptr());
+            } catch (const events::NonFiniteControlError& e) {
+                py::object inst = nonfinite_exc(e.what());
+                inst.attr("channel") = e.channel;
+                inst.attr("block") = e.block;
+                inst.attr("t") = e.t;
+                inst.attr("value") = e.value;
+                inst.attr("detail") = e.detail;
+                inst.attr("drives") = e.drives;
+                PyErr_SetObject(nonfinite_exc.ptr(), inst.ptr());
             }
         });
 
@@ -1901,11 +1917,18 @@ void init_module(py::module_& m) {
                           "add_diode(\"{}\"): form='{}'; expected "
                           "'conductance' or 'branch'.", name, form));
                   }
-                  if (!g_on || !g_off || R_on) {
+                  if (R_on) {
                       throw py::value_error(std::format(
-                          "add_diode(\"{}\"): the conductance form takes g_on "
-                          "and g_off (R_on is the branch form's: "
-                          "form='branch').", name));
+                          "add_diode(\"{}\"): R_on is the branch form's argument "
+                          "(pass form='branch'); the conductance form takes g_on "
+                          "and g_off.", name));
+                  }
+                  if (!g_on || !g_off) {   // it blamed R_on, which was not passed
+                      throw py::value_error(std::format(
+                          "add_diode(\"{}\"): the conductance form takes g_on and "
+                          "g_off: {} missing (the on / off conductance in siemens), e.g. add_diode(\"D\", \"a\", \"k\", 1e3, 1e-9).", name,
+                          !g_on && !g_off ? "g_on and g_off are"
+                          : !g_on ? "g_on is" : "g_off is"));
                   }
                   return self.add_diode(name, anode, cathode, *g_on, *g_off,
                                         V_th, V_f);
@@ -1968,11 +1991,18 @@ void init_module(py::module_& m) {
                           "add_switch(\"{}\"): form='{}'; expected "
                           "'conductance' or 'branch'.", name, form));
                   }
-                  if (!g_on || !g_off || R_on) {
+                  if (R_on) {
                       throw py::value_error(std::format(
-                          "add_switch(\"{}\"): the conductance form takes g_on "
-                          "and g_off (R_on is the branch form's: "
-                          "form='branch').", name));
+                          "add_switch(\"{}\"): R_on is the branch form's argument "
+                          "(pass form='branch'); the conductance form takes g_on "
+                          "and g_off.", name));
+                  }
+                  if (!g_on || !g_off) {   // it blamed R_on, which was not passed
+                      throw py::value_error(std::format(
+                          "add_switch(\"{}\"): the conductance form takes g_on and "
+                          "g_off: {} missing (the on / off conductance in siemens), e.g. add_switch(\"S\", \"a\", \"b\", 1e3, 1e-9).", name,
+                          !g_on && !g_off ? "g_on and g_off are"
+                          : !g_on ? "g_on is" : "g_off is"));
                   }
                   return self.add_switch(name, n_pos, n_neg, *g_on, *g_off);
               },
@@ -2248,13 +2278,24 @@ void init_module(py::module_& m) {
               "the returned int is the post-node state-vector\n"
               "offset (`state_idx == num_nodes + branch_index_of(name)`).")
         .def("switch_index_of",
-              &builder::CircuitBuilder::switch_index_of,
+              [](const builder::CircuitBuilder& self, const std::string& name) {
+                  try {
+                      return self.switch_index_of(name);
+                  } catch (const std::out_of_range& e) {
+                      // typed, with the close names (it was a bare IndexError)
+                      const py::object err = py::module_::import("pulsim.errors")
+                          .attr("switch_not_found")(py::cast(&self, py::return_value_policy::reference), name, e.what());
+                      PyErr_SetObject(py::type::of(err).ptr(), err.ptr());
+                      throw py::error_already_set();
+                  }
+              },
               py::arg("name"),
               "Bit position of `name` in the SwitchStateMask\n"
               "produced by `switch_fn(t)`. Counts only switching\n"
               "branches (MOSFET / IGBT / binary diode / explicit\n"
               "add_switch) in builder-call order. Raises\n"
-              "out_of_range if `name` is a passive or source.")
+              "NameNotFoundError (a KeyError) if `name` is not\n"
+              "registered or is a passive or source.")
         .def("devices",
               &builder::CircuitBuilder::devices,
               "Ordered list of DeviceInfo records for every named\n"
@@ -3937,6 +3978,7 @@ void init_module(py::module_& m) {
                 d["restart_monotone_pieces"] = r.restart_monotone_pieces;
                 d["right_limit_late"] = r.n_right_limit_late;
                 d["right_limit_late_failed"] = r.n_right_limit_late_failed;
+                d["right_limit_solved"] = r.n_right_limit_solved;
                 d["restart_substeps"] = r.restart_substeps;
                 d["split_piece_min_dt"] = r.split_piece_min_dt;
                 d["restart_gate_ramp_caps"] = r.restart_gate_ramp_caps;
@@ -4923,8 +4965,45 @@ void init_module(py::module_& m) {
               "closed loop): its edges are those of the duty held "
               "now, so shooting and sensitivities refuse it.");
 
+    // frequency <= 0 built a flat-OFF schedule and a duty outside [0, 1] a switch held
+    // ON / OFF, without a word.
+    static const auto check_pwm = [](const char* fn, Real frequency, Real duty) {
+        if (!(frequency > Real{0}) || !std::isfinite(frequency)) {
+            throw sim::OptionsError("frequency", std::format(
+                "{}: frequency = {} Hz; it must be a finite number > 0 (to hold a switch, "
+                "use make_constant_switch_fn).", fn, frequency));
+        }
+        if (std::isnan(duty)) {
+            throw sim::OptionsError("duty", std::format("{}: duty = nan; expected a number in [0, 1].", fn));
+        }
+        if (duty < Real{0} || duty > Real{1}) {
+            const std::string msg = std::format(
+                "{}: duty = {} is outside [0, 1]; it is read as {} (the switch is held {}).",
+                fn, duty, duty < Real{0} ? 0 : 1, duty < Real{0} ? "OFF" : "ON");
+            if (PyErr_WarnEx(PyExc_UserWarning, msg.c_str(), 1) != 0) throw py::error_already_set();
+        }
+    };
+    // every other factory that takes a frequency: the same rule; a phase, dead time or
+    // modulation index that is no number built a schedule of NaN edges (no switching at all)
+    static const auto check_freq = [](const char* fn, const char* name, Real f) {
+        if (!(f > Real{0}) || !std::isfinite(f)) {
+            throw sim::OptionsError(name, std::format(
+                "{}: {} = {} Hz; it must be a finite number > 0 (to hold a switch, "
+                "use make_constant_switch_fn).", fn, name, f));
+        }
+    };
+    static const auto check_finite = [](const char* fn, const char* name, Real v) {
+        if (!std::isfinite(v)) {
+            throw sim::OptionsError(name, std::format(
+                "{}: {} = {} is not a finite number.", fn, name, v));
+        }
+    };
     m.def("make_pwm_switch_fn",
-        &sources::make_pwm_switch_fn,
+        [](Real frequency, Real duty, Size switch_idx, Size num_switches, Real phase) {
+            check_pwm("make_pwm_switch_fn", frequency, duty);
+            check_finite("make_pwm_switch_fn", "phase", phase);
+            return sources::make_pwm_switch_fn(frequency, duty, switch_idx, num_switches, phase);
+        },
         py::arg("frequency"), py::arg("duty"),
         py::arg("switch_idx"), py::arg("num_switches"),
         py::arg("phase") = 0.0,
@@ -5040,7 +5119,15 @@ void init_module(py::module_& m) {
         "engine's default when no switch_fn is given.");
 
     m.def("make_dead_time_pwm_pair_fn",
-        &sources::make_dead_time_pwm_pair_fn,
+        [](Real frequency, Real duty, Size hs_switch_idx, Size ls_switch_idx,
+           Size num_switches, Real dead_time, Real phase) {
+            check_pwm("make_dead_time_pwm_pair_fn", frequency, duty);
+            check_finite("make_dead_time_pwm_pair_fn", "dead_time", dead_time);
+            check_finite("make_dead_time_pwm_pair_fn", "phase", phase);
+            return sources::make_dead_time_pwm_pair_fn(frequency, duty, hs_switch_idx,
+                                                       ls_switch_idx, num_switches,
+                                                       dead_time, phase);
+        },
         py::arg("frequency"), py::arg("duty"),
         py::arg("hs_switch_idx"), py::arg("ls_switch_idx"),
         py::arg("num_switches"), py::arg("dead_time"),
@@ -5060,6 +5147,11 @@ void init_module(py::module_& m) {
     m.def("make_spwm_pair_fn",
         [spwm_carrier](Real fc, Real fm, Real M, Size hs, Size ls, Size n, Real td,
                        Real cph, Real mph, const std::string& carrier) {
+            check_freq("make_spwm_pair_fn", "carrier_frequency", fc);
+            check_finite("make_spwm_pair_fn", "modulation_frequency", fm);   // (0: a DC reference; < 0: reversed)
+            for (const auto& [nm, v] : {std::pair{"modulation_index", M}, std::pair{"dead_time", td},
+                                        std::pair{"carrier_phase", cph}, std::pair{"modulation_phase", mph}})
+                check_finite("make_spwm_pair_fn", nm, v);
             return sources::make_spwm_pair_fn(fc, fm, M, hs, ls, n, td, cph, mph,
                                               spwm_carrier(carrier));
         },
@@ -5136,7 +5228,11 @@ void init_module(py::module_& m) {
                     s.follows_controller = true;
                     cpp_fns.emplace_back(std::move(s));
                 } else {
-                    cpp_fns.emplace_back(fn.cast<SwitchScheduleFn>());
+                    // a Python part of the combination is a Python switch function still
+                    cpp_fns.emplace_back([f = fn.cast<SwitchScheduleFn>()](Real t) {
+                        const pulsim_bindings_common::InSwitchFn in_fn;
+                        return f(t);
+                    });
                 }
             }
             py::object out = py::cast(sources::make_combined_switch_fn(
@@ -5160,7 +5256,15 @@ void init_module(py::module_& m) {
         "when every part is a SwitchSchedule, else inf.");
 
     m.def("make_phase_shift_full_bridge_fn",
-        &sources::make_phase_shift_full_bridge_fn,
+        [](Real f, Real phase_shift, Size a_hs, Size a_ls, Size b_hs, Size b_ls, Size n, Real td,
+           Real cph) {
+            check_freq("make_phase_shift_full_bridge_fn", "switching_frequency", f);
+            for (const auto& [nm, v] : {std::pair{"phase_shift", phase_shift}, std::pair{"dead_time", td},
+                                        std::pair{"carrier_phase", cph}})
+                check_finite("make_phase_shift_full_bridge_fn", nm, v);
+            return sources::make_phase_shift_full_bridge_fn(f, phase_shift, a_hs, a_ls, b_hs, b_ls, n,
+                                                            td, cph);
+        },
         py::arg("switching_frequency"),
         py::arg("phase_shift"),
         py::arg("leg_a_hs_idx"), py::arg("leg_a_ls_idx"),
@@ -5178,6 +5282,11 @@ void init_module(py::module_& m) {
     m.def("make_three_phase_spwm_fn",
         [spwm_carrier](Real fc, Real fm, Real M, const sources::ThreePhaseLegIndices& legs,
                        Size n, Real td, Real mph, Real cph, const std::string& carrier) {
+            check_freq("make_three_phase_spwm_fn", "carrier_frequency", fc);
+            check_finite("make_three_phase_spwm_fn", "modulation_frequency", fm);
+            for (const auto& [nm, v] : {std::pair{"modulation_index", M}, std::pair{"dead_time", td},
+                                        std::pair{"modulation_phase", mph}, std::pair{"carrier_phase", cph}})
+                check_finite("make_three_phase_spwm_fn", nm, v);
             return sources::make_three_phase_spwm_fn(fc, fm, M, legs, n, td, mph, cph,
                                                      spwm_carrier(carrier));
         },
@@ -6938,7 +7047,17 @@ void init_module(py::module_& m) {
         "the graph that saved it. Opaque; does not pickle.");
 
     cxx_block_chain
-        .def(py::init<>())
+        .def(py::init([]() {
+            auto c = std::make_unique<BlockChain>();
+            // a non-finite value on a channel no circuit consumer reads: one warning per run
+            c->set_note_handler([](const std::string& msg) {
+                py::gil_scoped_acquire gil;
+                if (PyErr_WarnEx(PyExc_RuntimeWarning, msg.c_str(), 1) != 0) {
+                    throw py::error_already_set();
+                }
+            });
+            return c;
+        }))
         .def("size", &BlockChain::size)
         .def("reset", &BlockChain::reset)
         .def("save_state", &BlockChain::save_state,
@@ -7096,6 +7215,8 @@ void init_module(py::module_& m) {
                             "make_signal_gate: switch index out of range");
                     }
                     g.pairs.emplace_back(self.slot(ch), idx);
+                    self.note_consumer(g.pairs.back().first,
+                                       "the gate of switch index " + std::to_string(idx));
                 }
                 return g;
             }, py::arg("num_switches"), py::arg("mapping"), py::keep_alive<0, 1>(),
@@ -7132,9 +7253,21 @@ void init_module(py::module_& m) {
             "marks it due for the graph's next fixed-step pass.")
         .def_property_readonly("n_evals", &BlockChain::n_evals)
         .def_property_readonly("n_block_evals", &BlockChain::n_block_evals)
-        .def("get_channel", &BlockChain::get_channel, py::arg("name"))
+        .def("get_channel", [](BlockChain& self, const std::string& name) {
+            // WHERE the read is made decides what it is: inside a Python switch function
+            // it decides a gate (used from now on; a non-finite value is refused here);
+            // from a step observer, after the run or at top level it is monitoring and
+            // never refuses nor marks the channel (a logger of a 0/0-at-start quantity
+            // stopped healthy runs)
+            if (pulsim_bindings_common::in_switch_fn > 0) return self.gate_read(name);
+            return self.get_channel(name);
+        }, py::arg("name"))
         .def("sink_value", [](BlockChain& self, const std::string& name) {
-            return self.sink_value(self.find_slot(name));
+            // what a Python switch function / duty callable reads drives the circuit:
+            // a non-finite value on its way here is refused, not only noted
+            const auto s = self.find_slot(name);
+            self.note_consumer(s, "a Python switch function or source (sink_value('" + name + "'))");
+            return self.sink_value(s);
         }, py::arg("name"),
         "What a circuit sink (switch mask, driven source) sees: a rate "
         "group's output after its compute_delay.")
@@ -7471,12 +7604,57 @@ void init_module(py::module_& m) {
                     for (Size i = 0; i < in.size(); ++i) {
                         args[k0 + i] = py::float_(resolve(in[i], c));
                     }
-                    py::object r = (*f)(*args);
+                    py::object r;
+                    try {
+                        r = (*f)(*args);
+                    } catch (py::error_already_set& e) {
+                        // a Python block refusing a non-finite value of its own (a
+                        // PIController subclass): as the kernel's error, so the graph
+                        // names the block, t and what it drives (it read t = nan, block '')
+                        if (!e.matches(nonfinite_exc)) throw;
+                        const py::object ex = e.value();
+                        const auto attr = [&](const char* a, py::object dflt) {
+                            return py::hasattr(ex, a) ? py::object(ex.attr(a)) : dflt;
+                        };
+                        const auto detail = py::str(attr("detail", py::str(""))).cast<std::string>();
+                        Real val = std::numeric_limits<Real>::quiet_NaN();
+                        try {
+                            val = attr("value", py::float_(val)).cast<Real>();
+                        } catch (const py::cast_error&) {}
+                        throw events::NonFiniteControlError(
+                            "", "", c.t, val, detail.empty() ? std::string("value") : detail);
+                    }
+                    // a callback returning None or a string: named, with what it returned
+                    // (it was an untyped "Unable to cast Python instance" abort)
+                    const auto bad_return = [&]() {
+                        std::string nm = "<callable>";
+                        if (py::hasattr(*f, "__qualname__")) {
+                            nm = py::str(f->attr("__qualname__")).cast<std::string>();
+                        }
+                        return std::invalid_argument(
+                            "PythonBlock callback '" + nm + "' returned "
+                            + py::repr(r).cast<std::string>() + " ("
+                            + py::str(py::type::of(r).attr("__name__")).cast<std::string>()
+                            + ") at t = " + std::format("{:.12g}", c.t) + " s: it must return "
+                            + (out.size() == 1 ? std::string("a float")
+                                               : std::to_string(out.size()) + " floats"));
+                    };
                     if (out.size() == 1) {
-                        c.put(out[0], r.cast<Real>());
+                        if (py::isinstance<py::str>(r)) throw bad_return();
+                        try {
+                            c.put(out[0], r.cast<Real>());
+                        } catch (const py::cast_error&) {
+                            throw bad_return();
+                        }
                         return;
                     }
-                    const auto v = r.cast<std::vector<Real>>();
+                    std::vector<Real> v;
+                    try {
+                        if (py::isinstance<py::str>(r)) throw py::cast_error("str");
+                        v = r.cast<std::vector<Real>>();
+                    } catch (const py::cast_error&) {
+                        throw bad_return();
+                    }
                     if (v.size() != out.size()) {
                         // std::invalid_argument crosses the kernel's run
                         // loop as itself (ValueError), a py::value_error

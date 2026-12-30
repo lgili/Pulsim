@@ -255,6 +255,12 @@ def core_loss(B,
     Detects which mode by the type of `frequency_or_t`:
       * scalar → Steinmetz
       * array  → iGSE
+
+    ``B`` is the peak flux density in tesla (scalar mode) or the flux
+    density trace B(t) in tesla sampled at the times ``frequency_or_t``
+    (trace mode); ``material`` is the :class:`CoreMaterial` whose Steinmetz
+    coefficients give the loss density in W/m^3; ``volume_m3`` is the core
+    volume in m^3 the density is multiplied by.
     """
     if isinstance(frequency_or_t, (int, float)) and \
         isinstance(B, (int, float)):

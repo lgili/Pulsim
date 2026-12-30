@@ -395,11 +395,13 @@ public:
     }
 
     PyMask operator()(Real t) const {
+        const pulsim_bindings_common::InSwitchFn in_fn;   // a graph get() made here decides a gate
         return PyMask{fn_(t)};
     }
 
     Real next_edge_after(Real t) const {
         if (has_nea_) {
+            const pulsim_bindings_common::InSwitchFn in_fn;
             return nea_attr_(t).cast<Real>();
         }
         return search_.next_edge(
@@ -2136,6 +2138,7 @@ void init_module(py::module_& m) {
                 // Generic Python fallback (Bridge.11 path).
                 py::gil_scoped_acquire gil;
                 if (n_python_calls) ++*n_python_calls;
+                const pulsim_bindings_common::InSwitchFn in_fn;
                 return fn_(t).cast<SSM>();
             }();
             if (check_width_) {
@@ -2152,6 +2155,7 @@ void init_module(py::module_& m) {
             if (has_nea_) {
                 py::gil_scoped_acquire gil;
                 if (n_python_calls) ++*n_python_calls;
+                const pulsim_bindings_common::InSwitchFn in_fn;
                 return nea_attr_(t).cast<Real>();
             }
             // No oracle: sample the poll window (GateSampler).

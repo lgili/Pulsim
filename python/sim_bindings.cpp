@@ -440,18 +440,33 @@ void init_module(py::module_& m) {
                         Real t_start, const py::kwargs& kw) {
               RunOptions o = from_kwargs(t_end, dt, engine, t_start, kw);
               // pwl stops at the last grid point (expected_step_count's floor, same 1e-9 pad):
-              // say so once, here, at no cost to simulate()'s Python overhead.
+              // say so once, here, at no cost to simulate()'s Python overhead. A t_end past it
+              // by at most 1e-6*dt is on the grid: the engine's own band for an instant at a
+              // grid point (split_snap*dt, default 1e-6*dt; an event that close is taken at the
+              // point), and res.avg's window takes the last sample within it. A t_end summed
+              // from dt is off by 2.5e-9*dt at N = 12345 steps (1e-9 warned) and 1.5e-7*dt at 1e5;
+              // past ~1e6 terms a sum drifts by 1e-5..1e-3*dt and is told.
               // shortcut: reads the grid from t_start; a resume anchored elsewhere is not checked
               if (engine == "pwl" && dt && *dt > Real{0} && t_end > t_start) {
                   const Real d = *dt;
+                  // (from t = 0 only: a resume / a later t_start shorter than one step keeps
+                  // returning its start row, the idiom that reads a snapshot's state)
+                  if (t_start == Real{0} &&
+                      d > (t_end - t_start) * (Real{1} + Real{1e-9})) {   // a 1-row result before
+                      throw sim::OptionsError("dt", std::format(
+                          "simulate(engine='pwl'): dt = {:.9g} s is longer than the run "
+                          "(t_end - t_start = {:.9g} s): no step fits. Give a dt of at most "
+                          "the run's length (dt is the fixed step).", d, t_end - t_start));
+                  }
                   const Real t_last = t_start + std::floor((t_end - t_start) / d + Real{1e-9}) * d;
-                  if (t_end - t_last > Real{1e-9} * d) {
+                  if (t_end - t_last > Real{1e-6} * d) {
                       const std::string msg = std::format(
                           "simulate(engine='pwl'): t_end - t_start = {:.9g} s is not a multiple of "
                           "dt = {:.9g} s; the run stops at the last grid point t = {:.12g} s "
                           "({:.3g} s before t_end). res.avg / res.rms / res.integral and "
                           "device_loss_summary read the span simulated; a window that reaches "
-                          "past t = {:.12g} s reads NaN. Put t_end on the dt grid to silence this.",
+                          "past t = {:.12g} s is read to it (warned) or, a step past, refused. Put "
+                          "t_end on the dt grid to silence this.",
                           t_end - t_start, d, t_last, t_end - t_last, t_last);
                       if (PyErr_WarnEx(PyExc_UserWarning, msg.c_str(), 1) != 0) {
                           throw py::error_already_set();
