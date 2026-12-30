@@ -48,7 +48,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   before this change too). And `trbdf2` is no witness for `ll13` D_free `P_avg`: `pwl`
   reads 0.001638 W at `dt`/10 and `dt`/100, `trbdf2` 0.002053 / 0.002064 / 0.002070 W at
   rtol 1e-6 / 1e-9 / 1e-11, the gap booked in one spike a period where v(sw_out) reaches
-  1.48e8 V (about 1.5e-9 J each): a `trbdf2` solve defect, open.
+  1.48e8 V (about 1.5e-9 J each). That spike is the netlist's own snubberless turn-off
+  (docs/known-limitations.md, "Megavolt rows at a snubberless inductive turn-off"):
+  `trbdf2` resolves it and counts its energy in the device, `pwl` books it apart as an
+  impulse. Whether the two totals agree once the impulse energy is added was not checked.
 
 ### Changed (wave 64a-10): `engine='pwl'` sub-steps an unresolved inrush by default
 
