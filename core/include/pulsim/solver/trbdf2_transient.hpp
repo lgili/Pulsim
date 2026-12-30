@@ -869,11 +869,14 @@ inline SimulationResult run_transient_trbdf2(
     // declared: every site then reads opts.atol itself, bit for bit.
     std::vector<Real> atol_u, atol_r, nom_peak, nom_peak_t;
     bool nom_capped = false;   // a declared nominal is above its cap: the peaks are followed
+    // Undeclared, every site tests this constant alone: the vectors are written by a
+    // step driver, so a test of them is a reload from memory at each site (+1 % measured).
+    const bool nominal_on = opts.nominal.nu.size() == state_size;
     const auto atol_k = [&](Index k) {
-        return atol_u.empty() ? opts.atol : atol_u[static_cast<Size>(k)];
+        return !nominal_on || atol_u.empty() ? opts.atol : atol_u[static_cast<Size>(k)];
     };
     const auto atol_of = [&](const pwl::HistoryEntry& e) {   // a stored state's floor
-        if (atol_u.empty()) return opts.atol;
+        if (!nominal_on || atol_u.empty()) return opts.atol;
         if (e.kind != pwl::DevicePool::StoredKind::Capacitor) {
             return atol_u[static_cast<Size>(e.inductor_branch_var_id)];
         }
@@ -884,7 +887,7 @@ inline SimulationResult run_transient_trbdf2(
         return a > Real{0} ? a : opts.atol;
     };
     const auto atol_v = [&](Index a, Index b) {   // a voltage across (a, b)
-        if (atol_u.empty()) return opts.atol;
+        if (!nominal_on || atol_u.empty()) return opts.atol;
         Real v = Real{0};
         for (const Index p : {a, b}) {
             if (p != topology::Graph::ground()) v = std::max(v, atol_u[static_cast<Size>(p)]);
@@ -892,7 +895,7 @@ inline SimulationResult run_transient_trbdf2(
         return v > Real{0} ? v : opts.atol;
     };
     const auto atol_i = [&](Index a, Index b) {   // a current through a device between a and b
-        if (atol_r.empty()) return opts.atol;
+        if (!nominal_on || atol_r.empty()) return opts.atol;
         Real v = Real{0};
         for (const Index p : {a, b}) {
             if (p != topology::Graph::ground()) v = std::max(v, atol_r[static_cast<Size>(p)]);
@@ -1577,11 +1580,12 @@ inline SimulationResult run_transient_trbdf2(
             // above the tolerance (it falls as 1/h^2), as a stalled one.
             if (ok && cm_u && dt_try < dt_cap && cm_c > Real{0}) [[unlikely]] {
                 Real i_scale = 0;
-                Real i_at = atol_r.empty() ? opts.atol : Real{0};
+                const bool i_nom = nominal_on && !atol_r.empty();
+                Real i_at = i_nom ? Real{0} : opts.atol;
                 for (const auto& e : history.entries()) {
                     if (e.kind == pwl::DevicePool::StoredKind::Capacitor) {
                         i_scale = std::max(i_scale, std::abs(e.i_prev));
-                        if (!atol_r.empty()) i_at = std::max(i_at, atol_i(e.from, e.to));
+                        if (i_nom) i_at = std::max(i_at, atol_i(e.from, e.to));
                     }
                 }
                 const Real noise = Real{8} * std::numeric_limits<Real>::epsilon() * cm_amax
@@ -2439,7 +2443,7 @@ inline SimulationResult run_transient_trbdf2(
     // Set up here, before the start's probes and its consistency test read a tolerance: set up
     // after them, a 250 uV thermal RC's inconsistent start was judged at the scalar atol,
     // kept its slot and cost the run's first 7 trial steps (review of N7, L3).
-    if (opts.nominal.nu.size() == state_size) nominal_refresh(x, nullptr);
+    if (nominal_on) nominal_refresh(x, nullptr);
     for (const auto& tc : couplings) {
         if (tc.p_entry_idx < entries.size()
             && tc.s_entry_idx < entries.size()) {
@@ -6014,7 +6018,7 @@ inline SimulationResult run_transient_trbdf2(
             Size n_err = 0;
             est_v.assign(entries.size(), Real{0});
             est_sc.assign(entries.size(), Real{1});
-            if (nom_capped) [[unlikely]] nominal_refresh(x, &x_1);   // declared nominals above their cap
+            if (nominal_on && nom_capped) [[unlikely]] nominal_refresh(x, &x_1);   // declared nominals above their cap
             for (Size i = 0; i < entries.size(); ++i) {
                 const auto& e = entries[i];
                 const Real vg1 = entry_v(e, x_g);
@@ -6556,7 +6560,7 @@ inline SimulationResult run_transient_trbdf2(
                     const Real fl = opts.atol
                         + (nl_effective ? Real{10} * opts.tol_newton_dx : Real{0});
                     // declared nominals (N12): the atol part is each unknown's own
-                    const Real* fl_u = atol_u.empty() ? nullptr : atol_u.data();
+                    const Real* fl_u = nominal_on ? atol_u.data() : nullptr;
                     ip_gs.setZero();
                     for (Index j = 0; j < ns; ++j) {
                         const Index g = ip_grp[static_cast<std::size_t>(j)];
