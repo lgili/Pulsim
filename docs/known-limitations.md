@@ -1489,15 +1489,21 @@ on those two diodes against `trbdf2` at rtol 1e-9 and the 40-digit solution: `i_
 19.89650 / 20.33174 A for 19.89652 / 20.33177 A (2.2e-5 / 2.9e-5 A low: a peak is the
 largest stored row, and the output rule's rows bracket it 0.5 ns away; `dt=1e-9` reads it
 within 9e-6 A), `i_avg`, `i_rms` within 2.1e-7 A, `P_avg` within 5e-9 W. The refined sums
-cover the stored rows, the right limits and the readers; the guards read the plain map, so
-an event time of such a mode still carries the plain sum's rounding (event times are the
-same to the bit as before the change).
+cover the stored rows, the right limits, the readers and the in-loop recorders; the guards,
+the control ticks and the loss port's rows at a commutation read the plain map, so an event
+time or a switching energy of such a mode still carries the plain sum's rounding (event
+times are the same to the bit as before the change).
 
-`dsed` engine CPU against 3.1.0 (medians of 9 interleaved rounds, 2026-12-29, same events
-and rows in both): a snubbed boost 1.56x, a half-wave rectifier at 100 kHz 1.41x, a ZVS
-half bridge 1.29x, four flyback / island cases 1.03-1.05x, the light-load bridge 1.01x,
-`three_phase_diode_rectifier` 0.82x. The first three are the cost of work done since
-3.1.0 on the same trajectories and are not yet attributed to a cause.
+`dsed` engine CPU against 3.1.0 (medians of 9 interleaved rounds, 2026-12-30, the 53 standing
+battery cases and `three_phase_diode_rectifier`; 47 run on both, with the same events and
+rows except three whose results changed since): 41 are within 1.03x or faster (a flyback
+with snubbers 0.59x, a weak island 0.62x, a ZVS half bridge 0.84x, the three-phase rectifier
+0.84x, a half-wave rectifier at 100 kHz 0.99x). Six are above 1.03x: a snubbed boost 1.045x
+(1.56x before 2026-12-30) and five of the 24 leakage-sweep cases at 1.031-1.034x (the 24:
+1.018-1.034x, median 1.025x, on 10 ms runs). What is left is the output rule's check of
+each mode against the flow's first call (one complex exponential and division per mode and
+stored row once the flow outlasts the mode's half-life), added on 2026-12-19 so that ten
+paralleled bridges no longer hit the sample cap.
 
 ## `dsed` losses on an output grid
 

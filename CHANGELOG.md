@@ -132,8 +132,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   diode's two nodes, 2.1e-3 A through its 1 kS. The diode currents read from the rows
   missed KCL at the rectifier node by that much (3.3e-3 A in 3.1.0), and a diode's
   `i_peak` was the largest of those rows. The reduction now keeps the low parts of its
-  refined maps, and stored rows, right limits and the readers' sample points are summed
-  without rounding error and rounded once; guards and propagation are untouched (event
+  refined maps, and stored rows, right limits, the readers' sample points and the in-loop
+  recorders' rows are summed without rounding error and rounded once; guards and
+  propagation are untouched (event
   times and row times are the same to the bit on the 114 references and the battery).
   KCL on those rows: 2.1e-3 A -> 1.3e-11 A. Eight `dsed` readings of that reference move,
   all toward `trbdf2` at rtol 1e-9: D5 / D6 `i_peak` 19.89554 / 20.33251 -> 19.89650 /
@@ -142,6 +143,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   8.17053 / 8.09103 -> 8.170632 / 8.091130 A (witness within 2.1e-7 A), `i_rms` and `P_avg`
   within 2e-7 A and 5e-9 W. Rows of other circuits change in their last bits only (below
   1e-9 of a column's scale; no other reading moves past 1e-6).
+- `engine="dsed"` costs what 3.1.0 cost again on runs with many stored rows. Since
+  2026-12-19 the output rule also compared each mode against the flow's first call, and
+  nearly every stored row then solved its step twice and built its sums three times: a
+  snubbed boost took 1.56x the engine time of 3.1.0, a half-wave rectifier at 100 kHz
+  1.41x, a ZVS half bridge 1.29x, on the same events and rows. The second solve can only
+  lengthen the step when its input fits a probe the first solve failed; that is now read
+  on the failing row alone and the solve is skipped when it cannot matter (the same result
+  to the bit: `PULSIM_TEST_CHORD_FULL_G_PASS` runs it whole, and times, events and rows
+  are unchanged on the 114 references and the standing battery). Against 3.1.0, medians of
+  9 interleaved rounds over the 47 comparable battery and cost cases: the snubbed boost
+  1.045x, the half-wave rectifier 0.99x, the ZVS half bridge 0.84x; 41 cases within 1.03x
+  or faster, six above (the snubbed boost and five leakage-sweep cases at 1.031-1.034x).
 - `engine="dsed"`: the start warning names each discarded state once, by its device
   (`'C'`; `'Chi', 'Clo'`). It said `'x0'` on a mode without a capacitor loop and
   `'Chi', 'Chi, Clo'` on a half bridge; the start record's `states` of a mode without a
