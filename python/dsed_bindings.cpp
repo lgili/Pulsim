@@ -2766,6 +2766,7 @@ void init_module(py::module_& m) {
                 snap.t = f.t;
                 if (!(adapter.current_mask() == f.mask)) adapter.set_mask(f.mask);
                 snap.x = adapter.recover_full(f.t, f.x);
+                refine_row_(adapter, f.t, f.x, snap.x, Real{0});   // as the stored rows are
                 snap.stamped_mask.resize(n_sw);
                 for (pulsim::Size i = 0; i < n_sw; ++i) snap.stamped_mask[i] = f.mask.get(i);
                 for (const auto sw : diode_sw) snap.mask.push_back(f.mask.get(sw));
@@ -3073,6 +3074,7 @@ void init_module(py::module_& m) {
                 snap.t = f.t;
                 if (!(adapter.current_mask() == f.mask)) adapter.set_mask(f.mask);
                 snap.x = adapter.recover_full(f.t, f.x);
+                refine_row_(adapter, f.t, f.x, snap.x, Real{0});   // as the stored rows are
                 snap.stamped_mask.resize(n_sw);
                 for (pulsim::Size i = 0; i < n_sw; ++i) snap.stamped_mask[i] = f.mask.get(i);
                 snap.controller.kind = pulsim::step::ControllerState::Kind::Exact;

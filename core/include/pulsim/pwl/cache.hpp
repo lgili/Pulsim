@@ -557,19 +557,24 @@ public:
             c += (s - (t - bp)) + (p - bp) + pe;
             s = t;
         };
+        // per row of A only its non-zeros are visited (T and the scatters are sparse)
+        Vector s(out.cols()), c(out.cols());
         for (Eigen::Index i = 0; i < out.rows(); ++i) {
-            for (Eigen::Index j = 0; j < out.cols(); ++j) {
-                Real s = Real{0}, c = Real{0};
-                for (Eigen::Index k = 0; k < A.cols(); ++k) {
-                    const Real a = A(i, k), b = B(k, j);
-                    if (a != Real{0} && b != Real{0}) acc(s, c, a, b);
-                    if (A_lo != nullptr && (*A_lo)(i, k) != Real{0} && b != Real{0})
-                        acc(s, c, (*A_lo)(i, k), b);
+            s.setZero();
+            c.setZero();
+            for (Eigen::Index k = 0; k < A.cols(); ++k) {
+                const Real a = A(i, k);
+                const Real al = A_lo != nullptr ? (*A_lo)(i, k) : Real{0};
+                if (a == Real{0} && al == Real{0}) continue;
+                for (Eigen::Index j = 0; j < out.cols(); ++j) {
+                    const Real b = B(k, j);
+                    if (a != Real{0} && b != Real{0}) acc(s[j], c[j], a, b);
+                    if (al != Real{0} && b != Real{0}) acc(s[j], c[j], al, b);
                     if (B_lo != nullptr && a != Real{0} && (*B_lo)(k, j) != Real{0})
-                        acc(s, c, a, (*B_lo)(k, j));
+                        acc(s[j], c[j], a, (*B_lo)(k, j));
                 }
-                out(i, j) = (s - plain(i, j)) + c;
             }
+            for (Eigen::Index j = 0; j < out.cols(); ++j) out(i, j) = (s[j] - plain(i, j)) + c[j];
         }
         return out;
     }
