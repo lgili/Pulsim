@@ -113,12 +113,86 @@ def test_a_declared_nominal_relieves_the_island_stall(undeclared):
         assert v == pytest.approx(_readings(r0)[k], rel=1e-5), k
 
 
-def test_nominals_at_most_one_change_no_number(undeclared):
-    """max(1, nu): a nominal at or below 1 leaves the absolute test, bit for bit."""
-    r0, _ = undeclared
-    r, _ = _run(_declared(0.5))
+def test_nominals_at_most_one_change_no_number():
+    """max(1, nu): a nominal at or below 1 leaves the per-unknown test the absolute one. With
+    the island held by 1 kOhm (above the weak conductance 1e-6 S, so the island rule of
+    test_weak_island_newton_stall.py has nothing to take) the run is the undeclared one, bit
+    for bit."""
+    def held(nu):
+        b = _island()
+        b.add_resistor("Rh", "b", "gnd", 1e3)
+        for n in ISLAND if nu else ():
+            b.set_nominal(n, nu)
+        return _run(b)[0]
+
+    r0, r = held(None), held(0.5)
     assert np.array_equal(np.asarray(r.times), np.asarray(r0.times))
     assert np.array_equal(np.asarray(r.states), np.asarray(r0.states))
+    assert r.newton.nominal_island_accepts == 0
+
+
+def _with_chain(nu, hold=False):
+    """_island() with a C++ control graph observing it (an integrator of v(e)): simulate()'s
+    chain fast path (the raw run_transient_with_chain entry) when nothing is declared.
+    ``hold``: 1 kOhm from the island to ground, so the island rule has nothing to take."""
+    b = _island()
+    if hold:
+        b.add_resistor("Rh", "b", "gnd", 1e3)
+    for n in ISLAND if nu else ():
+        b.set_nominal(n, nu)
+    ch = p.MixedDomainBlockChain()
+    ch.add("i", p.Integrator(), inputs=dict(x="e", dt="dt"), output="y")
+    return _run(b, step_observer=ch.make_step_observer(b, dt=1e-6))
+
+
+def test_the_chain_fast_path_reads_declared_nominals():
+    """simulate() with a C++ control graph took the raw chain entry, which carries no
+    nominals: they were dropped without a word (review of N6). Declared, the run now goes
+    through the kernel object like any other. On the held island nu = 1 is the absolute
+    test, which proves that path is the fast one's equal, bit for bit (on the weakly held
+    one the island rule also reads nu = 1: equal at some ulp perturbations only)."""
+    assert np.array_equal(np.asarray(_with_chain(1.0, hold=True)[0].states),
+                          np.asarray(_with_chain(None, hold=True)[0].states))
+    (r0, w0), (r, w) = _with_chain(None), _with_chain(400.0)
+    assert r0.newton_roundoff_accepts >= 50      # measured 294: the stall, on the fast path
+    assert r.newton_roundoff_accepts <= 5        # measured 0: the nominals are read
+    assert not any("set_nominal" in m for m in w0 + w)
+
+
+def test_the_raw_kernel_entry_says_it_does_not_read_nominals():
+    """run_transient(cache, graph, pool, opts) takes no circuit: nominals declared on the
+    builder cannot reach it, and it says so once instead of dropping them."""
+    def raw(nu):
+        b = _island()
+        for n in ISLAND if nu else ():
+            b.set_nominal(n, nu)
+        cache = p.PwlStateSpaceCache(b.graph, b.pool)
+        cache.build_lazy(1e-6)
+        o = p.SimulationOptions(t_start=0.0, t_end=2e-5, dt=1e-6)
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            p.run_transient(cache, b.graph, b.pool, o,
+                            lambda t: p.SwitchStateMask(b.graph.num_switches))
+        return [str(w.message) for w in caught if "set_nominal" in str(w.message)]
+
+    assert raw(None) == []
+    said = raw(400.0)
+    assert len(said) == 1 and said[0].startswith("run_transient: this circuit declares nominal")
+
+
+def test_the_cap_warning_names_a_branch_form_switch_current():
+    """A branch-form switch's current is an unknown no row label names: the warning said
+    'MNA row 9'. It is i(S1), as the user declared it."""
+    b = _island()
+    b.add_ideal_switch("S1", "e", "f")
+    b.add_resistor("R4", "f", "gnd", 10.0)
+    b.set_nominal("i(S1)", 1e9)
+    m = p.SwitchStateMask(b.graph.num_switches)
+    for i in range(b.graph.num_switches):
+        m.set(i, True)
+    _, warns = _run(b, switch_fn=lambda t: m)
+    said = [w for w in warns if "declared for" in w]
+    assert len(said) == 1 and "nominal 1e+09 A declared for i(S1)" in said[0], warns
 
 
 def _boost_input(nu=None, i_l=None, with_warnings=False):

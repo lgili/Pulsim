@@ -4738,6 +4738,27 @@ inline SimulationResult run_transient_trbdf2(
     }
     std::vector<pwl::HistoryEntry> hist_snap, hist_s1, hist_s2, hist_f;
     std::vector<Real> est_v, est_sc;
+    // add-variable-nominal-and-units 3.1 (T1): the absolute floor of each differential state's
+    // LTE scale, atol x its nominal (a capacitor: the larger of its two nodes'; an inductor: its
+    // current's). Nothing declared: atol itself, bit for bit. Out of line: it runs once.
+    std::vector<Real> est_at;
+    [&]() PULSIM_STEP_DRIVER {
+        est_at.assign(entries.size(), opts.atol);
+        const auto nu = opts.nominal.nu;
+        if (nu.size() != state_size) return;
+        for (Size i = 0; i < entries.size(); ++i) {
+            const auto& e = entries[i];
+            Real v = Real{0};
+            if (e.kind == pwl::DevicePool::StoredKind::Capacitor) {
+                for (const Index p : {e.from, e.to}) {
+                    if (p != topology::Graph::ground()) v = std::max(v, nu[static_cast<Size>(p)]);
+                }
+            } else {
+                v = nu[static_cast<Size>(e.inductor_branch_var_id)];
+            }
+            if (v > Real{0}) est_at[i] *= v;
+        }
+    }();
     sparse::Matrix noise_J;
     Vector noise_bc, noise_r, noise_rhs, noise_y, noise_y0;
     Vector b_filt, x_filt, x_filt0, b_zero;
@@ -5943,7 +5964,7 @@ inline SimulationResult run_transient_trbdf2(
                         y_old = e.i_prev;
                         y_new = x_1[e.inductor_branch_var_id];
                     }
-                    const Real sc = opts.atol + opts.rtol
+                    const Real sc = est_at[i] + opts.rtol
                         * std::max(std::abs(y_old), std::abs(y_new));
                     est_v[i] = step::Sdirk22::lte(h, gs, k1, k2);
                     est_sc[i] = sc;
@@ -5967,7 +5988,7 @@ inline SimulationResult run_transient_trbdf2(
                         ee += E::err_weight(j) * ed_d[static_cast<std::size_t>(j)][i];
                     }
                     est_v[i] = ee;
-                    est_sc[i] = opts.atol + opts.rtol
+                    est_sc[i] = est_at[i] + opts.rtol
                         * std::max(std::abs(ed_y0[i]),
                                    std::abs(e.kind == pwl::DevicePool::StoredKind::Capacitor
                                                 ? v11 : x_1[e.inductor_branch_var_id]));
@@ -6009,7 +6030,7 @@ inline SimulationResult run_transient_trbdf2(
                 // The integrator's estimate (step::TrBdf2::lte, Bank et al.).
                 const Real lte = step::TrBdf2::lte(h, f_n, f_g, f_1);
                 const Real sc =
-                    opts.atol
+                    est_at[i]
                     + opts.rtol
                           * std::max(std::abs(y_old),
                                      std::abs(y_new));

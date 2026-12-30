@@ -544,6 +544,10 @@ public:
             if (ring_rows) ring_rows->finish(res);
         } else {
             auto to = to_trbdf2_options(opts_);
+            if (circuit_.has_nominals()) {   // 3.1: the local-error floor per state
+                to.nominal = {circuit_.nominal(), circuit_.row_nominal(),
+                              circuit_.nominal_kind(), circuit_.nominal_unit()};
+            }
             to.t_start = t_cursor_;
             to.t_end = t;
             to.observer_periods = tick_periods_;
