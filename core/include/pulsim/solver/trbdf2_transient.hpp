@@ -466,12 +466,13 @@ using events::held_tolerance;
 // add-variable-nominal-and-units 3.1: with nominals declared, the absolute tolerance of
 // unknown k is atol x its effective nominal, nu_k capped at 10 P with P the largest
 // magnitude the unknowns of k's kind reached on the accepted states so far and on the step
-// being judged (nu_k itself while P is 0); a row's (a current) is atol x rho_r capped alike
-// by the largest branch current. The cap never goes below 1e-3 nu_k (round N9): a floor
-// that follows the state to zero leaves the error test relative only, and a run starting
-// from zero then needs h -> 0 as t -> 0 (LTE ~ h^3 against rtol |x| ~ rtol t): 5 .. 11
-// steps forced at the h floor on honestly declared runs. 1e-3 keeps the cure of a nominal
-// 1000x too large whole (10 P < 1e-3 nu there only while P < 1/5 of the honest peak).
+// being judged; a row's (a current) is atol x rho_r capped alike by the largest branch
+// current. Nothing seen yet, nu_k itself: before P is first nonzero and over the run's first
+// 1e-6 of its span (round N9). A floor that follows a zero start down leaves the error test
+// relative only, h ~ rtol^(1/3) t, under the h floor until t ~ 50 h_min at rtol 1e-5: 5 .. 14
+// steps forced there on honestly declared runs (a two-stage LC: 25 steps under 1e-12 s, the
+// last at 1.2e-12 s). A floor of 1e-3 nu_k for the whole run also cured it, but let a
+// nominal 1e6x too large move a rectifier's average 2.1e-4 again (review of N9).
 // Its own object, made only when something is declared: the undeclared engine holds one
 // null pointer (round N9: four vectors, a flag and their closures in the engine's frame
 // cost +1 % instructions per step with nothing declared).
@@ -509,9 +510,10 @@ struct NominalFloors {
     }
     // The peaks over the accepted state `xs` (kept) and the trial `xt` (not kept: a
     // rejected trial may be wild), the floors from them, and each stored state's floor
-    // into `est` when given. P of the accepted states only grows: an accepted step's floor
-    // only loosens towards the declared one, so none is re-judged.
-    PULSIM_STEP_DRIVER void refresh(const Vector& xs, const Vector* xt,
+    // into `est` when given. Past the start window P of the accepted states only grows: an
+    // accepted step's floor only loosens towards the declared one, so none is re-judged.
+    Real t_seen = -std::numeric_limits<Real>::infinity();   // before it: as declared
+    PULSIM_STEP_DRIVER void refresh(const Vector& xs, const Vector* xt, Real t_now,
                                     std::vector<Real>* est = nullptr,
                                     const std::vector<pwl::HistoryEntry>* entries = nullptr) {
         const auto kd = [&](Size k) {
@@ -533,9 +535,9 @@ struct NominalFloors {
         // Nothing seen yet: as declared. No exception for a nominal at or below 1: the rule
         // has no absolute term, or a circuit and its copy at another level are judged
         // differently (tried: the battery's failing cells went 32 -> 44).
-        const auto cap = [](Real nominal, Real pk) {
-            return pk > Real{0} ? std::max(Real{1e-3} * nominal, std::min(nominal, Real{10} * pk))
-                                : nominal;
+        const bool seen = t_now >= t_seen;
+        const auto cap = [seen](Real nominal, Real pk) {
+            return pk > Real{0} && seen ? std::min(nominal, Real{10} * pk) : nominal;
         };
         u.resize(n);
         capped = false;
@@ -559,7 +561,7 @@ struct NominalFloors {
     // is named itself.
     PULSIM_STEP_DRIVER std::string cap_note(const Vector& x, const topology::Graph& graph,
                                             const pwl::DevicePool& pool) {
-        refresh(x, nullptr);
+        refresh(x, nullptr, std::numeric_limits<Real>::infinity());
         const auto cap_of = [&](Size k) {   // a kind that stayed at 0 has no cap: not reported
             const Size kd = nom.kind.size() == n ? Size{nom.kind[k]} : Size{0};
             return peak[kd] > Real{0} ? Real{10} * peak[kd] : std::numeric_limits<Real>::infinity();
@@ -2490,7 +2492,8 @@ inline SimulationResult run_transient_trbdf2(
         nomf->atol = opts.atol;
         nomf->n = state_size;
         nomf->nn = static_cast<Size>(graph.num_nodes());
-        nomf->refresh(x, nullptr);
+        nomf->t_seen = opts.t_start + Real{1e-6} * span;
+        nomf->refresh(x, nullptr, opts.t_start);
     }();
     for (const auto& tc : couplings) {
         if (tc.p_entry_idx < entries.size()
@@ -4541,7 +4544,7 @@ inline SimulationResult run_transient_trbdf2(
     // O(h) at every h (8e4 at 3e-14 s, 812 at 3e-16 s) and the step sat on
     // h_min = span * 1e-11. The floor then decided the run: forced-accepted
     // at 5e-16 s (50 us), Newton numerically singular at 3e-17 s (3 us).
-    if (nomf) nomf->refresh(x, nullptr);   // the start state's magnitudes, for the cap
+    if (nomf) nomf->refresh(x, nullptr, t);   // the start state's magnitudes, for the cap
     bool start_probe_ok = false;
     std::optional<SwitchStateMask> start_probe_m;
     auto start_consistent = [&](bool stateful) {
@@ -6074,7 +6077,7 @@ inline SimulationResult run_transient_trbdf2(
             Size n_err = 0;
             est_v.assign(entries.size(), Real{0});
             est_sc.assign(entries.size(), Real{1});
-            if (nomf && nomf->capped) [[unlikely]] nomf->refresh(x, &x_1, &est_at, &entries);   // a cap binds
+            if (nomf && nomf->capped) [[unlikely]] nomf->refresh(x, &x_1, t, &est_at, &entries);   // a cap binds
             for (Size i = 0; i < entries.size(); ++i) {
                 const auto& e = entries[i];
                 const Real vg1 = entry_v(e, x_g);

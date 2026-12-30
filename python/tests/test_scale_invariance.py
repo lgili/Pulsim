@@ -241,6 +241,11 @@ MEASURED: "dict[tuple, str]" = {
     ('buck_l1', 'esdirk43', 1000000.0, 1): 'rejects 1 vs 22',
     ('buck_l1', 'pwl', 1000000.0, 1e-06): 'vo -4.90e-04 rel; iL_rms -4.83e-04 rel; P_D -4.17e-04 rel',
     ('buck_l1', 'trbdf2', 1000000.0, 1e-06): 'steps 1455 vs 1156; rejects 642 vs 9',
+    # N9 (nominal as declared over the first 1e-6 of the span): a count only, fewer rejects
+    # than the base cell (4 against 8; steps 1122 vs 1126); vo, iL_rms and P_D equal the base
+    # cell's to 6 digits. Before: 11 vs 9 (inside the rule). Same on fuzz seeds 0..60.
+    ('buck_l1', 'trbdf2', 1, 1e-06): 'rejects 4 vs 8',
+    ('buck_l1', 'trbdf2', 1000000.0, 1): 'rejects 4 vs 8',
     ('halfwave', 'dsed', 0.001, 1e-06): 'steps 10422 vs 11312',
     ('halfwave', 'dsed', 1, 1e-06): 'steps 10062 vs 11312',
     ('halfwave', 'dsed', 1000000.0, 1e-06): 'steps 10062 vs 11312',
@@ -357,11 +362,11 @@ def test_declared_nominals_change_no_number(circuit, engine):
     nominals in its pivot test only (4.1), which a healthy factor never
     reaches: every time and state is bit-identical. trbdf2 / esdirk43 read
     them in every atol test (3.1, atol * nu) under the cap (10 x the largest
-    magnitude of the kind so far, never under 1e-3 of the nominal): a run that
-    starts from zero is judged more tightly than atol until its values arrive,
-    so at the base level the readings agree within 1e-5 (measured worst 2.4e-8,
-    halfwave P_D2 on trbdf2, 2102 steps for 2045; 2.5e-6 before the 1e-3
-    floor; the others <= 1.8e-8) and are not bit-equal.
+    magnitude of the kind so far; as declared over the first 1e-6 of the span):
+    a run that starts from zero is judged more tightly than atol until its
+    values arrive, so at the base level the readings agree within 1e-5
+    (measured worst 2.7e-7, halfwave P_D2 on trbdf2, 2031 steps for 2045; 2.5e-6
+    before the start rule; the others <= 2.2e-9) and are not bit-equal.
     At the microvolt level they are not compared: 1 is a nominal 1e4 times
     too large there and is capped, and the undeclared run is the one that is
     off (P_D2 2.0e-3, iL_rms 4.9e-4 apart). The fixed engine reads them in

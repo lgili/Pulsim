@@ -23,10 +23,11 @@ b.set_nominal("out", 3.3, through=5e-6)   # also the current scale of the node's
   reached in the run, and the run says so once in a `pulsim.NominalWarning` that names the
   unknown and the value to declare (only a nominal you declared is named; the default 1 of
   an undeclared unknown is capped silently). The cap follows the run: it starts low and
-  only rises, so no accepted step was judged by a looser tolerance than a later one; it
-  never goes below 1e-3 of the nominal, or a run that starts from zero would be judged
-  relative only and pushed to the step floor (with a nominal of 1 on every unknown a 100 V
-  rectifier takes 2102 steps for 2045 and reads 2.4e-8 from the undeclared run).
+  only rises, so no accepted step was judged by a looser tolerance than a later one. Over
+  the run's first 1e-6 of its span the declared value is used as declared: a cap that
+  follows a zero start down judges relative only and pushes the first steps to the step
+  floor (with a nominal of 1 on every unknown a 100 V rectifier takes 2031 steps for 2045
+  and reads 2.7e-7 from the undeclared run).
   The cap bounds the tolerance at 10 times the honest one, not at it: esdirk43, whose
   result follows `atol` in proportion on a rectifier, read 2.5e-5 from the honestly
   declared run with nominals 1000 times too large (6.8e-4 uncapped; `trbdf2` 5e-8).

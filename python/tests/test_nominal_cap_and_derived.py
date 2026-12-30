@@ -94,14 +94,12 @@ def _bridge_leak(nominal):
 
 
 # Decided at round-off: with every R and C perturbed by a few ulp (tools/fuzzplug.py, seeds
-# 0..60) the island is held on 58 draws and passes 2e3 V on 3 (seeds 30, 36, 56: 2.9 kV,
-# 3.2 MV, 0.94 MV; N8's build: 1 draw, seed 57, 5.9e7 V). Not at the zero start: each is ONE
-# sample, on a sliver step (1e-13 .. 1e-11 s) committed right after a landing mid-run (35.2,
-# 15.2, 15.2 ms; seed 57 on N8 at 13.26 ms), where the whole island (a, c, p, n) moves
-# together and the next sample is back. The honestly declared run does it too (seed 56,
-# 100 V declared: 1.83 kV at 23.26 ms, on N8's build as well): not the cap's doing. Not
-# cured: docs/known-limitations.md.
-@pytest.mark.xfail(strict=False, reason="held on 58 of 61 ulp draws; one sliver-step sample moves the island")
+# 0..60) the island is held on 60 draws and reads 5.9e7 V on one (seed 57). Not at the zero
+# start: it is ONE sample, on a 3.4e-13 s step committed right after a landing at 13.26 ms,
+# where the whole island (a, c, p, n) moves together; the next sample is back. The honestly
+# declared run does it too (seed 56, 100 V declared: 1.83 kV on one sample at 23.26 ms): not
+# the cap's doing. Not cured: docs/known-limitations.md.
+@pytest.mark.xfail(strict=False, reason="held on 60 of 61 ulp draws; one sliver-step sample moves the island")
 def test_a_100_kv_nominal_on_a_100_v_island_is_capped_on_esdirk43():
     """The review's second case (esdirk43, first step 1e-5 s): with 1e5 V declared on a 100 V
     island the tolerance floor was 1 mV and the island's nodes reached 557 kV. Capped, they
@@ -170,10 +168,11 @@ def _two_stage_lc(declare):
 
 def test_an_honestly_declared_run_from_zero_is_not_forced_at_the_h_floor():
     """N8's cap followed the state to zero at the start (atol x 10 x a peak that grows from
-    0), which leaves the error test relative only: LTE ~ h^3 against rtol |x| ~ rtol t needs
-    h -> 0 as t -> 0, and this run took 11 steps forced at the h floor in its first ns (the
-    undeclared run: none). The cap now stops at 1e-3 of the nominal. Bound: at most one
-    forced step (the undeclared runs of the review's ten circuits have 0 or 1)."""
+    0), which leaves the error test relative only: the step must be about rtol^(1/3) t, under
+    the h floor for the first tens of h_min, and this run took 11 steps forced there (the
+    undeclared run: none). The nominal is now used as declared over the first 1e-6 of the
+    span. Bound: at most one forced step (the undeclared runs of the review's ten circuits
+    have 0 or 1)."""
     r, w = _run(_two_stage_lc(True), 5e-3, engine="trbdf2", dt=1e-6)
     assert r._trbdf2_stats.get("n_forced_accepts", 0) <= 1, r._trbdf2_stats.get("n_forced_accepts")
     t = np.asarray(r.times)
