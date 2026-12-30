@@ -1863,6 +1863,9 @@ void init_module(py::module_& m) {
             // of them, the calls certified only by the basis-inconsistency floor (F-X-8)
             og["n_output_inconsistent"] = nr.contains("n_output_inconsistent")
                 ? py::int_(nr["n_output_inconsistent"]) : py::int_(0);
+            // the F-X-8 second solves that ran whole / were skipped exactly (exact_chord_step)
+            for (const char* k : {"n_output_g_pass", "n_output_g_skipped"})
+                og[k] = nr.contains(k) ? py::int_(nr[k]) : py::int_(0);
             const auto fr = vec("output_floor_row");
             double fmax = 0.0;   // numpy's max: a NaN propagates
             for (std::size_t j = 0; j < fr.size(); ++j) {
@@ -2627,7 +2630,8 @@ void init_module(py::module_& m) {
                 plan.monitor = tick_monitors;   // empty = every rate a ControlTick
                 plan.fn = [&adapter, &tick_cbs](std::uint32_t j, const pulsim::events::TickInfo&,
                                                 Real t, const Vector& x) {
-                    const Vector full = adapter.recover_full(t, x);
+                    Vector full = adapter.recover_full(t, x);
+                    refine_row_(adapter, t, x, full, Real{0});   // as the stored rows are
                     tick_cbs[j](t, full);
                 };
                 sim.set_ticks(std::move(plan));
@@ -2824,6 +2828,8 @@ void init_module(py::module_& m) {
                 d["output_budget_t"] = sim.output_budget_t();
                 d["n_output_floored"] = sim.n_output_floored();
                 d["n_output_inconsistent"] = sim.n_output_inconsistent();
+                d["n_output_g_pass"] = sim.n_output_g_pass();
+                d["n_output_g_skipped"] = sim.n_output_g_skipped();
                 const auto& fr = sim.output_floor_row();
                 d["output_floor_row"] = std::vector<double>(fr.data(), fr.data() + fr.size());
             }

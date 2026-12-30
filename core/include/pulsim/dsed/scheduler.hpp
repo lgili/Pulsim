@@ -657,6 +657,7 @@ public:
         output_lo_.resize(0);
         output_ylo_.resize(0);
         output_count_ = output_events_ = n_output_capped_ = n_output_unbounded_ = n_output_floored_ = 0;
+        output_work_.n_g_pass = output_work_.n_g_skip = 0;
         n_output_inconsistent_ = 0;
         output_work_.reset_flow();
         output_floor_row_.resize(0);
@@ -1363,6 +1364,10 @@ public:
     /// mode's content that did not decay as its own closed form says between two instants of
     /// one flow; its chord is added to that row's tolerance, and to output_floor_row).
     [[nodiscard]] std::size_t n_output_inconsistent() const noexcept { return n_output_inconsistent_; }
+    /// The rule calls whose F-X-8 second solve ran whole, and those that skipped it exactly
+    /// (g failed every probe the measured solve failed: exact_chord_step).
+    [[nodiscard]] std::size_t n_output_g_pass() const noexcept { return output_work_.n_g_pass; }
+    [[nodiscard]] std::size_t n_output_g_skipped() const noexcept { return output_work_.n_g_skip; }
 
     // Test hooks: the step cap (default 10M) and the settle's round cap
     // (default 64). A small cap reaches the give-up deterministically on

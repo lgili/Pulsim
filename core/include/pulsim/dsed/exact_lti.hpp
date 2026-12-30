@@ -169,6 +169,8 @@ struct ChordWork {
     Real cur_t = Real{0}, prev_t = Real{0}, anc_t = Real{0};
     Eigen::VectorXcd cur_zdd, prev_zdd, anc_zdd, gdd;   // gdd: z̈ with the constant parts taken out
     Vector fu0;
+    // F-X-8 second solves: run (whole), and skipped because g failed every failing probe
+    std::size_t n_g_pass = 0, n_g_skip = 0;
     void reset_flow() noexcept { cur_e = prev_e = anc_e = nullptr; }
 };
 
@@ -1393,8 +1395,12 @@ inline constexpr Real kSettleTau = Real{40};
                 break;
             }
         }
-        if (g_fails_all) return d;
+        if (g_fails_all) {
+            ++w.n_g_skip;
+            return d;
+        }
     }
+    ++w.n_g_pass;
     // F-X-8: the same with the decaying parts g (a step it allows beyond d is counted).
     // The measured z̈'s sums are set aside and put back (they were computed a second time).
     const auto swap_sums = [&] {

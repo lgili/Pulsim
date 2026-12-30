@@ -529,6 +529,21 @@ public:
         };
         if (!(moved(S, Sr) || moved(Sb, Sbr) || moved(GsaGinv, Pr) || moved(X, Xr)
               || moved(xb, xbr) || moved(Ginv, Gr))) {
+            // The operators keep their bits, but a row of the recovery map can still lose
+            // digits when it is summed: x_a = G_aa⁻¹·r amplifies the map's rounding by up to
+            // Skeel's κ = ‖ |G_aa⁻¹|·|G_aa| ‖∞ (an inductor cut-set held by g_off: κ ~ g_on/g_off
+            // = 1e12, a +2 mA bias on a 1 kS diode's current). Where κ·u passes the 1e-12 the
+            // test above ignores, the low parts (exact − kept plain value) go to the rows.
+            if (X_lo == nullptr) return;
+            Vector gsum = Vector::Zero(na);
+            for (Eigen::Index k = 0; k < Gaa.outerSize(); ++k)
+                for (sparse::Matrix::InnerIterator e(Gaa, k); e; ++e)
+                    gsum[e.row()] += std::abs(e.value());
+            const Real kappa = (Ginv.cwiseAbs() * gsum).maxCoeff();
+            if (!(kappa * std::numeric_limits<Real>::epsilon() > Real{1e-12})) return;
+            *X_lo = (Xr - X) + Xl;
+            if (xb_lo != nullptr) *xb_lo = (xbr - xb) + xbl;
+            if (Ginv_lo != nullptr) *Ginv_lo = (Gr - Ginv) + Gl;
             return;
         }
         if (X_lo != nullptr) *X_lo = std::move(Xl);
@@ -656,9 +671,10 @@ public:
         std::vector<std::string> constraint_devices;
         std::vector<std::string> state_labels;
         // The low parts of the recovery map of a mode whose reduction had to be refined
-        // (refine_schur_ replaced its operators): the map is (recover_* + recover_*_lo), each
-        // sum rounded once by the reader (dsed's stored rows). A cut-set held only by g_off
-        // (two inductors in series through an ON diode) has map entries of 1/g_off whose
+        // (refine_schur_ replaced its operators) or whose map sum can lose digits (Skeel's
+        // κ of G_aa past 1e-12/u): the map is (recover_* + recover_*_lo), each sum rounded
+        // once by the reader (dsed's stored rows). A cut-set held only by g_off (two
+        // inductors in series through an ON diode) has map entries of 1/g_off whose
         // rounding, times g_on, was 2 mA of a 20 A diode current (psfb_full_bridge_zvs).
         // Empty for every other mode.
         DenseMatrix recover_from_state_lo{};

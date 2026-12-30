@@ -2068,7 +2068,7 @@ public:
     }
 
     /// A stored row rounded once from the mode's double-double map (wave 71): where the
-    /// mode's reduction was refined, `out` (the plain recovery at (t, x), sources read
+    /// mode's reduction was refined or its map sum can lose digits, `out` (the plain recovery at (t, x), sources read
     /// `left_by` to the left) is replaced by (R + R_lo)·x + (r + r_lo) + (R_b + R_b_lo)·b(t),
     /// every product and sum error-free and the total rounded once. The plain sums cancel
     /// 1/g_off-sized entries (an inductor cut-set held by g_off: 20 A·1e9 V/A down to 36 V),
@@ -2139,6 +2139,15 @@ public:
     [[nodiscard]] const Vector& recover_const() const {
         ensure_current_resolved_();
         return current_entry_->recover_const;
+    }
+    /// The current mask's map low parts as refine_full_into reads them (R_lo, r_lo), or
+    /// nulls where the stored rows read the plain map (no low parts, a gauge island, a ramp).
+    [[nodiscard]] std::pair<const DenseMatrix*, const Vector*> recover_lo() const {
+        ensure_current_resolved_();
+        const LTIEntry& e = *current_entry_;
+        if (e.recover_from_state_lo.size() == 0 || !e.gauges.empty() || e.has_cont_time_ramp)
+            return {nullptr, nullptr};
+        return {&e.recover_from_state_lo, &e.recover_const_lo};
     }
     [[nodiscard]] Vector energy_scale() const {
         ensure_current_resolved_();
