@@ -389,10 +389,17 @@ NOTEBOOKS = {
     "projects/inverters/m3c_3phase/07_m3c_motor_ramp.ipynb": [
         # 3.0.0 (restart rule): 11.02 kV @ 0.635 s -> 9.50 kV @ 0.693 s. trbdf2 (controller every
         # T_s) reads 9.38 (rtol 1e-6) and 9.43 kV (1e-8) at 0.693 s; 3.0 at dt, dt/4, dt/16: 9.50 /
-        # 9.96 / 9.51; the 2.x defaults 11.02 / 10.71 / 9.80. Width unchanged.
-        (F + r" kV @ t = ", near(9.45, 0.3)),
+        # 9.96 / 9.51; the 2.x defaults 11.02 / 10.71 / 9.80.
+        # 2026-12-30: both readings are decided at round-off (the capacitor sort, as in notebook
+        # 08). Linux CI at 676340c1a printed cap mean 23974 against the old 24000 +-24. On one
+        # macOS build, 16 runs with R_load scaled by 1 +- k*1e-12 (k = 0..17) gave cap mean
+        # 23992.0 x10, 24022.7 x4, 23956.9, 23971.2 and peak spread 9.50 kV x12 / 9.03 kV x4;
+        # dt/2 and dt/4 read 23994.6 and 23990.9 V. Bands: the midpoint of the observed extremes
+        # +- (half the range + a quarter of it): spread 9.27 +- 0.35, cap mean 23990 +- 50 (0.21 %
+        # of the 24 kV target, which stays inside). The spread band still excludes the 2.x 11.02.
+        (F + r" kV @ t = ", near(9.27, 0.35)),
         (r"f_out nesse instante: " + F, below(5.0)),
-        (r"cap mean = " + F + " V", near(24000, 24)),
+        (r"cap mean = " + F + " V", near(23990, 50)),
     ],
     # 24002 -> 23954 V: the plant gained L_load and the DBPC its
     # reference timing (precharge release 1.349 -> 1.372 s).
