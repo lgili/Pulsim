@@ -260,10 +260,11 @@ def test_window_bound_inside_a_row_reads_the_flow(kw, win):
     assert float(r.integral("v(n)", a, c)) == pytest.approx(mean(v) * (c - a), rel=1e-6, abs=1e-15)
     # min / max have no exact-flow form: the window reads the rows, never the flow's
     # moments (a constant 5 V source read 4.196 V, sqrt of a half-filled mean square)
-    assert r.minmax("v(vin)", a, c) == (10.0, 10.0)
+    assert r.minmax("v(vin)", a, c) == pytest.approx((10.0, 10.0), rel=1e-9)
     lo, hi = r.minmax("v(n)")
     wlo, whi = r.minmax("v(n)", a, c)
-    assert lo <= wlo <= whi <= hi
+    tol = 1e-9 * (hi - lo)   # an edge value interpolated between two rows, to round-off
+    assert lo - tol <= wlo <= whi <= hi + tol
 
 
 def test_many_rows_keep_the_standard_products(monkeypatch):
