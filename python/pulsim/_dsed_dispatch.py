@@ -846,6 +846,8 @@ def exact_window(res, probe: str, field: str, a: float, b: float):
     builder = getattr(res, "_builder", None)
     if getattr(res, "_interval_sq_fn", None) is None or builder is None or not (b > a):
         return None
+    if field not in ("integral", "avg", "rms"):
+        return None   # min / max: the flow's moments are not an extremum (read 4.196 V for 5 V)
     atoms = list(_pulsim._probe_atoms(probe))
     if len(atoms) != 1 or atoms[0] != probe.replace(" ", "") or "," in atoms[0]:
         return None   # shortcut: a two-node v(a,b) keeps the record pass (read 58.9 for 0.51 here)
