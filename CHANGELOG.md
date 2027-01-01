@@ -6,6 +6,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed: exact-engine recorders read a window's min / max at the step ends (also in 3.1.0)
+
+- `engine="exact"` with in-loop `Recorder` windows / periods: a window's min / max is now the
+  extremum of the engine's solution inside each step for any mode (general exponential sums,
+  degree-2 probes such as `i*i`, and ill-conditioned modes through the propagator), with or
+  without the output rule. A half-bridge LLC's `i(Lr)` window read max 0.914 A / min -5.596 A;
+  it now reads 5.88521 / -6.01411 A (trbdf2 at rtol 1e-9: 5.88521 / -6.01412). A piece with no
+  such extremum sends the recorders to the stored pass, named in `res.recorder_feed['why']`.
+- The stored-arrays recorder pass on the exact engine (e.g. `t_start > 0`) reads integral / avg /
+  rms from `res.avg`'s interval means, not the trapezoid of the rows: with `output_rtol=0` the
+  LLC's window avg read 0.0819 for `res.avg`'s 0.23254. Its warning text changed accordingly.
+
 ### Fixed: trbdf2 chatter and kV-to-1e14 V rows on an LLC with a floating diode bridge
 
 - Full-bridge LLC whose rectifier floats on 1 MOhm (battery `llc_fb`): since 3.1.0 the default run

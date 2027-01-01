@@ -336,18 +336,36 @@ public:
     /// Each candidate is the full modal sum at it. out = {min, s_min, max, s_max} (NaN
     /// where no interior point), relative to s0. False: no closed form (the caller keeps
     /// the step ends and counts it).
+    ///
+    /// Any other sum, and a degree-2 probe (y = ζᵀBζ: terms ζ_iζ_jB_ij e^{(μ_i+μ_j)s}),
+    /// takes grid_extrema_() (an LLC's i(Lr) read 0.914 A at the step ends for a 5.885 A peak).
     bool extremum(std::size_t g, Real s0, Real L, Real* out) {
         constexpr Real nan = std::numeric_limits<Real>::quiet_NaN();
         out[0] = out[1] = out[2] = out[3] = nan;
-        if (deg_[g] < 0 || deg_[g] > 1 || !modal_ok_(1) || !(L > 0)) return false;
-        const Eigen::VectorXcd a = r_[g].cwiseProduct(z_.cwiseProduct((e_.mu * s0).array().exp().matrix()));
+        if (deg_[g] < 1 || deg_[g] > 2 || !(L > 0)) return false;
+        if (!modal_ok_(deg_[g])) return stepped_extremum_(g, s0, L, out);
+        const Eigen::VectorXcd zs = z_.cwiseProduct((e_.mu * s0).array().exp().matrix());
+        Eigen::VectorXcd a, mu;
+        if (deg_[g] == 1) {
+            a = r_[g].cwiseProduct(zs);
+            mu = e_.mu;
+        } else {
+            const Index n1 = zs.size();
+            a.resize(n1 * n1);
+            mu.resize(n1 * n1);
+            for (Index i = 0; i < n1; ++i)
+                for (Index j = 0; j < n1; ++j) {
+                    a[i * n1 + j] = zs[i] * B_[g](i, j) * zs[j];
+                    mu[i * n1 + j] = e_.mu[i] + e_.mu[j];
+                }
+        }
         const Real tot = a.cwiseAbs().sum();
         std::vector<Index> live;
         for (Index i = 0; i < a.size(); ++i)
-            if (e_.mu[i] != seg::Cplx{0} && std::abs(a[i]) > 64 * std::numeric_limits<Real>::epsilon() * tot)
+            if (mu[i] != seg::Cplx{0} && std::abs(a[i]) > 64 * std::numeric_limits<Real>::epsilon() * tot)
                 live.push_back(i);
         const auto y_at = [&](Real s) {
-            return a.cwiseProduct((e_.mu * s).array().exp().matrix()).sum().real();
+            return a.cwiseProduct((mu * s).array().exp().matrix()).sum().real();
         };
         const auto take = [&](Real s) {
             if (!(s > 0 && s < L)) return;
@@ -355,18 +373,18 @@ public:
             if (!(y >= out[0])) { out[0] = y; out[1] = s; }
             if (!(y <= out[2])) { out[2] = y; out[3] = s; }
         };
-        const auto real_mode = [&](Index i) { return e_.mu[i].imag() == 0; };
+        const auto real_mode = [&](Index i) { return mu[i].imag() == 0; };
         if (live.size() <= 1 && (live.empty() || real_mode(live[0]))) return true;
         if (live.size() == 2 && real_mode(live[0]) && real_mode(live[1])) {
-            const Real m1 = e_.mu[live[0]].real(), m2 = e_.mu[live[1]].real();
+            const Real m1 = mu[live[0]].real(), m2 = mu[live[1]].real();
             const Real r = -(a[live[1]].real() * m2) / (a[live[0]].real() * m1);
             if (r > 0 && m1 != m2) take(std::log(r) / (m1 - m2));
             return true;
         }
-        if (live.size() == 2 && e_.mu[live[0]] == std::conj(e_.mu[live[1]])) {
-            const Index i = e_.mu[live[0]].imag() > 0 ? live[0] : live[1];
-            const Real w = e_.mu[i].imag();
-            const Real phi = std::arg(a[i] * e_.mu[i]);
+        if (live.size() == 2 && mu[live[0]] == std::conj(mu[live[1]])) {
+            const Index i = mu[live[0]].imag() > 0 ? live[0] : live[1];
+            const Real w = mu[i].imag();
+            const Real phi = std::arg(a[i] * mu[i]);
             constexpr Real pi = std::numbers::pi_v<Real>;
             // the first k with s_k > 0, and the last with s_k < L
             const Real k0 = std::floor((phi - pi / 2) / pi) + 1;
@@ -375,7 +393,28 @@ public:
                 if (k >= k0 && k <= k1) take((pi / 2 - phi + k * pi) / w);
             return true;
         }
-        return false;
+        // any other sum: y on a marching grid of π/4 over the fastest term still above the
+        // 64u bar there (a decaying term drops out once |a| e^{Re μ s} is below it); each
+        // discrete extremum refined on y itself (grid_extrema_)
+        constexpr Real pi = std::numbers::pi_v<Real>;
+        const Real bar = 64 * std::numeric_limits<Real>::epsilon() * tot;
+        std::vector<Real> life(live.size());   // s past which term k is below the bar
+        for (std::size_t k = 0; k < live.size(); ++k) {
+            const Real re = mu[live[k]].real();
+            life[k] = re < 0 ? std::log(std::abs(a[live[k]]) / bar) / -re
+                             : std::numeric_limits<Real>::infinity();
+        }
+        std::vector<Real> gs{0}, gy{y_at(0)};
+        while (gs.back() < L) {
+            if (static_cast<int>(gs.size()) > kExtremumGrid) return false;   // counted: never silent
+            Real rate = 0;
+            for (std::size_t k = 0; k < live.size(); ++k)
+                if (gs.back() < life[k]) rate = std::max(rate, std::abs(mu[live[k]]));
+            gs.push_back(rate > 0 ? std::min(L, gs.back() + pi / (4 * rate)) : L);
+            gy.push_back(y_at(gs.back()));
+        }
+        grid_extrema_(gs, gy, y_at, out);
+        return true;
     }
 
     [[nodiscard]] const detail::PeriodMode& mode() const noexcept { return e_; }
@@ -439,6 +478,8 @@ public:
     /// The largest n + 1 whose degree-2 ∫y² takes the Kronecker matrix form
     /// (a Gramian of dimension (n + 1)²).
     static constexpr Index kKronMax = 8;   // 64²: rebuilt per new step length
+    /// extremum()'s grid cells per piece past which it gives no extremum (the caller counts it).
+    static constexpr int kExtremumGrid = 4096;
     /// out[1] when the square has no closed form here (the recorder takes
     /// its line for ∫y² only), and the reason integrate() then gives.
     static constexpr const char* kNoFourth =
@@ -500,6 +541,104 @@ private:
         detail::phi1_pair_kernel(sig, k.L, k.P4);
         k.P4a = k.P4.cwiseAbs();
         k.have4 = true;
+    }
+
+    /// The interior extremes of y over (0, L) from its values y[k] at the grid s[k] (cells no
+    /// wider than π/4 of the fastest live term): each discrete extremum (at an end, once the
+    /// midpoint of its cell passes it) is refined by parabolic / golden steps on y(s) = y_fn(s)
+    /// to 1e-7 of its cell, into out = {min, s_min, max, s_max}. Values only: y' cancels on an
+    /// ill-conditioned or stiff mode (it put an LLC's trough 48 ns off, 0.009 A).
+    template <class F>
+    static void grid_extrema_(const std::vector<Real>& gs, const std::vector<Real>& gy, F&& y_fn,
+                              Real* out) {
+        const std::size_t n = gs.size() - 1;
+        const Real L = gs[n];
+        for (const Real sg : {Real{1}, Real{-1}}) {   // sg·y minimised: the min, then the max
+            for (std::size_t k = 0; k <= n; ++k) {
+                const Real f = sg * gy[k];
+                if (!((k == 0 || f <= sg * gy[k - 1]) && (k == n || f <= sg * gy[k + 1]))) continue;
+                const std::size_t ka = k == 0 ? 0 : k - 1, kc = k == n ? n : k + 1;
+                Real a = gs[ka], c = gs[kc], b = gs[k], fb = f;
+                Real fa = sg * gy[ka], fc = sg * gy[kc];
+                if (k == 0 || k == n) {
+                    const Real m = 0.5 * (a + c), fm = sg * y_fn(m);
+                    if (!(fm < fb)) continue;   // the end itself: the caller's value
+                    b = m;
+                    fb = fm;
+                }
+                const Real tol = 1e-7 * (c - a);
+                for (int it = 0; it < 100 && c - a > tol; ++it) {
+                    // the parabola's vertex through (a, b, c), else the golden point of the wider side
+                    const Real r = (b - a) * (fb - fc), q = (b - c) * (fb - fa);
+                    Real u = b - ((b - a) * r - (b - c) * q) / (2 * (r - q));
+                    const Real tiny = 1e-3 * (c - a);
+                    if (!(u > a + tiny && u < c - tiny) || std::abs(u - b) < tiny) {
+                        u = (b - a > c - b) ? b - Real{0.381966} * (b - a) : b + Real{0.381966} * (c - b);
+                    }
+                    const Real fu = sg * y_fn(u);
+                    if (fu < fb) {
+                        (u < b ? c : a) = b;
+                        (u < b ? fc : fa) = fb;
+                        b = u;
+                        fb = fu;
+                    } else {
+                        (u < b ? a : c) = u;
+                        (u < b ? fa : fc) = fu;
+                    }
+                }
+                const Real y = sg * fb;
+                if (b > 0 && b < L) {
+                    if (!(y >= out[0])) { out[0] = y; out[1] = b; }
+                    if (!(y <= out[2])) { out[2] = y; out[3] = b; }
+                }
+            }
+        }
+    }
+
+    /// extremum() where the modal sum is too ill-conditioned (an LLC's mode, kappa 6e7): the
+    /// propagator's own Phi(h) (gram_doubling) marches x̃ over cells of π/4 of the fastest
+    /// eigenvalue (a real one only while e^{Re μ L} is above e^-50); each discrete extremum of
+    /// y = l̃·x̃ (degree 2: x̃ᵀQ̃x̃) is refined by parabolic / golden steps on y, each point
+    /// propagated by Phi. Values only: y' = l̃·As·x̃ cancels on the stiff rows (it put an
+    /// LLC's trough 48 ns off, 0.009 A). shortcut: a real mode faster than 50/L is skipped (its
+    /// transient ends within the piece's first 2 %); upgrade if a recorder needs that spike.
+    bool stepped_extremum_(std::size_t g, Real s0, Real L, Real* out) {
+        const Index n1 = e_.n + 1;
+        if (e_.mu.size() != n1) return false;
+        constexpr Real pi = std::numbers::pi_v<Real>;
+        Real rate = 0;
+        for (Index i = 0; i < n1; ++i) {
+            rate = std::max(rate, std::abs(e_.mu[i].imag()));
+            if (std::abs(e_.mu[i].real()) * L < 50) rate = std::max(rate, std::abs(e_.mu[i].real()));
+        }
+        const Real cells = std::max(Real{2}, std::ceil(rate * L / (pi / 4)));
+        if (!(cells <= kExtremumGrid)) return false;
+        std::vector<DenseMatrix> none;
+        DenseMatrix P, I0;
+        const auto phi = [&](Real s, const Vector& v) {
+            seg::gram_doubling(e_.As, s, {}, P, I0, none);
+            return Vector(P * v);
+        };
+        const bool d1 = deg_[g] == 1;
+        const auto y_of = [&](const Vector& v) { return d1 ? lt_[g].dot(v) : v.dot(Qt_[g] * v); };
+        const Real h = L / cells;
+        const auto n = static_cast<Index>(cells);
+        std::vector<Vector> xs(static_cast<std::size_t>(n) + 1);
+        std::vector<Real> ys(xs.size());
+        xs[0] = s0 != Real{0} ? phi(s0, xt0_) : xt0_;
+        seg::gram_doubling(e_.As, h, {}, P, I0, none);
+        const DenseMatrix Ph = P;
+        for (Index k = 0; k <= n; ++k) {
+            if (k > 0) xs[k] = Ph * xs[k - 1];
+            ys[k] = y_of(xs[k]);
+        }
+        std::vector<Real> gs(xs.size());
+        for (Index k = 0; k <= n; ++k) gs[static_cast<std::size_t>(k)] = k == n ? L : k * h;
+        grid_extrema_(gs, ys, [&](Real s) {
+            const auto k = static_cast<std::size_t>(std::min<Real>(std::floor(s / h), Real(n - 1)));
+            return y_of(phi(s - gs[k], xs[k]));
+        }, out);
+        return true;
     }
 
     [[nodiscard]] bool modal_ok_(int p) const noexcept {
@@ -786,10 +925,10 @@ public:
         }
     }
 
-    /// The interior extremes of a closed piece (SegmentMode::extremum), only when
-    /// enabled (the output rule's runs: its steps are long; off, nothing moves).
+    /// The interior extremes of a closed piece (SegmentMode::extremum): every run (an
+    /// exact step can span a resonant swing with or without the output rule).
     bool extrema(Size rec, Size p, Real lo, Real hi, Real* out) noexcept override {
-        if (!extrema_on_ || sm_ == nullptr) return false;
+        if (sm_ == nullptr) return false;
         const std::size_t g = base_.at(rec) + p;
         bool ok = false;
         try {
@@ -806,7 +945,6 @@ public:
         if (!std::isnan(out[3])) out[3] += lo;
         return true;
     }
-    void set_extrema(bool on) noexcept { extrema_on_ = on; }
     /// Pieces whose interior extremes are the closed form's / only the step ends'.
     [[nodiscard]] Size n_extrema_closed() const noexcept { return n_ext_closed_; }
     [[nodiscard]] Size n_extrema_ends() const noexcept { return n_ext_ends_; }
@@ -854,7 +992,6 @@ private:
     std::vector<std::array<Real, 4>> full_;
     std::vector<const char*> pwhy_;
     Size n_closed_ = 0, n_line_ = 0, n_ext_closed_ = 0, n_ext_ends_ = 0;
-    bool extrema_on_ = false;
     std::string why_;
 
     std::size_t add_(PeriodObservable o) {

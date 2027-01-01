@@ -1524,6 +1524,13 @@ def simulate_with_recorders(simulate: Callable[..., Any], kw: dict,
                         "could not be placed in the record")
         feed = None
     exact = isinstance(plan.sim, ExactFeedSlot)
+    n_ends = (plan.closed_form or {}).get("n_extrema_ends", 0) if exact else 0
+    if feed is not None and n_ends and any(r.windows or r.period for r in recs):
+        # a window's min / max inside a step with no closed form: never the step ends
+        # (an LLC's i(Lr) read 0.914 A for a 5.885 A peak); the stored pass, or the refusal
+        plan.why_not = (f"{int(n_ends)} window piece(s) of the exact engine had no closed-form "
+                        "extremum inside the step")
+        feed = None
     if feed is not None and feed.n_steps > plan.n_steps0:   # fed by THIS run
         snap = getattr(res, "final_snapshot", None)
         if snap is not None:
@@ -1597,20 +1604,57 @@ def simulate_with_recorders(simulate: Callable[..., Any], kw: dict,
     res.recorder_feed = {"mode": "stored-arrays", "why": why}
     stats = [r.name for r in recs if r.windows or r.period]
     if getattr(res, "engine_used", None) == "dsed" and stats:
-        # the exact engine's statistics are closed forms in the loop; here they
-        # are the trapezoid of its stored samples: never silently
+        # the exact engine's statistics are closed forms in the loop; here integral /
+        # avg / rms are res.avg's (interval means) where stored, min / max the stored
+        # samples': never silently
         import warnings
+        left = _exact_stored_means(res, recs)
+        what = ("the trapezoid of the stored samples, O(h^2)" if left is None else
+                "res.avg's interval means, their min / max the stored samples'" + (
+                    f" ({left} keep the means' quadratic on a row interval a window cuts)"
+                    if left else ""))
         warnings.warn(
             f"simulate(engine='exact', recorders={stats!r}): the recorders were not "
             f"fed in the loop ({why}), so their window and period statistics are "
-            "the trapezoid of the stored samples, O(h^2) "
-            "(res.recorder_feed['mode'] == 'stored-arrays'). Pass dt for a finer line.",
+            f"{what} (res.recorder_feed['mode'] == 'stored-arrays'). Pass dt for a finer line.",
             RuntimeWarning, stacklevel=3)
     if plan.resume is not None:
         res.recorder_feed["resume"] = (
             f"started at the resume instant t = {float(plan.resume.t)!r}: the "
             "snapshot carries no recorder state")
     return res
+
+
+def _exact_stored_means(res, recs) -> "list[str] | None":
+    """engine='dsed', the stored-arrays pass: window / period integral, avg and rms from
+    what ``res.avg`` reads (the interval means, record_result(flips=True); a bound inside a
+    row interval from the exact flow, exact_window), not the trapezoid of the rows
+    (output_rtol=0: 0.014202 for res.avg's 0.142679 on an LLC). Returns the
+    'recorder:probe' whose cut windows kept the means' quadratic; None: no means stored."""
+    if getattr(res, "interval_means", None) is None:
+        return None
+    from ._dsed_dispatch import exact_window
+    stats = [r for r in recs if r.windows or r.period]
+    m = record_result(res, stats, stream=False, flips=True) if stats else {}
+    t = np.asarray(res.times, dtype=float)
+    left = []
+    for r in stats:
+        for kind in ("windows", "periods"):
+            for pr in r.probes:
+                g, y = getattr(res.recorded[r.name], kind)[pr], getattr(m[r.name], kind)[pr]
+                for f in ("integral", "avg", "rms"):
+                    g[f] = np.array(y[f], dtype=float)
+                for k, (a, b) in enumerate(zip(np.ravel(g["t0"]), np.ravel(g["t1"]))):
+                    if not (np.isfinite(g["avg"].flat[k]) and b > a) or (
+                            np.isin(a, t) and np.isin(b, t)):
+                        continue   # an open window, or both bounds on rows: the means are exact
+                    for f in ("integral", "avg", "rms"):
+                        v = exact_window(res, pr, f, float(a), float(b))
+                        if v is None:
+                            left.append(f"{r.name}:{pr}")
+                        else:
+                            g[f].flat[k] = v
+    return sorted(set(left))
 
 
 def _loop_interval_means(res, recs) -> None:

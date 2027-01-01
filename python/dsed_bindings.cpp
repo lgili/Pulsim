@@ -2705,8 +2705,6 @@ void init_module(py::module_& m) {
                     feed_ad->attach(loss_hooks);
                     sim.set_hooks(&loss_hooks);
                     seg_src.emplace(adapter, f);
-                    // F-Y-3: the rule's long steps; without dt (trust_no_edge) the 10 us ceiling's
-                    seg_src->set_extrema(output_rtol > Real{0} || trust_no_edge);
                     f.set_segment_source(&*seg_src);
                     seg_guard.f = &f;
                     feed_ad->set_segment(&*seg_src);
@@ -2823,10 +2821,8 @@ void init_module(py::module_& m) {
                 cf["n_closed"] = seg_src->n_closed();
                 cf["n_line"] = seg_src->n_line();
                 cf["why"] = seg_src->why();
-                if (output_rtol > Real{0}) {   // rule off: the PR head's keys only
-                    cf["n_extrema_closed"] = seg_src->n_extrema_closed();
-                    cf["n_extrema_ends"] = seg_src->n_extrema_ends();
-                }
+                cf["n_extrema_closed"] = seg_src->n_extrema_closed();
+                cf["n_extrema_ends"] = seg_src->n_extrema_ends();
                 d["recorder_closed_form"] = cf;
             }
             if (!tick_cbs.empty()) d["control_tick_counts"] = sim.tick_counts();
@@ -3069,7 +3065,6 @@ void init_module(py::module_& m) {
                 feed_ad->attach(hooks);
                 sim.set_hooks(&hooks);
                 seg_src.emplace(adapter, f);
-                seg_src->set_extrema(trust_no_edge);   // without dt: the 10 us ceiling's long steps
                 f.set_segment_source(&*seg_src);
                 seg_guard.f = &f;
                 feed_ad->set_segment(&*seg_src);
@@ -3084,6 +3079,8 @@ void init_module(py::module_& m) {
                 cf["n_closed"] = seg_src->n_closed();
                 cf["n_line"] = seg_src->n_line();
                 cf["why"] = seg_src->why();
+                cf["n_extrema_closed"] = seg_src->n_extrema_closed();
+                cf["n_extrema_ends"] = seg_src->n_extrema_ends();
                 d["recorder_closed_form"] = cf;
             }
             {   // the end instant as a snapshot (field 14 kind Exact, AutoResumeState)

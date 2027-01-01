@@ -218,6 +218,6 @@ def test_every_route_is_closed_form_or_a_counted_warned_fallback(route, monkeypa
     if expect == "closed":
         assert feed["mode"] == "in-loop" and feed["closed_form"]["n_line"] == 0, feed
         assert feed["closed_form"]["n_closed"] > 0 and not w1, (feed, w1)
-    else:   # the trapezoid of the stored samples: counted and warned, never silent
+    else:   # the stored pass (res.avg's means where stored): counted and warned, never silent
         assert feed["mode"] == "stored-arrays" and feed["why"], feed
-        assert len(w1) == 1 and "trapezoid" in str(w1[0].message), w1
+        assert len(w1) == 1 and "stored samples" in str(w1[0].message), w1
