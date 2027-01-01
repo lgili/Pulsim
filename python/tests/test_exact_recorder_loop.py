@@ -164,9 +164,20 @@ def test_in_loop_recorders_match_the_stored_pass_on_the_same_run(name):
     for pr in loop.probes:
         _same(loop.event_left[pr], stored.event_left[pr])
         _same(loop.event_right[pr], stored.event_right[pr])
-        for f in ("min", "max"):
-            _same(loop.windows[pr][f], stored.windows[pr][f], mm)
-            _same(loop.periods[pr][f], stored.periods[pr][f], mm)
+        # min / max: the trajectory's extremum inside each step (the samples bound it; a
+        # step end read buck_ccm's period max 97.7186 for 97.9431), so the fine run's
+        # in-loop value, and never inside the stored samples' range
+        for kind in ("windows", "periods"):
+            lw, sw, ow = (getattr(o, kind)[pr] for o in (loop, stored, other))
+            if closed:
+                _same(lw["min"], ow["min"], mm)
+                _same(lw["max"], ow["max"], mm)
+            else:
+                _same(lw["min"], sw["min"], mm)
+                _same(lw["max"], sw["max"], mm)
+            sc = mm * max(1.0, float(np.nanmax(np.abs(sw["max"]))))
+            assert np.all(np.asarray(lw["max"]) >= np.asarray(sw["max"]) - sc)
+            assert np.all(np.asarray(lw["min"]) <= np.asarray(sw["min"]) + sc)
         for f in ("integral", "avg", "rms"):
             _same(loop.windows[pr][f], other.windows[pr][f], ia)
             _same(loop.periods[pr][f], other.periods[pr][f], ia)

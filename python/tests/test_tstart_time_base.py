@@ -432,9 +432,11 @@ def test_exact_engine_other_integrators_fresh_t_start_matches_the_tail(integrato
     scale = float(np.abs(np.asarray(full.states)).max())
     tol = 1e-10 if integrator == "auto" else 1e-6   # bdf2: a fixed grid from each start
     assert np.abs(np.asarray(got.states[-1]) - np.asarray(full.states[-1])).max() <= tol * scale
+    # 'auto': the fresh run's stored pass reads res.avg's interval means, the closed form the
+    # uninterrupted run integrates in the loop (the trapezoid read 29.959537 for 29.959569)
+    ref = full.recorded["r"] if integrator == "auto" else _like_with_like(full, got, probes)
     for pr in probes:
-        np.testing.assert_allclose(got.recorded["r"].windows[pr]["avg"],
-                                   _like_with_like(full, got, probes).windows[pr]["avg"],
+        np.testing.assert_allclose(got.recorded["r"].windows[pr]["avg"], ref.windows[pr]["avg"],
                                    rtol=tol, atol=tol * scale)
 
 
