@@ -725,6 +725,15 @@ those readings left them out (the 19.45 V and 27.99 V below). Since [Unreleased]
 window / period `integral` and `avg` of `v()` take them too (in-loop and stored pass, every engine;
 an LLC's switch node read 50.5999 V for `res.avg`'s 50.1293 V). `Signal.avg`, a recorder's rms /
 min / max and a probe nonlinear in the voltage (`v(sw)*i(L)`) still read the regular part only.
+On plain `trbdf2` (not `esdirk43`) the in-loop window of such a node starts each gate edge's
+first step from the edge's settled right limit, while the engine's own flux and `res.avg` follow
+the pre-edge row: on a flyback with no clamp (80 kHz, window 50..150 us) the in-loop `v(d)`
+reads 25.440 V for `res.avg`'s 24.002 V and the primary's flux balance 24.000 V (rtol 1e-9:
+24.573 V); an LLC's switch node 50.043 V for 50.130 V (measured 2027-01-01). On a buck without a
+spike the right limit is the better one (21.722739 V, flux 21.722727, `res.avg` 21.722431), so
+no rule is switched yet. Read such a node with `res.avg` or `integrator='esdirk43'` (24.000001 V).
+On `engine='exact'` the rms of a sum of readings (`v(a,r)`) over a window whose bound falls inside
+a stored interval interpolates that interval's piece (the sum's `avg` / `integral` are exact).
 Compare the integral readings, not the peaks (measured 2026-12-12, the `dsed` / `pwl` avg
 v(sw) re-measured 2026-12-16; oracles: avg v(sw) = vin − Δλ₁/T, switch loss from the energy
 balance):

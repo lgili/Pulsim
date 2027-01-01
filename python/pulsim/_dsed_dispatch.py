@@ -850,7 +850,18 @@ def exact_window(res, probe: str, field: str, a: float, b: float):
         return None   # min / max: the flow's moments are not an extremum (read 4.196 V for 5 V)
     atoms = list(_pulsim._probe_atoms(probe))
     if len(atoms) != 1 or atoms[0] != probe.replace(" ", "") or "," in atoms[0]:
-        return None   # shortcut: a two-node v(a,b) keeps the record pass (read 58.9 for 0.51 here)
+        # a sum of readings (v(a,r) = v(a) - v(r)): the sum of its terms' windows, so res.avg
+        # stays linear in its probes (the rows' cut pieces read v(a,r) 4.669 for 5.240 on an
+        # LLC at output_rtol=0); rms is not linear: it keeps the record pass.
+        # shortcut: rms of a sum keeps the rows' cut pieces; exact needs the combined form
+        lt = None if field == "rms" else _rec.linear_terms(probe)
+        if lt is None:
+            return None
+        parts = [exact_window(res, q, "integral", a, b) for q in lt[1]]
+        if any(x is None for x in parts):
+            return None
+        s = lt[0] * (b - a) + sum(c * x for c, x in zip(lt[1].values(), parts))
+        return s if field == "integral" else s / (b - a)
     atom = atoms[0]
     t = _np.asarray(res.times, dtype=float)
     if not (t[0] <= a and b <= t[-1]):

@@ -2122,6 +2122,40 @@ def _impulse_term(res, probe: str, a: float, b: float, charges: bool = True) -> 
     return add
 
 
+def linear_terms(probe: str):
+    """(constant, {single-node or device atom: coefficient}) when ``probe`` is affine in
+    its readings with constant coefficients, ``v(a,b)`` split into ``v(a) - v(b)`` (a
+    ground node left out); None otherwise."""
+    from . import _pulsim
+    atoms = list(_pulsim._probe_atoms(probe))
+    e = probe.replace(" ", "")
+    for a in sorted(atoms, key=len, reverse=True):
+        e = e.replace(a, "A")
+    # arithmetic only: min(v(sw),20) is linear at the integer test points (read 21.84 for 10.06)
+    if not re.fullmatch(r"[A0-9.eE+\-*/()]*", e):
+        return None
+    n = len(atoms)
+    g = np.random.default_rng(20270101)
+    pts = np.vstack([np.zeros(n), np.eye(n),
+                     g.integers(1, 10, size=(4, n)) * g.choice([-1, 1], size=(4, n))]).astype(float)
+    e = np.asarray(_pulsim._record_pass([probe], "every", 1, [], 0.0, 0.0, atoms,
+                                        np.arange(float(len(pts))), np.ascontiguousarray(pts), [],
+                                        np.zeros((0, n)), [], None)["values"], dtype=float)[:, 0]
+    c0, cs = float(e[0]), e[1:n + 1] - e[0]
+    if not (np.all(np.isfinite(e))
+            and np.all(np.abs(c0 + pts[n + 1:] @ cs - e[n + 1:]) <= 1e-9 * max(1.0, float(np.max(np.abs(e)))))):
+        return None
+    terms: dict = {}
+    for at, c in zip(atoms, cs):
+        mv = _VOLTAGE_PROBE.match(at)
+        for node, sgn in ((mv.group(1), 1.0), (mv.group(2), -1.0)) if mv else ((None, 1.0),):
+            if node in ("0", "gnd") or (mv and node is None):
+                continue
+            q = f"v({node})" if mv else at
+            terms[q] = terms.get(q, 0.0) + sgn * float(c)
+    return c0, {q: c for q, c in terms.items() if c}
+
+
 def refuse_decimated(res, what: str) -> None:
     """A stored-row integral of a decimated pwl run aliases with the switching (a
     1 us buck at store_every=10 read v(sw) -0.020 V for 11.977 V): refused by name.

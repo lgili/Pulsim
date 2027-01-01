@@ -1298,8 +1298,10 @@ py::object interval_means_compute(AdapterT& adapter, const IntervalMeanInputs<Ma
         }
         Real h = h_row, tb = tb_row;
         if (cutting) {
-            h = quad->cut[ci].second;
-            if (!(h > Real{0}) || !(h <= h_row)) continue;
+            // a length from the caller's absolute times (t_start > 0) can exceed h_row by
+            // round-off: the whole row then read None and res.avg fell to the rows' line
+            h = std::min(quad->cut[ci].second, h_row);
+            if (!(h > Real{0}) || !(quad->cut[ci].second <= h_row * (Real{1} + Real{1e-12}))) continue;
             tb = ta + h;
             adapter.exact_advance_state_into(ta, x0, h, xe);
         }

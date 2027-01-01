@@ -6,6 +6,21 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed: `res.avg` of a sum of readings, and a switch's windowed loss energy, on the exact engine
+
+- `res.avg` / `res.integral` of `v(a,r)`, `v(a)-v(r)` or any affine sum of readings on
+  `engine='exact'` now equal the sum of their terms: a window bound inside a stored interval
+  took the exact flow for one reading but the rows' interpolated piece for a sum. On a
+  half-bridge LLC at `output_rtol=0` `v(a,r)` over (72, 95) us read 4.668968 V for the parts'
+  5.239763 V (pwl at dt 1 ns: 5.239763; default rule 5.239735). rms of a sum keeps the rows'
+  pieces (known limitation).
+- With `t_start > 0` the exact cut of a bound's interval was refused by round-off and the
+  reading fell to the rows' line: the LLC's `v(r)` at `output_rtol=0`, t_start 40 us, read
+  41.415563 V for pwl's 40.644319 V.
+- `device_loss_summary` over a window whose bound cuts a step holding a resolved turn-off
+  spike (a buck with no diode, `output_rtol=0`): the switch's `E_total` read -475.818 J over
+  (90, 270) us; it reads `res.integral('p(Q)')`'s 4.94481e-4 J.
+
 ### Fixed: recorder window averages of a node voltage left out an inductor cut's volt-seconds (also in 3.1.0)
 
 - `Recorder` windows / periods on every engine (in-loop and the stored pass): the `integral`

@@ -155,3 +155,76 @@ def test_twice_resumed_record_keeps_the_impulses(engine, extra, splits):
         gu, gr = getattr(u.recorded["r"], kind)["v(a)"], getattr(r.recorded["r"], kind)["v(a)"]
         for f in ("integral", "avg"):
             np.testing.assert_allclose(gr[f], gu[f], rtol=1e-9, atol=1e-15)
+
+
+# res.avg / res.integral of a sum of readings on the exact engine is the sum of its terms:
+# a window bound inside a stored interval took the exact cut for one reading but the rows'
+# interpolated piece for v(a,r) and v(a)-v(r): at output_rtol=0 (75 rows) v(a,r) read
+# 4.668968 and v(a)-v(r) 4.668963 where the parts on the same run read 5.239763 (default
+# rule: 5.239735). A late start (t_start 40 us) also lost the exact cut for ONE reading: the
+# cut length from absolute times exceeded the native interval by round-off, and v(r) read
+# 41.415563 for pwl's 40.644319 (dt 1 ns; v(a,r) 5.527079 for 6.298316). Referees: the parts
+# on the same run (band 1e-6; measured 2e-10), pwl at dt 1 ns (band 1e-5; measured 1e-7).
+@pytest.mark.parametrize("ts,rule,win,ref", [
+    (0.0, {}, (72e-6, 95e-6), (5.2397635, 44.8894911)),
+    (0.0, {"output_rtol": 0}, (72e-6, 95e-6), (5.2397635, 44.8894911)),
+    (40e-6, {"output_rtol": 0}, (72e-6, 95e-6), (6.2983164, 40.6443189)),
+    (40e-6, {}, (72e-6, 95e-6), (6.2983164, 40.6443189))])
+def test_llc_two_node_avg_is_the_sum_of_its_nodes(ts, rule, win, ref):
+    b, kw = _llc()
+    res = _sim(b, t_end=1e-4, t_start=ts, engine="exact", **kw, **rule,
+               recorders=[p.Recorder("r", ["v(a,r)", "2*v(a)-v(r)+1"], keep="none", windows=[win])])
+    parts = res.avg("v(a)", *win) - res.avg("v(r)", *win)
+    for q in ("v(a,r)", "v(a)-v(r)", "v(a, r)"):
+        assert res.avg(q, *win) == pytest.approx(parts, rel=1e-6)
+    assert res.integral("v(a,r)", *win) == pytest.approx(parts * (win[1] - win[0]), rel=1e-6)
+    assert res.avg("2*v(a)-v(r)+1", *win) == pytest.approx(
+        2 * res.avg("v(a)", *win) - res.avg("v(r)", *win) + 1, rel=1e-6)
+    assert float(res.recorded["r"].windows["v(a,r)"]["avg"][0]) == pytest.approx(parts, rel=1e-6)
+    assert parts == pytest.approx(ref[0], rel=1e-5)
+    assert res.avg("v(r)", *win) == pytest.approx(ref[1], rel=1e-5)
+
+
+def _cut_buck():   # a buck without its diode: Q cuts i(L) each period
+    b = p.CircuitBuilder()
+    b.add_voltage_source("Vin", "in", "gnd", 24.0)
+    b.add_switch("Q", "in", "sw", 1e3, 1e-9)
+    b.add_inductor("L", "sw", "out", 330e-6)
+    b.add_capacitor("C", "out", "gnd", 10e-6)
+    b.add_resistor("R", "out", "gnd", 6.0)
+    return b, dict(switch_fn=p.make_pwm_switch_fn(40e3, 0.37, 0, b.graph.num_switches, 1.3e-6))
+
+
+# the loss summary's conduction energy of a switch whose turn-off spike (the cut, resolved
+# inside a stored interval at output_rtol=0: no record) sits in a step a window bound cuts:
+# the whole step's line, subtracted pro rata, started at a 2e8 V spike and read E_total
+# -475.818 J over (90, 270) us and -121.16 J over (86, 96) us. Referee: res.integral('p(Q)')
+# on the same run (4.94481e-4 J, and the default rule's E_total + E_impulse_total); band 1e-6
+# (measured 3e-10). (86, 96) holds no spike: 5.46e-12 J, read 5.68e-12 (the charge term's
+# pro rata), band 1e-10 J absolute (the spike would read 6.8e-5 J pro rata).
+@pytest.mark.parametrize("win", [(90e-6, 270e-6), (86e-6, 96e-6), (85e-6, 96e-6)])
+def test_cut_step_loss_energy_is_the_window_part(win):
+    from pulsim.losses import device_loss_summary
+    b, kw = _cut_buck()
+    res = _sim(b, t_end=300e-6, engine="exact", output_rtol=0, **kw)
+    assert len(res.reinit_records) == 0
+    q = next(d for d in device_loss_summary(b, res, t_from=win[0], t_to=win[1],
+                                            switch_fn=kw["switch_fn"]) if d["name"] == "Q")
+    ref = res.integral("p(Q)", *win)
+    assert q["E_total"] == pytest.approx(ref, rel=1e-6, abs=1e-10)
+
+
+# min / max of a reading is not a sum of readings, though it is linear at small integers: the
+# first form of the split read res.avg('min(v(sw),20)') 21.84436 on a buck (review). Referee:
+# pwl at dt 2 ns 10.05797 (the rows' pass, as before the split); band 1e-5.
+def test_min_of_a_reading_is_not_split():
+    b = p.CircuitBuilder()
+    b.add_voltage_source("Vin", "in", "gnd", 48.0)
+    b.add_switch("Q", "in", "sw", 1e3, 1e-9)
+    b.add_diode("D", "gnd", "sw", 1e3, 1e-9)
+    b.add_inductor("L", "sw", "out", 47e-6)
+    b.add_capacitor("C", "out", "gnd", 22e-6)
+    b.add_resistor("R", "out", "gnd", 4.0)
+    kw = dict(switch_fn=p.make_pwm_switch_fn(50e3, 0.37, 0, b.graph.num_switches, 0.3e-6))
+    res = _sim(b, t_end=300e-6, engine="exact", **kw)
+    assert res.avg("min(v(sw),20)", 101.3e-6, 187.7e-6) == pytest.approx(10.05797, rel=1e-5)

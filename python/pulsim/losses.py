@@ -628,12 +628,16 @@ def _window_conductance(win: "_views.TimeWindow", v: np.ndarray,
         ia, ic = i_s[:-1][use], i[1:][use]
         im = gk * m   # i = g·v on a one-stamp step
         msq, isq = _quad_sq(a, c, m), _quad_sq(ia, ic, im)
+        l2, li2 = (a * a + a * c + c * c) / 3.0, (ia * ia + ia * ic + ic * ic) / 3.0
         if v_sq is not None:
             ok = np.isfinite(v_sq[1:][use])
             msq = np.where(ok, v_sq[1:][use], msq)
             isq = np.where(ok, gk * gk * msq, isq)
-        dE = float(np.dot(h * gk, msq - (a * a + a * c + c * c) / 3.0))
-        dI2 = float(np.dot(h, isq - (ia * ia + ia * ic + ic * ic) / 3.0))
+            # exact over a cut step's part in the window: less the line the rows hold there
+            l2 = np.where(ok, _line_part(win, use, a, c)[1], l2)
+            li2 = np.where(ok, _line_part(win, use, ia, ic)[1], li2)
+        dE = float(np.dot(h * gk, msq - l2))
+        dI2 = float(np.dot(h, isq - li2))
         dQ = float(np.dot(h, im - 0.5 * (ia + ic)))
     if win.whole:
         out = (win.times, i, i_s,
@@ -681,6 +685,22 @@ def _mean_overlap(win, use):
     return win.overlap()[1:][use]
 
 
+def _line_part(win, use, a, c):
+    """(mean, mean square) of each used step's line from ``a`` to ``c`` over its part inside
+    the window: what the windowed rows integrate there (the whole step's line, subtracted
+    pro rata, read -121 J on a cut step whose line started at a 2e8 V spike)."""
+    t = win.times_full
+    if win.whole:
+        u0, u1 = 0.0, 1.0
+    else:
+        t0, t1 = t[:-1][use], t[1:][use]
+        h = np.where(t1 > t0, t1 - t0, 1.0)
+        u0 = np.clip((win.a - t0) / h, 0.0, 1.0)
+        u1 = np.clip((win.b - t0) / h, 0.0, 1.0)
+    y0, y1 = a + (c - a) * u0, a + (c - a) * u1
+    return 0.5 * (y0 + y1), (y0 * y0 + y0 * y1 + y1 * y1) / 3.0
+
+
 def _window_offset_branch(win, v, g, vs, gs, off, off_s, i, i_s,
                           v_mean=None, at_end=None, v_sq=None, vo_sq=None):
     """:func:`_window_conductance` for ``i = g·(v − off)``; ``v_mean`` as
@@ -699,14 +719,19 @@ def _window_offset_branch(win, v, g, vs, gs, off, off_s, i, i_s,
         ia, ic = i_s[:-1][use], i[1:][use]
         im = gk * (v_mean[1:][use] - o)
         isq = _quad_sq(ia, ic, im)
+        ex = np.zeros(isq.shape, dtype=bool)
         if v_sq is not None:
             # v_sq: mean v² (an off step, o = 0); vo_sq: mean (v − V_f)² (an on step at the
             # device's V_f), each exact; any other offset keeps the quadratic
-            isq = np.where(np.isfinite(v_sq[1:][use]) & (o == 0.0), gk * gk * v_sq[1:][use], isq)
+            ex = np.isfinite(v_sq[1:][use]) & (o == 0.0)
+            isq = np.where(ex, gk * gk * v_sq[1:][use], isq)
         if vo_sq is not None and vo_sq[1] is not None:
             vo, ok = vo_sq[1][1:][use], o == vo_sq[0]
-            isq = np.where(np.isfinite(vo) & ok & (o != 0.0), gk * gk * vo, isq)
-        dI2 = isq - (ia * ia + ia * ic + ic * ic) / 3.0
+            ok = np.isfinite(vo) & ok & (o != 0.0)
+            isq = np.where(ok, gk * gk * vo, isq)
+            ex |= ok
+        # an exact part of a cut step: less the line the rows hold there (as above)
+        dI2 = isq - np.where(ex, _line_part(win, use, ia, ic)[1], (ia * ia + ia * ic + ic * ic) / 3.0)
         dQ = im - 0.5 * (ia + ic)
         dE = float(np.dot(h, o * dQ + dI2 / gk))
         dI2s, dQs = float(np.dot(h, dI2)), float(np.dot(h, dQ))
@@ -2759,10 +2784,35 @@ def device_loss_summary(
                          [(j, j) for j in range(len(keys))])
             if got is None:
                 return None
-            rows = _rows_of_intervals(np.asarray(times, dtype=float), got[0], got[1],
-                                      np.asarray(got[2], dtype=float))
+            tf = np.asarray(times, dtype=float)
+            rows = _rows_of_intervals(tf, got[0], got[1], np.asarray(got[2], dtype=float))
+            _window_part_sq(rows, tf, keys, got, lambda cut: _sq_fn(
+                [[(c, w) for c, w in ((a, 1.0), (b, -1.0)) if c >= 0]
+                 + ([(-1, -o)] if o else []) for a, b, o in keys],
+                [(j, j) for j in range(len(keys))], cut))
             _sq_cache.update({pq: rows[:, j] for j, pq in enumerate(keys)})
         return _sq_cache[key]
+
+    def _window_part_sq(rows, tf, keys, got, head) -> None:
+        """A step a window bound cuts holds, in ``rows``, the exact mean square over its part
+        inside the window (native cut, ``head``), not over the whole step: an inductor cut's
+        spike at a step's start sat outside [86 us, 96 us) and read -121 J for 5.5e-12 J."""
+        if win.whole or tf.size < 2:
+            return
+        ov, h = win.overlap(), np.diff(tf, prepend=tf[0])
+        for k in np.flatnonzero((ov > 0.0) & (ov < h * (1.0 - 1e-12))):
+            def part(x):   # ∫ over [t[k-1], t[k-1] + x], per key
+                if x <= 0.0:
+                    return 0.0
+                if x >= h[k] * (1.0 - 1e-12):
+                    return rows[k] * h[k]
+                g2 = head([(int(k), float(x))])
+                ok = g2 is not None and len(g2[0]) == 1 and np.isclose(
+                    g2[0][0], tf[k - 1], rtol=0.0, atol=1e-12 * abs(tf[k - 1]) + 1e-300)
+                return x * np.asarray(g2[2], dtype=float)[0] if ok else None
+            lo, hi = part(max(win.a, tf[k - 1]) - tf[k - 1]), part(min(win.b, tf[k]) - tf[k - 1])
+            # None: NaN, the step keeps the quadratic through its mean, pro rata
+            rows[k] = np.nan if lo is None or hi is None else (hi - lo) / ov[k]
 
     def _branch_v(st: np.ndarray, desc_nodes) -> np.ndarray:
         f, to = desc_nodes
