@@ -119,9 +119,12 @@ def test_resumed_record_keeps_the_impulses_before_the_split(engine, extra, t_spl
 
     def run(t_end, snap=None):
         b, kw = _cut()
+        # numpy floats, as np.linspace gives them: the carried text must read back
+        # (a resume raised ValueError from ast.literal_eval on "np.float64(1e-05)")
         return _sim(b, t_end=t_end, engine=engine, resume_from=snap, **kw, **extra,
-                    recorders=[p.Recorder("r", ["v(a)"], keep="none", windows=[(10e-6, 30e-6)],
-                                          period=10e-6)])
+                    recorders=[p.Recorder("r", ["v(a)"], keep="none",
+                                          windows=[(np.float64(10e-6), np.float64(30e-6))],
+                                          period=np.float64(10e-6))])
     u = run(40e-6)
     r = run(40e-6, pickle.loads(pickle.dumps(run(t_split).final_snapshot)))
     assert "continued" in r.recorder_feed["resume"]

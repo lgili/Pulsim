@@ -1689,7 +1689,7 @@ def _open_impulses(res, recs, t_split: float, resume=None) -> str:
             for kind, a, b in spans:
                 q = _impulse_term(res, pr, a, min(b, t_split), charges=False)
                 if q:
-                    out.append((k, pr, kind, a, q))
+                    out.append((k, pr, kind, float(a), float(q)))   # numpy floats do not literal_eval
     return _CARRY + repr(out) if out else ""
 
 
