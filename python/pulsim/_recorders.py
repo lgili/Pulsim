@@ -43,6 +43,7 @@ right at ``event_t_right``, the end of the first step under the new mode).
 """
 from __future__ import annotations
 
+import ast
 import math
 import numbers
 import re
@@ -1339,7 +1340,7 @@ def _resume_state(plan):
                         "recorders); a window or period before it is not in "
                         "this record")
         return None
-    if snap.recorder_spec != _spec_signature(plan.recs, plan.event_rows):
+    if snap.recorder_spec.split(_CARRY)[0] != _spec_signature(plan.recs, plan.event_rows):
         raise unsupported(
             "any", "resume_from",
             "simulate(recorders=..., resume_from=...): the snapshot's recorder "
@@ -1538,6 +1539,7 @@ def simulate_with_recorders(simulate: Callable[..., Any], kw: dict,
             try:
                 # before finish(): no flush
                 feed.save_to(snap, _spec_signature(recs, plan.event_rows))
+                snap.recorder_spec += _open_impulses(res, recs, float(t[-1]), plan.resume)
             except RuntimeError as e:   # an event report pending at the end
                 plan.resumed = f"final_snapshot without recorder state: {e}"
         feed.finish()
@@ -1571,6 +1573,8 @@ def simulate_with_recorders(simulate: Callable[..., Any], kw: dict,
                         for k, r in enumerate(recs)}
         if not exact:
             _loop_interval_means(res, recs)
+        _add_impulses(res, recs, plan.resume if plan.resumed and
+                      plan.resumed.startswith("continued") else None)
         return res
     if plan.resume is not None and list(
             getattr(plan.resume, "recorder_state", None) or []):
@@ -1618,6 +1622,7 @@ def simulate_with_recorders(simulate: Callable[..., Any], kw: dict,
             f"fed in the loop ({why}), so their window and period statistics are "
             f"{what} (res.recorder_feed['mode'] == 'stored-arrays'). Pass dt for a finer line.",
             RuntimeWarning, stacklevel=3)
+    _add_impulses(res, recs)
     if plan.resume is not None:
         res.recorder_feed["resume"] = (
             f"started at the resume instant t = {float(plan.resume.t)!r}: the "
@@ -1655,6 +1660,71 @@ def _exact_stored_means(res, recs) -> "list[str] | None":
                         else:
                             g[f].flat[k] = v
     return sorted(set(left))
+
+
+_CARRY = " impulses="   # recorder_spec's suffix: the open windows' volt-seconds so far
+
+
+def _carried(resume) -> list:
+    """The (recorder, probe, kind, t0, volt-seconds) a resumed snapshot carries."""
+    carry = resume.recorder_spec.split(_CARRY) if resume is not None else []
+    return ast.literal_eval(carry[1]) if len(carry) > 1 else []
+
+
+def _open_impulses(res, recs, t_split: float, resume=None) -> str:
+    """The volt-seconds the records put into each window / period that starts before
+    the split, for the resumed run's _add_impulses: its restored state re-emits them, and
+    the snapshot carries no records. A run that was itself resumed passes on what it got
+    (a second resume read 5.7251 V for 0.4604 V)."""
+    ts = np.array([float(x.t) for x in getattr(res, "reinit_records", None) or ()])
+    out = list(_carried(resume))
+    for k, r in enumerate(recs):
+        spans = [("windows", a, b) for a, b in r.windows if a < t_split]
+        if r.period:   # only the periods that hold a record
+            x = (ts[ts < t_split] - r.offset) / r.period   # + 1e-6: an instant a round-off
+            for n in np.unique(np.floor(np.r_[x, x + 1e-6])):   # before its period's start
+                a = r.offset + n * r.period
+                spans.append(("periods", float(a), float(a + r.period)))
+        for pr in r.probes:
+            for kind, a, b in spans:
+                q = _impulse_term(res, pr, a, min(b, t_split), charges=False)
+                if q:
+                    out.append((k, pr, kind, a, q))
+    return _CARRY + repr(out) if out else ""
+
+
+def _add_impulses(res, recs, resume=None) -> None:
+    """Window / period integral and avg of v() take an inductor cut's volt-seconds
+    (``ReinitRecord.areas``), as res.avg / res.integral do: the spike no step or row
+    carries. An LLC's switch node read 50.5999 V for res.avg's 50.1293 V (trbdf2 at rtol
+    1e-9: 50.1275), in-loop and in the stored pass. A loop's charge in i() stays out (the
+    regular part, test_window_impulse_convention): res.integral books it to the switch and
+    source but not to a capacitor, so a window's KCL would break. rms, min and max keep the
+    regular part, as res.rms / res.minmax; a v() inside a nonlinear probe too (as res.avg)."""
+    for k, pr, kind, a, q in _carried(resume):
+        g = getattr(res.recorded[recs[k].name], kind)[pr]
+        for i in np.flatnonzero(np.abs(g["t0"] - a) <= 1e-12 * abs(a)):
+            g["integral"][i] += q
+            g["avg"][i] += q / (g["t1"][i] - g["t0"][i])
+    rr = getattr(res, "reinit_records", None)
+    if not rr:
+        return
+    ts = np.sort(np.array([float(r.t) for r in rr]))
+    for r in recs:
+        if not (r.windows or r.period):
+            continue
+        got = res.recorded[r.name]
+        for pr in r.probes:
+            for kind in ("windows", "periods"):
+                g = getattr(got, kind)[pr]
+                for k, (a, b) in enumerate(zip(g["t0"], g["t1"])):
+                    tol = 1e-12 * max(abs(a), abs(b))   # _in_window's band
+                    if not (b > a and np.isfinite(g["avg"][k])) or np.searchsorted(
+                            ts, b - tol) == np.searchsorted(ts, a - tol):
+                        continue   # an open window, or no record instant in [a, b)
+                    q = _impulse_term(res, pr, float(a), float(b), charges=False)
+                    g["integral"][k] += q
+                    g["avg"][k] += q / (b - a)
 
 
 def _loop_interval_means(res, recs) -> None:
@@ -1980,13 +2050,14 @@ def _held_factor_term(res, probe: str, atoms, k: int, name: str, a: float, b: fl
     return total
 
 
-def _impulse_term(res, probe: str, a: float, b: float) -> float:
+def _impulse_term(res, probe: str, a: float, b: float, charges: bool = True) -> float:
     """What the records' impulse charges add to the integral of ``probe``
     over ``a <= t < b``: ``sum c_X * q_X`` over the device currents ``i(X)``
     the probe is linear in with a constant coefficient ``c_X`` (``-i(D1)``,
     ``2*i(D1) - i(Q1) + v(a)``). A probe not of that form in a current
     that carries a charge (``v(a)*i(D1)``, ``abs(i(D1))``) has no defined
-    value for the impulse: refused rather than read without it."""
+    value for the impulse: refused rather than read without it. ``charges`` False:
+    the volt-seconds only (the recorders' windows)."""
     from . import _pulsim
     atoms = _pulsim._probe_atoms(probe)
     qs = {}
@@ -1994,7 +2065,7 @@ def _impulse_term(res, probe: str, a: float, b: float) -> float:
         m = _CURRENT_PROBE.match(at)
         mv = None if m else _VOLTAGE_PROBE.match(at)
         if m:
-            name, q = m.group(1), impulse_charge(res, m.group(1), a, b)
+            name, q = m.group(1), impulse_charge(res, m.group(1), a, b) if charges else 0.0
         elif mv:   # an inductor cut's spike: the node's (or the pair's) volt-seconds
             name = mv.group(1) if mv.group(2) is None else f"{mv.group(1)}, {mv.group(2)}"
             q = impulse_area(res, mv.group(1), a, b) - (

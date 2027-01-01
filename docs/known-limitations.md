@@ -721,8 +721,10 @@ every step. `pwl` and `dsed` replace it with an instantaneous jump and book its 
 (`E_impulse_total`, `P_impulse_avg`), so their peaks and their `P_avg` leave it out.
 Since [Unreleased] the jump's volt-seconds are part of `res.avg` / `res.integral` of a node
 voltage (each cut record carries them per node, `ReinitRecord.area_nodes` / `areas`); before,
-those readings left them out (the 19.45 V and 27.99 V below). A `Recorder` window, `Signal.avg`
-and a probe nonlinear in the voltage (`v(sw)*i(L)`) still read the regular part only.
+those readings left them out (the 19.45 V and 27.99 V below). Since [Unreleased] a `Recorder`
+window / period `integral` and `avg` of `v()` take them too (in-loop and stored pass, every engine;
+an LLC's switch node read 50.5999 V for `res.avg`'s 50.1293 V). `Signal.avg`, a recorder's rms /
+min / max and a probe nonlinear in the voltage (`v(sw)*i(L)`) still read the regular part only.
 Compare the integral readings, not the peaks (measured 2026-12-12, the `dsed` / `pwl` avg
 v(sw) re-measured 2026-12-16; oracles: avg v(sw) = vin − Δλ₁/T, switch loss from the energy
 balance):

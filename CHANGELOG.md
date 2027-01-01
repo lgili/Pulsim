@@ -6,6 +6,19 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed: recorder window averages of a node voltage left out an inductor cut's volt-seconds (also in 3.1.0)
+
+- `Recorder` windows / periods on every engine (in-loop and the stored pass): the `integral`
+  and `avg` of a `v()` probe now take the volt-seconds an instantaneous inductor-current cut
+  puts on the node (`ReinitRecord.areas`), as `res.avg` / `res.integral` have since
+  [Unreleased]. A half-bridge LLC's switch node `v(a)` over (72, 95) us read 50.5999 V on the
+  exact engine; it now reads `res.avg`'s 50.1293 V (trbdf2 at rtol 1e-9: 50.1275); with
+  `t_start` = 41 us (stored pass) 49.9889 -> 49.9699 V (`pwl` at dt 1 ns: 49.9699). A switch
+  opened on 1 mH at 1 A read +4.99993 V for the closed form's -4.06344 V (`pwl` and `exact`).
+  rms / min / max and a loop's charge in `i()` keep the regular part, as before
+  (`test_window_impulse_convention`). A resumed record (`resume_from`) keeps the volt-seconds
+  of the windows started before the split (carried in `snapshot.recorder_spec`).
+
 ### Fixed: exact-engine recorders read a window's min / max at the step ends (also in 3.1.0)
 
 - `engine="exact"` with in-loop `Recorder` windows / periods: a window's min / max is now the

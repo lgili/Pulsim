@@ -568,11 +568,15 @@ private:
                 if (k == 0 || k == n) {
                     // an end below its neighbour: an interior extremum of the end cell can
                     // still lie next to it (a peak 60 ns into a 700 ns cell); golden search
-                    // over the cell, kept only if it goes below the end
+                    // over the cell, kept only if it goes below the end. It only detects: to
+                    // 1e-3 of the cell (15 steps, not 34), the refinement below takes the found
+                    // bracket to 1e-7 of it (an LLC's recorders cost +118 %, most of it here).
+                    // A probe 1e-4 of the cell from the end missed a minimum 57 ns inside
+                    // (two coupled inductors: 37.76228 for 37.75974): a cell can hold two.
                     constexpr Real gr = Real{0.381966011250105};
                     Real lo = a, hi = c, u = lo + gr * (hi - lo), w = hi - gr * (hi - lo);
                     Real fu = sg * y_fn(u), fw = sg * y_fn(w);
-                    for (int it = 0; it < 60 && hi - lo > 1e-7 * (c - a); ++it) {
+                    for (int it = 0; it < 60 && hi - lo > 1e-3 * (c - a); ++it) {
                         if (fu < fw) { hi = w; w = u; fw = fu; u = lo + gr * (hi - lo); fu = sg * y_fn(u); }
                         else { lo = u; u = w; fu = fw; w = hi - gr * (hi - lo); fw = sg * y_fn(w); }
                     }
