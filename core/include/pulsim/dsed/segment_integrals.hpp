@@ -359,10 +359,15 @@ public:
                     mu[i * n1 + j] = e_.mu[i] + e_.mu[j];
                 }
         }
-        const Real tot = a.cwiseAbs().sum();
+        // the bar against the smaller of the sums at the piece's two ends: a large term that
+        // decays within the piece (a 1e-18 s parasitic) must not hide the slow ones
+        // (they read 0.106 A for a 2.095 A swing)
+        const Eigen::VectorXcd aL = a.cwiseProduct((mu * L).array().exp().matrix());
+        const Real tot = std::min(a.cwiseAbs().sum(), aL.cwiseAbs().sum());
         std::vector<Index> live;
         for (Index i = 0; i < a.size(); ++i)
-            if (mu[i] != seg::Cplx{0} && std::abs(a[i]) > 64 * std::numeric_limits<Real>::epsilon() * tot)
+            if (mu[i] != seg::Cplx{0} && std::max(std::abs(a[i]), std::abs(aL[i])) >
+                                             64 * std::numeric_limits<Real>::epsilon() * tot)
                 live.push_back(i);
         const auto y_at = [&](Real s) {
             return a.cwiseProduct((mu * s).array().exp().matrix()).sum().real();
@@ -561,10 +566,24 @@ private:
                 Real a = gs[ka], c = gs[kc], b = gs[k], fb = f;
                 Real fa = sg * gy[ka], fc = sg * gy[kc];
                 if (k == 0 || k == n) {
-                    const Real m = 0.5 * (a + c), fm = sg * y_fn(m);
+                    // an end below its neighbour: an interior extremum of the end cell can
+                    // still lie next to it (a peak 60 ns into a 700 ns cell); golden search
+                    // over the cell, kept only if it goes below the end
+                    constexpr Real gr = Real{0.381966011250105};
+                    Real lo = a, hi = c, u = lo + gr * (hi - lo), w = hi - gr * (hi - lo);
+                    Real fu = sg * y_fn(u), fw = sg * y_fn(w);
+                    for (int it = 0; it < 60 && hi - lo > 1e-7 * (c - a); ++it) {
+                        if (fu < fw) { hi = w; w = u; fw = fu; u = lo + gr * (hi - lo); fu = sg * y_fn(u); }
+                        else { lo = u; u = w; fu = fw; w = hi - gr * (hi - lo); fw = sg * y_fn(w); }
+                    }
+                    const Real m = fu < fw ? u : w, fm = std::min(fu, fw);
                     if (!(fm < fb)) continue;   // the end itself: the caller's value
                     b = m;
                     fb = fm;
+                    a = lo;
+                    c = hi;
+                    fa = sg * y_fn(a);
+                    fc = sg * y_fn(c);
                 }
                 const Real tol = 1e-7 * (c - a);
                 for (int it = 0; it < 100 && c - a > tol; ++it) {

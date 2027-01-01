@@ -520,6 +520,13 @@ The numbers are in the `Known limitations` part of the 2.1.0 entry of the
   circuit; the conductance form, or `pwl` / `trbdf2`, does (see the row on an
   ideal diode bridge with capacitors below).
 
+## On `engine="exact"`: recorder window extrema next to an attosecond parasitic
+
+An in-loop `Recorder` window's min / max is the extremum of each exact step's solution. A mode
+with a parasitic time constant of 1e-18 s or less (a 1 uOhm resistor with a 1 fF capacitor
+across an inductor) still reads the step ends without a warning (review case: 0.106 A for a
+2.095 A swing); 1e-15 s reads right. Read `res.i()` / `res.v()` at the default output rule there.
+
 ## On default options: probe-sized rows on the variable-step engine
 
 In a circuit with no branch-form device, `engine='trbdf2'` (and `auto`
