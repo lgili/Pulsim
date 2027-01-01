@@ -6,6 +6,23 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed: trbdf2 chatter and kV-to-1e14 V rows on an LLC with a floating diode bridge
+
+- Full-bridge LLC whose rectifier floats on 1 MOhm (battery `llc_fb`): since 3.1.0 the default run
+  took 270 549 rows (3.1.0: 10 007), wrote rows of 1e14 V, and its output average moved by up to
+  0.23 V when rtol moved by 1 % (3.1.0: 1e-4 V). Two causes, both fixed:
+  - the refinement of probe-sized solves (since aae888608) kept steps that multiplied the solution
+    along the floating secondary's common mode (400 V -> 1.7e7 V per step, while the backward
+    error it checks fell to 4.5e-16). A refinement step that more than doubles the solution is now
+    discarded;
+  - a diode turn-on held by the backward-Euler twin (since 484ffb6a8) left the next step starting
+    from the probe's reflected reading when no right limit could be computed; that step re-found
+    the turn-on 2.4 ps later and cycled through three diode masks for 0.57 us. It now starts from
+    the twin that held the flip.
+  Now 10 055 rows, the secondary's common mode within 570 V (round-off of the raw solve at
+  femtosecond steps, as on 3.1.0: 256 V; the PR head read 5.6e14 V), and 102.3459 V at rtol 1e-6
+  x (1, 0.999, 1.001, 0.99, 1.01) (3.1.0: 102.3459 five times; exact engine 102.3418).
+
 ### Fixed: trbdf2 start with a charged snubber across a switch that closes at t = 0
 
 - A start projected onto row 0 skips the start probe (since b3939e67c), so it kept the zero

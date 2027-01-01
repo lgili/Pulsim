@@ -402,7 +402,7 @@ struct TrBdf2Stats {
     /// start state and converged from the step's linear solve.
     Size n_newton_start_retries = 0;
     /// Probe-sized solves whose first refinement step was kept / discarded
-    /// because it did not lower the backward error.
+    /// because it did not lower the backward error or more than doubled the solution.
     Size n_probe_refine_applied = 0;
     Size n_probe_refine_rejected = 0;
     /// Accepted SDIRK(2,2) restart steps (see TrBdf2Options).
@@ -1296,9 +1296,27 @@ inline SimulationResult run_transient_trbdf2(
         auto res = step::refine_once_checked(*J, refine_b, *f, xs, refine_work);
         if (res == step::Refined::Rejected) ++n_refine_rejected;
         if (res != step::Refined::Applied) return;
+        // A step that more than doubles the solution is not a correction: refinement converges
+        // only while kappa·eps < 1, and then |dx| <= kappa·eps·|x|. It is the factor's near-null
+        // direction amplified, which omega cannot see (its |J|·|x| grows with x). llc_fb's
+        // floating secondary (held by Rt's 1e-6 S against 2L/h ~ 1e10 at 6e-15 s stage solves)
+        // went 400 V -> 1.7e7 V at omega 4.5e-16, then 1e14 V rows, and its diode signals lost
+        // their digits (averages scattered by 0.2 % for a 0.1 % rtol change). The previous
+        // iterate is in refine_work.x1 (refine_once_checked swapped it out).
+        const Real x_cap = Real{2} * refine_work.x1.cwiseAbs().maxCoeff();
+        const auto runaway = [&] {
+            if (xs.cwiseAbs().maxCoeff() <= x_cap) return false;
+            xs.swap(refine_work.x1);
+            return true;
+        };
+        if (runaway()) {
+            ++n_refine_rejected;
+            return;
+        }
         ++n_refine_applied;
         for (int k = 1; full && k < kRefineSteps && res == step::Refined::Applied; ++k) {
             res = step::refine_once_checked(*J, refine_b, *f, xs, refine_work);
+            if (res == step::Refined::Applied && runaway()) return;
         }
     };
     // Returns false when Newton did not converge. The caller
@@ -1810,6 +1828,7 @@ inline SimulationResult run_transient_trbdf2(
     // backward-Euler twin of the same probe does not. Linear circuits only (decide_probe's).
     Vector be_x, be_b, be_d, be_x0;
     Size n_be_held = 0;   // flips the twin held (a landing reads its signals off the right limit then)
+    Vector be_held_xp, be_held_x;   // the last probe whose flip the twin held, and that twin
     auto be_twin_flips = [&](const Vector& xp, const SwitchStateMask& m) {
         // twin = xp − M⁻¹·(the slots' share of b_extra): two back-substitutions on the
         // probe's resident factor (as predicate_noise's), no solve counted, nothing moved
@@ -1834,6 +1853,7 @@ inline SimulationResult run_transient_trbdf2(
             ok = false;   // no twin: decide on the probe, as before
         }
         if (!ok) return;
+        const Size held0 = n_be_held;
         const auto ents = diodes.entries();
         for (Size d = 0; d < ents.size(); ++d) {
             const auto& e = ents[d];
@@ -1841,6 +1861,10 @@ inline SimulationResult run_transient_trbdf2(
             if (models::SwitchedDiode::decide(e.is_on, e.law_voltage(xp, e.is_on), p) != e.is_on
                 && models::SwitchedDiode::decide(e.is_on, e.law_voltage(be_x, e.is_on), p) == e.is_on) {
                 pn_bound[d] = std::numeric_limits<Real>::infinity();
+                if (held0 == n_be_held) {
+                    be_held_xp = xp;
+                    be_held_x = be_x;
+                }
                 ++n_be_held;
             }
         }
@@ -8436,6 +8460,13 @@ inline SimulationResult run_transient_trbdf2(
                             x_sig = Eigen::Map<const Vector>(
                                 result.right_limit_states.data() + result.right_limit_states.size() - wr,
                                 static_cast<Index>(wr));
+                        } else if (n_be_held != be_held0 && x_sig.size() == be_held_xp.size() && x_sig == be_held_xp) {
+                            // No right limit (its projection refused: llc_fb's floating secondary
+                            // after R2/R3's zero-current turn-off): the held probe's reflection
+                            // (R1/R4 forward by 87 V where dsed reads -9.7 V) made the next step
+                            // locate their turn-on 2.4 ps later, then a 3-state cycle for 0.57 us
+                            // (247 000 events). The twin that held the flip reads that instant.
+                            x_sig = be_held_x;
                         }
                         // probes R2: the landing (under the step's mask) and the right limit just
                         // recorded where it differs from the cascade's settled probe past the
