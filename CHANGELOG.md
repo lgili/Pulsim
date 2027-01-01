@@ -6,6 +6,17 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed: trbdf2 start with a charged snubber across a switch that closes at t = 0
+
+- A start projected onto row 0 skips the start probe (since b3939e67c), so it kept the zero
+  start's derivative slots. When row 0's mode shorts a charged capacitor (a snubber across a
+  switch ON at t = 0), the first step read those slots as an h-independent error, was forced
+  through at h_min under a mode decided on round-off, and blew up: the series resonant converter
+  (battery `src`) read an output average of 5.609e9 V (node r1 1.96e20 V at 4 fs) for 47.47 V on
+  `pwl`. Such a start now takes row 0's capacitor currents and inductor voltages as its slots:
+  47.4917 V by default, 47.4760 V at rtol 1e-6 (3.1.0: the same). Starts without a shorted
+  capacitor are unchanged.
+
 ### Fixed (wave 64a-10): the loss summary's currents and mode-change steps of Newton devices
 
 - `device_loss_summary` of a Shockley diode (and a level-1 MOSFET / IGBT) on a `pwl`

@@ -2660,6 +2660,44 @@ inline SimulationResult run_transient_trbdf2(
         }
         start_projected = record_source_share(row0s.row, opts.t_start, 0, initial_mask);
     }();
+    // A capacitor that an ON switch or diode of row 0's mode shorts (a charged snubber across a
+    // switch that closes at t_start) is discharging at t_start: the start moves at t, and its
+    // derivative slots are row 0's solved capacitor currents and inductor voltages, not the zero
+    // start's 0 (the capacitors in a loop with it share the discharge). A projected start skips
+    // the start probe (above rule), and those slots read as an h-independent error: the first
+    // step was rejected down to h_min and forced through there under a mode decided on round-off
+    // (a series resonant converter: 1.96e20 V at 4 fs, an average output of 5.6e9 V for 47.47 V).
+    // Other starts keep their slots (the projected start runs as its row 0 declared).
+    if (resume_from == nullptr && !sens.on() && !initial_state.has_value()
+        && row0s.cap_b.size() == static_cast<Index>(graph.num_branches())) [&]() PULSIM_STEP_DRIVER {
+        const SwitchStateMask& m0 = row0s.redecided ? row0s.mask : initial_mask;
+        std::vector<pwl::HistoryEntry> hv;
+        history.snapshot_into(hv);
+        bool shorted = false;
+        for (Size k = 0; k < hv.size() && !shorted; ++k) {
+            const auto& e = hv[k];
+            if (e.kind != pwl::DevicePool::StoredKind::Capacitor) continue;
+            const Real ic = row0s.cap_b[e.branch_id];
+            if (!std::isfinite(ic) || ic == Real{0}) continue;
+            Size sw = 0;
+            for (Index b = 0; b < graph.num_branches() && !shorted; ++b) {
+                const auto& br = graph.branch(b);
+                if (br.kind != topology::BranchKind::Switch) continue;
+                if (!m0.get(sw++)) continue;
+                shorted = (br.from == e.from && br.to == e.to) || (br.from == e.to && br.to == e.from);
+            }
+        }
+        if (!shorted) return;
+        for (auto& e : hv) {
+            if (e.kind == pwl::DevicePool::StoredKind::Capacitor) {
+                const Real ic = row0s.cap_b[e.branch_id];
+                if (std::isfinite(ic)) e.i_prev = ic;
+            } else if (e.kind == pwl::DevicePool::StoredKind::Inductor) {
+                e.v_prev = entry_v(e, row0s.row);
+            }
+        }
+        history.restore(hv);
+    }();
 
     Real t = opts.t_start;
     t_now = &t;
