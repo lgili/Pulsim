@@ -13,7 +13,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   took the exact flow for one reading but the rows' interpolated piece for a sum. On a
   half-bridge LLC at `output_rtol=0` `v(a,r)` over (72, 95) us read 4.668968 V for the parts'
   5.239763 V (pwl at dt 1 ns: 5.239763; default rule 5.239735). rms of a sum keeps the rows'
-  pieces (known limitation).
+  pieces (known limitation). A probe is split into readings only if it is affine in them:
+  `res.avg('1e-12*v(in)*v(out)')` read 0.0 (closed form 3.514e-5 on an RC charge) and a
+  product under 1e-9 of the sum was dropped; `v(out,GND)` now drops the ground like `v(out,gnd)`.
 - With `t_start > 0` the exact cut of a bound's interval was refused by round-off and the
   reading fell to the rows' line: the LLC's `v(r)` at `output_rtol=0`, t_start 40 us, read
   41.415563 V for pwl's 40.644319 V.
@@ -42,6 +44,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   without the output rule. A half-bridge LLC's `i(Lr)` window read max 0.914 A / min -5.596 A;
   it now reads 5.88521 / -6.01411 A (trbdf2 at rtol 1e-9: 5.88521 / -6.01412). A piece with no
   such extremum sends the recorders to the stored pass, named in `res.recorder_feed['why']`.
+  Cost: on an ill-conditioned mode the search reaches a point inside a cell by at most 25
+  products with a precomputed ladder of e^{A h/2^j} instead of a fresh matrix exponential per
+  point; the LLC's run with a window and a period recorder takes 498.8 Mi instructions for
+  768.4 Mi before (458.8 Mi without recorders, unchanged); the extrema read the same values.
 - The stored-arrays recorder pass on the exact engine (e.g. `t_start > 0`) reads integral / avg /
   rms from `res.avg`'s interval means, not the trapezoid of the rows: with `output_rtol=0` the
   LLC's window avg read 0.0819 for `res.avg`'s 0.23254. Its warning text changed accordingly.

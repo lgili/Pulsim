@@ -2136,20 +2136,26 @@ def linear_terms(probe: str):
         return None
     n = len(atoms)
     g = np.random.default_rng(20270101)
-    pts = np.vstack([np.zeros(n), np.eye(n),
-                     g.integers(1, 10, size=(4, n)) * g.choice([-1, 1], size=(4, n))]).astype(float)
+    # non-integer points over 1e-3..1e6: integer points let a crafted polynomial vanish on
+    # all of them, and one scale let 1e-12*v(in)*v(out) pass as the constant 0
+    rnd = 10.0 ** g.uniform(-3, 6, size=(8, n)) * g.choice([-1, 1], size=(8, n))
+    pts = np.vstack([np.zeros(n), np.eye(n), rnd]).astype(float)
     e = np.asarray(_pulsim._record_pass([probe], "every", 1, [], 0.0, 0.0, atoms,
                                         np.arange(float(len(pts))), np.ascontiguousarray(pts), [],
                                         np.zeros((0, n)), [], None)["values"], dtype=float)[:, 0]
     c0, cs = float(e[0]), e[1:n + 1] - e[0]
-    if not (np.all(np.isfinite(e))
-            and np.all(np.abs(c0 + pts[n + 1:] @ cs - e[n + 1:]) <= 1e-9 * max(1.0, float(np.max(np.abs(e)))))):
+    if not np.all(np.isfinite(e)):
+        return None
+    # relative to the affine terms' own size at each point (rounding of an affine program is
+    # a few ulps of them; a dropped nonlinear term is not)
+    scale = abs(c0) + np.abs(pts[n + 1:]) @ np.abs(cs) + np.abs(e[n + 1:])
+    if not np.all(np.abs(c0 + pts[n + 1:] @ cs - e[n + 1:]) <= 1e-10 * scale):
         return None
     terms: dict = {}
     for at, c in zip(atoms, cs):
         mv = _VOLTAGE_PROBE.match(at)
         for node, sgn in ((mv.group(1), 1.0), (mv.group(2), -1.0)) if mv else ((None, 1.0),):
-            if node in ("0", "gnd") or (mv and node is None):
+            if node in ("0", "gnd", "GND") or (mv and node is None):
                 continue
             q = f"v({node})" if mv else at
             terms[q] = terms.get(q, 0.0) + sgn * float(c)

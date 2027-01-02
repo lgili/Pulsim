@@ -76,9 +76,11 @@
 #include "pulsim/record/loop_feed.hpp"
 #include "pulsim/record/recorder.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <complex>
+#include <cstdint>
 #include <limits>
 #include <map>
 #include <numbers>
@@ -638,30 +640,82 @@ private:
         if (!(cells <= kExtremumGrid)) return false;
         std::vector<DenseMatrix> none;
         DenseMatrix P, I0;
-        const auto phi = [&](Real s, const Vector& v) {
-            seg::gram_doubling(e_.As, s, {}, P, I0, none);
-            return Vector(P * v);
-        };
         const bool d1 = deg_[g] == 1;
         const auto y_of = [&](const Vector& v) { return d1 ? lt_[g].dot(v) : v.dot(Qt_[g] * v); };
         const Real h = L / cells;
         const auto n = static_cast<Index>(cells);
         std::vector<Vector> xs(static_cast<std::size_t>(n) + 1);
         std::vector<Real> ys(xs.size());
-        xs[0] = s0 != Real{0} ? phi(s0, xt0_) : xt0_;
-        seg::gram_doubling(e_.As, h, {}, P, I0, none);
-        const DenseMatrix Ph = P;
+        if (s0 != Real{0}) seg::gram_doubling(e_.As, s0, {}, P, I0, none);
+        xs[0] = s0 != Real{0} ? Vector(P * xt0_) : xt0_;
+        // Φ(h/2^j), j = 0..kLadder, from one scaling-and-squaring (a point inside a cell is
+        // then at most kLadder matrix-vector products from the cell's start, not a fresh
+        // e^{As s}: that was +63 % of an LLC's run with recorders)
+        phi_ladder_(h);
         for (Index k = 0; k <= n; ++k) {
-            if (k > 0) xs[k] = Ph * xs[k - 1];
+            if (k > 0) xs[k] = ladder_[0] * xs[k - 1];
             ys[k] = y_of(xs[k]);
         }
         std::vector<Real> gs(xs.size());
         for (Index k = 0; k <= n; ++k) gs[static_cast<std::size_t>(k)] = k == n ? L : k * h;
+        Vector v, w;
         grid_extrema_(gs, ys, [&](Real s) {
             const auto k = static_cast<std::size_t>(std::min<Real>(std::floor(s / h), Real(n - 1)));
-            return y_of(phi(s - gs[k], xs[k]));
+            // s − gs[k] on the dyadic grid h/2^kLadder (≤ 3e-8 of the cell: the value moves
+            // by (3e-8·hω)², below the refinement's own 1e-7 bracket)
+            const Real m = std::round(std::clamp((s - gs[k]) / h, Real{0}, Real{1}) *
+                                      std::ldexp(Real{1}, kLadder));
+            v = xs[k];
+            if (m >= std::ldexp(Real{1}, kLadder)) return y_of(ladder_[0] * v);
+            auto bits = static_cast<std::uint64_t>(m);
+            for (int j = kLadder; j >= 1 && bits != 0; --j, bits >>= 1) {
+                if (bits & 1U) { w.noalias() = ladder_[static_cast<std::size_t>(j)] * v; v.swap(w); }
+            }
+            return y_of(v);
         }, out);
+        // the extremes found: their values from one e^{As d} off the cell's start, as the
+        // search's points were before the ladder (its products carry a few more ulps)
+        for (int q : {0, 2}) {
+            if (std::isnan(out[q + 1])) continue;
+            const Real s = out[q + 1];
+            const auto k = static_cast<std::size_t>(std::min<Real>(std::floor(s / h), Real(n - 1)));
+            seg::gram_doubling(e_.As, s - gs[k], {}, P, I0, none);
+            out[q] = y_of(Vector(P * xs[k]));
+        }
         return true;
+    }
+
+    /// stepped_extremum_'s dyadic levels below a cell
+    static constexpr int kLadder = 25;
+    std::vector<DenseMatrix> ladder_;
+    /// ladder_[j] = Φ(h/2^j), j = 0..kLadder: gram_doubling's Taylor start at h/2^k
+    /// (‖As‖h/2^k ≤ 1/4) and its squarings up to h; the finer levels each their own Taylor
+    /// sum (squaring from a finer start than needed adds ~2^extra·u: it read 5.6e-6 off).
+    void phi_ladder_(Real h) {
+        const DenseMatrix& A = e_.As;
+        const Index n = A.rows();
+        const Real na = n > 0 ? std::max(A.cwiseAbs().colwise().sum().maxCoeff(),
+                                         A.cwiseAbs().rowwise().sum().maxCoeff())
+                              : Real{0};
+        int k = 0;
+        if (na * h > Real{0.25}) k = static_cast<int>(std::ceil(std::log2(na * h / Real{0.25})));
+        const auto taylor = [&](Real dt) {   // ‖A dt‖ ≤ 1/4: terms until they pass below 1e-18 of the sum
+            const DenseMatrix Ah = A * dt;
+            DenseMatrix T = DenseMatrix::Identity(n, n), Phi = T;
+            for (int j = 1; j <= 24; ++j) {
+                T = (T * Ah) / static_cast<Real>(j);
+                Phi += T;
+                if (T.cwiseAbs().maxCoeff() < Real{1e-18} * Phi.cwiseAbs().maxCoeff()) break;
+            }
+            return Phi;
+        };
+        ladder_.resize(kLadder + 1);
+        for (int d = kLadder; d > k; --d) ladder_[static_cast<std::size_t>(d)] = taylor(std::ldexp(h, -d));
+        DenseMatrix Phi = taylor(std::ldexp(h, -k));
+        for (int d = k; d >= 0; --d) {   // Phi = Φ(h/2^d)
+            if (d <= kLadder) ladder_[static_cast<std::size_t>(d)] = Phi;
+            if (d > 0) Phi = Phi * Phi;
+        }
     }
 
     [[nodiscard]] bool modal_ok_(int p) const noexcept {

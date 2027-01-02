@@ -228,3 +228,47 @@ def test_min_of_a_reading_is_not_split():
     kw = dict(switch_fn=p.make_pwm_switch_fn(50e3, 0.37, 0, b.graph.num_switches, 0.3e-6))
     res = _sim(b, t_end=300e-6, engine="exact", **kw)
     assert res.avg("min(v(sw),20)", 101.3e-6, 187.7e-6) == pytest.approx(10.05797, rel=1e-5)
+
+
+# linear_terms splits a probe into readings only when it is affine in them (review round 4):
+# a fixed 1e-9 floor let 1e-12*v(in)*v(out) pass as the constant 0 (res.avg read 0.0 for
+# 3.51e-5), integer test points let a crafted polynomial vanish on all of them, and
+# v(out,GND) kept a v(GND) term.
+@pytest.mark.parametrize("probe", [
+    "abs(v(a))", "min(v(a),20)", "max(v(a),v(b))", "v(a)*v(b)", "v(a)*v(a)", "1/v(a)",
+    "v(b)/v(a)", "v(a)/v(a)", "1e-12*v(a)*v(b)", "v(a)+1e-10*v(a)*v(b)", "1e12*v(a)+v(a)*v(b)",
+    "v(a)+1e-6*(v(a)+8)*v(a)*(v(a)-1)*(v(a)-5)*(v(a)-8)",
+])
+def test_linear_terms_refuses_a_probe_that_is_not_affine(probe):
+    from pulsim import _recorders
+    assert _recorders.linear_terms(probe) is None
+
+
+@pytest.mark.parametrize("probe,c0,terms", [
+    ("3+v(a)-2*(v(b)-(1-v(c)))", 5.0, {"v(a)": 1.0, "v(b)": -2.0, "v(c)": -2.0}),
+    ("1.5e-3*v(a)+2E+1*i(L)", 0.0, {"v(a)": 1.5e-3, "i(L)": 20.0}),
+    ("v(a)+v(aa)-i(L1)+2*i(L10)", 0.0, {"v(a)": 1.0, "v(aa)": 1.0, "i(L1)": -1.0, "i(L10)": 2.0}),
+    ("v(a,GND)+v(gnd,b)-v(0,c)/2e3", 0.0, {"v(a)": 1.0, "v(b)": -1.0, "v(c)": 5e-4}),
+    ("v(a)-v(a)+3", 3.0, {}),
+])
+def test_linear_terms_splits_an_affine_probe(probe, c0, terms):
+    from pulsim import _recorders
+    got = _recorders.linear_terms(probe)
+    assert got is not None and got[0] == pytest.approx(c0, rel=1e-9, abs=1e-12)
+    assert set(got[1]) == set(terms)
+    for k, v in terms.items():
+        assert got[1][k] == pytest.approx(v, rel=1e-9)
+
+
+# RC charging from 0 V: v(out) = V(1 - e^{-t/tau}); window avg closed form, band 1e-6
+def test_small_product_probe_reads_its_closed_form():
+    V, R, C = 1e4, 1e3, 1e-6
+    tau, t0, t1 = R * C, 0.13e-3, 0.77e-3
+    b = p.CircuitBuilder()
+    b.add_voltage_source("Vin", "in", "gnd", V)
+    b.add_resistor("R", "in", "out", R)
+    b.add_capacitor("C", "out", "gnd", C, 0.0)
+    res = _sim(b, t_end=1e-3, engine="exact")
+    vo = V - V * tau * (math.exp(-t0 / tau) - math.exp(-t1 / tau)) / (t1 - t0)
+    assert res.avg("1e-12*v(in)*v(out)", t0, t1) == pytest.approx(1e-12 * V * vo, rel=1e-6)
+    assert res.avg("v(out,GND)", t0, t1) == pytest.approx(vo, rel=1e-6)
