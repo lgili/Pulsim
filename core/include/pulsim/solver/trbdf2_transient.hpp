@@ -1800,7 +1800,7 @@ inline SimulationResult run_transient_trbdf2(
     auto decide_diodes = [&](const Vector& xs, const SwitchStateMask& m,
                              Real dt) -> bool {
         if (!proposes_flip(xs)) return false;
-        if (nl_effective) return diodes.update_from_state(xs);
+        if (nl_effective) return diodes.update_from_state_floored(xs);   // pwl's floor: no noise bound here
         predicate_noise(xs, m, dt);
         const bool flipped = diodes.update_from_state(xs, pn_bound);
         if (proposes_flip(xs)) {
@@ -7074,10 +7074,10 @@ inline SimulationResult run_transient_trbdf2(
                         x_mask_known = true;
                         if (has_diodes) {
                             (void)events::settle(opts.max_event_iterations, [&](Size) {
-                                gates_decided = new_gates;
+                                gates_decided = mask_at(t);   // the bits the last round decided
                                 require_probe(probe_solve(gates_decided, t, h_probe_floor, x_trial),
                                               "a continuous comparator event,", t);
-                                const bool f2 = diodes.update_from_state(x_trial);
+                                const bool f2 = decide_diodes(x_trial, gates_decided, last_probe_dt);
                                 x_sig = x_trial;
                                 return f2 ? events::Round::Flipped : events::Round::Settled;
                             });
