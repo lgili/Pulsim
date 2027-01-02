@@ -2116,9 +2116,10 @@ def _impulse_term(res, probe: str, a: float, b: float, charges: bool = True) -> 
         d1 = e[nr * (1 + 2 * j):nr * (2 + 2 * j)] - e0
         d2 = e[nr * (2 + 2 * j):nr * (3 + 2 * j)] - e0
         c = float(d1[0])
-        # relative to the probe's own size: an absolute floor of 1 let 1e-12*v(a)*v(r) pass as
-        # linear and add 3.3e-12 of a random point's slope
-        tol = 1e-9 * float(np.max(np.abs(e)))
+        # relative to the slopes, plus the rounding of e: an absolute floor of 1 let
+        # 1e-12*v(a)*v(r) pass as linear (3.3e-12 of a random point's slope), and a bar of
+        # 1e-9 |e| let v(sw)*v(out)+1e12 pass (review)
+        tol = 1e-9 * float(np.max(np.abs(d1))) + 64 * np.finfo(float).eps * float(np.max(np.abs(e)))
         if not (np.all(np.isfinite(e)) and np.all(np.abs(d1 - c) <= tol)
                 and np.all(np.abs(d2 - 2.0 * c) <= 2.0 * tol)) or (
                     not _CURRENT_PROBE.match(atoms[k]) and in_call(k)):

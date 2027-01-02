@@ -302,6 +302,7 @@ def _llc_regular_va(res):
     ("min(v(a),1e9)", lambda res, va: va),
     ("abs(v(a))", lambda res, va: None),
     ("v(a)*i(Lr)", lambda res, va: None),
+    ("v(a)*v(r)+1e12", lambda res, va: None),   # a large offset passed before the review
 ])
 def test_cut_probe_not_affine_in_the_node_reads_the_regular_part_and_warns(probe, regular):
     b, kw = _llc()
@@ -313,6 +314,8 @@ def test_cut_probe_not_affine_in_the_node_reads_the_regular_part_and_warns(probe
         assert res.avg(probe, *_W5) == got
     va = _llc_regular_va(res)
     want = regular(res, va)
+    if probe.endswith("+1e12"):
+        want = res.avg("v(a)*v(r)", *_W5) + 1e12
     if probe[0] in "12":   # a scaled product: the scale times the product's regular part
         want = float(probe.split("*")[0]) * res.avg("v(a)*v(r)", *_W5)
     if want is not None:
