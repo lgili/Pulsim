@@ -272,3 +272,81 @@ def test_small_product_probe_reads_its_closed_form():
     vo = V - V * tau * (math.exp(-t0 / tau) - math.exp(-t1 / tau)) / (t1 - t0)
     assert res.avg("1e-12*v(in)*v(out)", t0, t1) == pytest.approx(1e-12 * V * vo, rel=1e-6)
     assert res.avg("v(out,GND)", t0, t1) == pytest.approx(vo, rel=1e-6)
+
+
+# One rule for an inductor cut's volt-seconds (round 5): they enter a probe only through a
+# v() it is affine in with constant coefficients. Any other probe of a v() carrying them has
+# no value for the impulse: on the LLC with the cut made finite (a resistor Rp from a to
+# ground, exact engine) the window means of v(a)*v(r) read 5461.7 / 6743.1 / 19552.4 for
+# Rp 1e4 / 1e5 / 1e6 (grows as Rp: r and pr jump at the same instant), abs(v(a)) and
+# v(a)*i(Lr) converge to values neither form of the record gives (53.544, 144.54), and
+# min(v(a),1e9) caps each positive spike. So the regular part is read and a RuntimeWarning
+# names the probe. Before, three silent treatments: 1e-12*v(a)*v(r) 5.18320535e-09 (a random
+# point's slope times the areas: a floor of 1 in the linearity test), v(a)+1e-9*v(a)*v(r)
+# 50.5999218 (no warning), min(v(a),1e9) 50.1292534 (the areas in). Bands: the regular
+# part is the rows' pass of the same run (measured within 1.2e-8 of the exact v(a)'s regular
+# part, 2.5e-6 for the in-loop recorder); a wrong treatment moves these by >= 6e-4.
+_W5 = (72e-6, 95e-6)
+
+
+def _llc_regular_va(res):
+    from pulsim import _recorders
+    return res.avg("v(a)", *_W5) - _recorders.impulse_area(res, "a", *_W5) / (_W5[1] - _W5[0])
+
+
+@pytest.mark.parametrize("probe,regular", [
+    ("v(a)*v(r)", lambda res, va: None),
+    ("1e-12*v(a)*v(r)", lambda res, va: None),
+    ("2*v(a)*v(r)", lambda res, va: None),
+    ("v(a)+1e-9*v(a)*v(r)", lambda res, va: va),
+    ("min(v(a),1e9)", lambda res, va: va),
+    ("abs(v(a))", lambda res, va: None),
+    ("v(a)*i(Lr)", lambda res, va: None),
+])
+def test_cut_probe_not_affine_in_the_node_reads_the_regular_part_and_warns(probe, regular):
+    b, kw = _llc()
+    res = _sim(b, t_end=1e-4, engine="exact", **kw)
+    with pytest.warns(RuntimeWarning, match="not affine in v"):
+        got = res.avg(probe, *_W5)
+    with warnings.catch_warnings():   # once per result and probe
+        warnings.simplefilter("error")
+        assert res.avg(probe, *_W5) == got
+    va = _llc_regular_va(res)
+    want = regular(res, va)
+    if probe[0] in "12":   # a scaled product: the scale times the product's regular part
+        want = float(probe.split("*")[0]) * res.avg("v(a)*v(r)", *_W5)
+    if want is not None:
+        assert got == pytest.approx(want, rel=1e-6)
+
+
+@pytest.mark.parametrize("probe,form", [
+    ("v(a)+0*i(Lr)*i(Lr)", lambda a, r: a), ("2*v(a)-v(r)", lambda a, r: 2 * a - r),
+    ("(v(a)+v(r))/2", lambda a, r: (a + r) / 2)])
+def test_cut_probe_affine_in_the_nodes_takes_their_volt_seconds(probe, form):
+    b, kw = _llc()
+    res = _sim(b, t_end=1e-4, engine="exact", **kw)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        got = res.avg(probe, *_W5)
+    assert got == pytest.approx(form(res.avg("v(a)", *_W5), res.avg("v(r)", *_W5)), rel=1e-6)
+
+
+# the recorder follows the same rule in both feeds and both output rules (measured: the
+# regular part to 2.5e-6; the areas would move min(v(a),1e9) by 0.47 V)
+@pytest.mark.parametrize("ts", [0.0, 1e-6])
+@pytest.mark.parametrize("rule", [{}, {"output_rtol": 0}])
+def test_cut_recorder_follows_the_affine_rule(ts, rule):
+    b, kw = _llc()
+    probes = ["v(a)", "min(v(a),1e9)", "v(a)+1e-9*v(a)*v(r)"]
+    with warnings.catch_warnings(record=True) as wl:
+        warnings.simplefilter("always")
+        res = p.simulate(b, t_end=1e-4, t_start=ts, engine="exact", **kw, **rule,
+                         recorders=[p.Recorder("r", probes, keep="none", windows=[_W5])])
+    msgs = [str(w.message) for w in wl if "not affine in v" in str(w.message)]
+    assert sum("'min(v(a),1e9)'" in m for m in msgs) == 1
+    assert sum("'v(a)+1e-9*v(a)*v(r)'" in m for m in msgs) == 1
+    w = res.recorded["r"].windows
+    assert float(w["v(a)"]["avg"][0]) == pytest.approx(res.avg("v(a)", *_W5), rel=1e-6)
+    va = _llc_regular_va(res)
+    for q in probes[1:]:
+        assert float(w[q]["avg"][0]) == pytest.approx(va, rel=1e-5)

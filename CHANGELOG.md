@@ -6,6 +6,23 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed: an inductor cut's volt-seconds inside a nonlinear probe got one of three silent treatments
+
+- `res.avg` / `res.integral` and `Recorder` windows / periods (both feeds, both output rules)
+  now follow one rule: a cut's volt-seconds (`ReinitRecord.areas`) enter a probe only through a
+  `v()` it is affine in with constant coefficients; any other probe of such a node reads its
+  regular part and a `RuntimeWarning` names it once per result. On a half-bridge LLC (exact
+  engine, window 72..95 us), before / after / referee (the cut made finite by a resistor
+  from the switch node to ground, Rp 1e4 / 1e5 / 1e6):
+  `1e-12*v(a)*v(r)` 5.18320535e-09 / 5.17991994e-09 + warning / grows with Rp (5.46e-09,
+  6.74e-09, 1.96e-08); `min(v(a),1e9)` 50.1292534 / 50.5999166 + warning / caps the positive
+  spikes; `v(a)+1e-9*v(a)*v(r)` 50.5999218 / same + warning / grows with Rp;
+  `v(a)*v(r)`, `2*v(a)*v(r)`, `abs(v(a))`, `v(a)*i(Lr)` same numbers, now warned (referee:
+  grows, grows, 53.544, 144.54). `v(a)` 50.1292534 and affine sums unchanged (referee 50.12888
+  at Rp 1e6). The linearity test behind it was absolute (a floor of 1): a product with a
+  coefficient under 1e-9 passed as linear (applies to a device current's charge too), and a
+  reading inside a function (`min`, `abs`) counted as linear at the integer test points.
+
 ### Fixed: `res.avg` of a sum of readings, and a switch's windowed loss energy, on the exact engine
 
 - `res.avg` / `res.integral` of `v(a,r)`, `v(a)-v(r)` or any affine sum of readings on

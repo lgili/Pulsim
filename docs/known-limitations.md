@@ -724,7 +724,21 @@ voltage (each cut record carries them per node, `ReinitRecord.area_nodes` / `are
 those readings left them out (the 19.45 V and 27.99 V below). Since [Unreleased] a `Recorder`
 window / period `integral` and `avg` of `v()` take them too (in-loop and stored pass, every engine;
 an LLC's switch node read 50.5999 V for `res.avg`'s 50.1293 V). `Signal.avg`, a recorder's rms /
-min / max and a probe nonlinear in the voltage (`v(sw)*i(L)`) still read the regular part only.
+min / max read the regular part only. One rule decides which other probes take the volt-seconds
+(since [Unreleased], `res.avg` / `res.integral` and both recorder feeds alike): a probe takes them
+only through a `v()` it is affine in with constant coefficients (`2*v(a)-v(r)`, `v(a,r)`). Any
+other probe of such a node (`v(a)*v(r)`, `v(sw)*i(L)`, `abs(v(a))`, `min(v(a),1e9)`,
+`v(a)+1e-9*v(a)*v(r)`) reads its regular part and a `RuntimeWarning` names it once per result:
+the impulse has no value there. Referee (the LLC's cut made finite by a resistor Rp from the
+switch node to ground, exact engine, window 72..95 us): `v(a)` converges to the record's
+50.12925 V (50.09207, 50.12553, 50.12888 V for Rp 1e4 / 1e5 / 1e6), while `v(a)*v(r)` grows with
+Rp (5461.7, 6743.1, 19552.4: two nodes jump at the same instant) and `abs(v(a))` (53.544) or
+`v(a)*i(Lr)` (144.54) converge to values the record cannot give; `min(v(a),1e9)` caps every
+positive spike. Before, three silent treatments: `1e-12*v(a)*v(r)` added a random point's slope
+times the areas, `v(a)+1e-9*v(a)*v(r)` dropped them, `min(v(a),1e9)` took them. Read the node on
+its own (or an affine expression of nodes), or the regular part knowingly. A coefficient held by a
+source (`v(a)*v(dcp)`, v(dcp) a DC source) is not recognised for a voltage (it is for a device
+current's charge): it warns too.
 On plain `trbdf2` (not `esdirk43`) the in-loop window of such a node starts each gate edge's
 first step from the edge's settled right limit, while the engine's own flux and `res.avg` follow
 the pre-edge row: on a flyback with no clamp (80 kHz, window 50..150 us) the in-loop `v(d)`

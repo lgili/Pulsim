@@ -1700,7 +1700,7 @@ def _add_impulses(res, recs, resume=None) -> None:
     1e-9: 50.1275), in-loop and in the stored pass. A loop's charge in i() stays out (the
     regular part, test_window_impulse_convention): res.integral books it to the switch and
     source but not to a capacitor, so a window's KCL would break. rms, min and max keep the
-    regular part, as res.rms / res.minmax; a v() inside a nonlinear probe too (as res.avg)."""
+    regular part, as res.rms / res.minmax; a probe not affine in the v() too, warned (as res.avg)."""
     for k, pr, kind, a, q in _carried(resume):
         g = getattr(res.recorded[recs[k].name], kind)[pr]
         for i in np.flatnonzero(np.abs(g["t0"] - a) <= 1e-12 * abs(a)):
@@ -2056,10 +2056,27 @@ def _impulse_term(res, probe: str, a: float, b: float, charges: bool = True) -> 
     the probe is linear in with a constant coefficient ``c_X`` (``-i(D1)``,
     ``2*i(D1) - i(Q1) + v(a)``). A probe not of that form in a current
     that carries a charge (``v(a)*i(D1)``, ``abs(i(D1))``) has no defined
-    value for the impulse: refused rather than read without it. ``charges`` False:
-    the volt-seconds only (the recorders' windows)."""
+    value for the impulse: refused rather than read without it. A probe not affine in a
+    v() that carries a cut's volt-seconds (``v(a)*v(r)``, ``abs(v(a))``, ``v(a)*i(Lr)``)
+    has none either (the finite-cut referee grows without bound or depends on each
+    spike's sign): its regular part is read and a RuntimeWarning names it once per
+    result. ``charges`` False: the volt-seconds only (the recorders' windows)."""
     from . import _pulsim
     atoms = _pulsim._probe_atoms(probe)
+
+    def in_call(k):   # atom k inside a function's argument: min(v(a),1e9) is linear at the
+        e = probe.replace(" ", "")   # integer test points below, and caps a positive spike
+        for j, at in sorted(enumerate(atoms), key=lambda x: -len(x[1])):
+            e = e.replace(at, "A" if j == k else "B")
+        for m in re.finditer(r"[A-Za-z_]\w*\(", e):
+            depth, i = 1, m.end()
+            while depth and i < len(e):
+                depth += {"(": 1, ")": -1}.get(e[i], 0)
+                i += 1
+            if "A" in e[m.end():i]:
+                return True
+        return False
+
     qs = {}
     for k, at in enumerate(atoms):
         m = _CURRENT_PROBE.match(at)
@@ -2099,12 +2116,23 @@ def _impulse_term(res, probe: str, a: float, b: float, charges: bool = True) -> 
         d1 = e[nr * (1 + 2 * j):nr * (2 + 2 * j)] - e0
         d2 = e[nr * (2 + 2 * j):nr * (3 + 2 * j)] - e0
         c = float(d1[0])
-        tol = 1e-9 * max(1.0, float(np.max(np.abs(e))))
+        # relative to the probe's own size: an absolute floor of 1 let 1e-12*v(a)*v(r) pass as
+        # linear and add 3.3e-12 of a random point's slope
+        tol = 1e-9 * float(np.max(np.abs(e)))
         if not (np.all(np.isfinite(e)) and np.all(np.abs(d1 - c) <= tol)
-                and np.all(np.abs(d2 - 2.0 * c) <= 2.0 * tol)):
+                and np.all(np.abs(d2 - 2.0 * c) <= 2.0 * tol)) or (
+                    not _CURRENT_PROBE.match(atoms[k]) and in_call(k)):
             if not _CURRENT_PROBE.match(atoms[k]):
-                # shortcut: a voltage spike inside a nonlinear probe (v(sw)*i(L): the
-                # current jumps at the same instant) keeps the regular part, as before
+                warned = res.__dict__.setdefault("_impulse_warned", set())
+                if ("nonaffine", probe) not in warned:
+                    warned.add(("nonaffine", probe))
+                    warnings.warn(
+                        f"{probe!r} is not affine in v({name}), which carries an inductor "
+                        f"cut's impulse of {q:.6g} V*s between t = {a:.9g} and {b:.9g} s "
+                        f"(ReinitRecord.areas): an impulse has no value inside a nonlinear "
+                        f"expression, so its integral / avg read the regular part only. Read "
+                        f"v({name}) on its own, or an expression affine in it (it takes the "
+                        f"volt-seconds)", RuntimeWarning, stacklevel=3)
                 continue
             held = _held_factor_term(res, probe, atoms, k, name, a, b)
             if held is not None:
@@ -2371,7 +2399,11 @@ def result_avg(self, probe: str, t0=None, t1=None) -> float:
     ``t0 <= t < t1``): a capacitor loop dumped through it inside a step. A
     ``Recorder`` window keeps the regular part only (the records report the
     impulse), so it reads less by that charge. A node voltage ``v(n)``
-    likewise takes an inductor cut's volt-seconds (``ReinitRecord.areas``).
+    likewise takes an inductor cut's volt-seconds (``ReinitRecord.areas``),
+    and so does a probe affine in such nodes with constant coefficients
+    (``2*v(a) - v(r)``); any other probe of them (``v(a)*v(r)``, ``abs(v(a))``,
+    ``min(v(a), 1e9)``) reads its regular part and a RuntimeWarning names it
+    once per result (an impulse has no value inside it; a Recorder alike).
     ``p(X)`` keeps the regular part: the impulsive energy booked to ``X``
     (``device_loss_summary``'s ``E_impulse_total``) is not added; a
     RuntimeWarning names it, once per result and device, when it is more
