@@ -76,6 +76,10 @@ jobs:
             cxx: clang++
             build_type: Release
             install_cmd: brew install cmake ninja eigen
+            # macos-15 runners have 3 vCPU / 7 GB: -j4 of engine-sized TUs is the
+            # suspected swap (speed plan item 3, untested until a run); tests need no LTO
+            build_parallel_level: 3
+            extra_cmake_args: -DPULSIM_ENABLE_LTO=OFF
 
           # Linux Debug build with sanitizers
           - name: "Linux Debug + Sanitizers"
@@ -108,7 +112,7 @@ jobs:
             -DCMAKE_C_COMPILER=${{ matrix.cc }} \
             -DCMAKE_CXX_COMPILER=${{ matrix.cxx }} \
             -DPULSIM_BUILD_TESTS=ON \
-            -DPULSIM_SANITIZERS=${{ matrix.sanitizers || 'OFF' }}
+            -DPULSIM_SANITIZERS=${{ matrix.sanitizers || 'OFF' }} ${{ matrix.extra_cmake_args || '' }}
 
       - name: Build
         run: |
@@ -191,11 +195,14 @@ jobs:
           CXX: ${{ runner.os == 'Linux' && 'g++-13' || '' }}
           # Linux runners can OOM while compiling C++ extension dependencies
           # (yaml-cpp/Catch2) at high parallelism; keep this job stable.
-          CMAKE_BUILD_PARALLEL_LEVEL: ${{ runner.os == 'Linux' && '2' || '4' }}
+          # macOS: 3 = the runner's vCPUs (speed plan item 3)
+          CMAKE_BUILD_PARALLEL_LEVEL: ${{ runner.os == 'Linux' && '2' || runner.os == 'macOS' && '3' || '4' }}
         run: |
           # Use non-editable install in CI to avoid import-time rebuilds with
           # transient pip build-env paths (Windows runner instability).
-          pip install ".[dev]"
+          # macOS legs build without LTO except 3.12, which keeps the shipped
+          # LTO configuration covered (and runs the reference smoke).
+          pip install ".[dev]" ${{ runner.os == 'macOS' && matrix.python-version != '3.12' && '-Ccmake.define.PULSIM_ENABLE_LTO=OFF' || '' }}
 
       # The executed docs (python/tests/test_doc_snippets.py) skip the
       # blocks annotated `doctest: requires=matplotlib` where it is
@@ -205,10 +212,33 @@ jobs:
         run: |
           pip install matplotlib
 
+      # The byte-for-byte stub check (add-ai-usage-guide 8.1): the pinned
+      # pybind11-stubgen comes with `.[dev]`; the script reads the installed
+      # extension (no in-repo build here) and exits 1 with a diff if stale.
+      - name: Check the type stub (_pulsim.pyi)
+        if: runner.os == 'Linux' && matrix.python-version == '3.12'
+        # Never run before it landed (no stubgen on the dev machine): it reports
+        # without failing the leg until one run has been seen green.
+        continue-on-error: true
+        run: |
+          python scripts/generate_stubs.py --check
+
       - name: Run Python tests
         run: |
-          # the reference harness runs in its own job (reference-smoke)
+          # the reference harness runs in its own job (reference-smoke), on
+          # macOS inside the 3.12 leg (next step)
           pytest python/tests -v -m "not reference" --timeout=900
+
+      # Folded in from the macos-15 reference-smoke job: same OS, Python 3.12
+      # and package build, so it reuses this leg's install instead of a
+      # second ~60 min build. Non-blocking, as the separate job was
+      # (job-level continue-on-error): a failure shows on the step, not the leg.
+      - name: Reference smoke (analytic, goldens, counters)
+        # !cancelled(): the separate job ran whatever the unit tests did.
+        if: ${{ !cancelled() && runner.os == 'macOS' && matrix.python-version == '3.12' }}
+        continue-on-error: true
+        timeout-minutes: 30  # must not eat this blocking leg's own limit
+        run: pytest python/tests/test_benchmark_harness.py -v -m reference --timeout=900
 
   # =============================================================================
   # Reference harness (restore-reference-benchmark-harness): analytic set,
@@ -224,7 +254,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15, windows-latest]
+        os: [ubuntu-24.04, windows-latest]  # macos-15 runs it inside python-tests (3.12)
     steps:
       - name: Checkout
         uses: actions/checkout@v4

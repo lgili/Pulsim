@@ -52,6 +52,36 @@ TEST_CASE("LteController: save/load round-trips every slot bit-exactly",
     CHECK(none.save().v[5] == 0.0);   // the default writes what older builds wrote
 }
 
+TEST_CASE("LteController: a reject chain past the limit in one window writes the "
+          "floor-reject switch-off", "[step]") {
+    // the run's numbers: limit 64, window 1e3·h_chatter (here 1e-9 s)
+    constexpr Size kLimit = 64;
+    constexpr Real kWidth = 1e-9;
+    step::LteController c;
+    c.h = 1e-12;
+    // 64 per window, windows apart: never switched off
+    for (int w = 0; w < 5; ++w) {
+        for (Size k = 0; k < kLimit; ++k) {
+            const Real t = 1e-6 + w * 2 * kWidth + static_cast<Real>(k) * kWidth / 128;
+            CHECK(c.take_floor_reject(t, kWidth, kLimit));
+        }
+    }
+    CHECK_FALSE(c.floor_reject_off);
+    CHECK(c.save().v[5] < 2.0);
+    // the 65th inside one window: refused, switched off, written, reloaded
+    const Real t0 = 2e-6;
+    for (Size k = 0; k < kLimit; ++k) {
+        REQUIRE(c.take_floor_reject(t0 + static_cast<Real>(k) * 1e-13, kWidth, kLimit));
+    }
+    CHECK_FALSE(c.take_floor_reject(t0 + 0.9 * kWidth, kWidth, kLimit));
+    CHECK(c.floor_reject_off);
+    const auto s = c.save();
+    CHECK(s.v[5] >= 2.0);
+    step::LteController d;
+    d.load(s);
+    CHECK(d.floor_reject_off);
+}
+
 TEST_CASE("LteController: refuses a state it did not write", "[step]") {
     step::LteController c;
     step::ControllerState s;

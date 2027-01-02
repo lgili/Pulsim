@@ -87,7 +87,7 @@ def main() -> None:
     err_dB = result.mag_dB - 20 * np.log10(np.abs(H_ref))
     err_deg = result.phase_deg - np.degrees(np.angle(H_ref))
     err_deg = np.mod(err_deg + 180, 360) - 180
-    print(f"\n  Verification (analytical |H|=1/(1+jωRC)):")
+    print("\n  Verification (analytical |H|=1/(1+jωRC)):")
     print(f"    max |dB error|: {np.abs(err_dB).max():.3f} dB")
     print(f"    max |deg error|: {np.abs(err_deg).max():.3f} deg")
     print(f"    corner freq: f_c = {1/(2*math.pi*R*C):.2f} Hz")

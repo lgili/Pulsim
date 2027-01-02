@@ -84,7 +84,7 @@ def test_add_inductor_coupling_refuses_by_name() -> None:
     b.add_inductor("Lb", "b", "gnd", 1e-3)
     b.add_saturable_inductor("Ls", "c", "gnd", 1e-3, 1.0)
     b.add_resistor("R", "a", "b", 1.0)
-    with pytest.raises(Exception, match=r"\[0, 1\]"):
+    with pytest.raises(Exception, match=r"\[-1, 1\]"):
         b.add_inductor_coupling("La", "Lb", 1.5)
     with pytest.raises(Exception, match="itself"):
         b.add_inductor_coupling("La", "La", 0.5)

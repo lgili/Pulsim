@@ -42,13 +42,38 @@ NAN = float("nan")
     (lambda: p.PIController(Kp=1.0, Ki=0.0, output_min=0.0,
                             output_max=1.0), ("setpoint", "measured", "dt"),
      [dict(setpoint=0.0, measured=0.0, dt=1e-6),     # error +0.0
-      dict(setpoint=-0.0, measured=0.0, dt=1e-6),    # error -0.0
-      dict(setpoint=NAN, measured=0.0, dt=1e-6)]),
+      dict(setpoint=-0.0, measured=0.0, dt=1e-6)]),  # error -0.0
 ])
 def test_kernel_clamp_is_pythons_for_nan_and_signed_zero(make, names, seq):
     py = _python(make(), seq)
     kr = _kernel(make(), names, seq)
     assert _bits(kr) == _bits(py), (kr, py)
+
+
+def test_a_nan_into_a_pi_is_refused_by_kernel_and_python_alike():
+    """Wave 64a-6: a NaN setpoint made the PI integrator NaN and both clamps read it
+    as the upper bound (a silently wrong duty); both refuse it now."""
+    seq = [dict(setpoint=0.0, measured=0.0, dt=1e-6), dict(setpoint=NAN, measured=0.0, dt=1e-6)]
+    make = lambda: p.PIController(Kp=1.0, Ki=0.0, output_min=0.0, output_max=1.0)  # noqa: E731
+    with pytest.raises(p.NonFiniteControlError):
+        _python(make(), seq)
+    # the kernel refuses it where it is used (wave 64a-7): its output a PWM duty ...
+    ch = p.MixedDomainBlockChain()
+    ch.add("blk", make(), inputs={n: f"channel:in_{n}" for n in ("setpoint", "measured", "dt")},
+           output="y")
+    b = p.CircuitBuilder()
+    b.add_resistor("R", "a", "gnd", 1.0)
+    obs = ch.make_step_observer(b, dt=1e-6)
+    gate = ch._cxx_chain.make_pwm_gate(1, [("y", 0, 1e-4, 0.0)])   # noqa: F841  (the consumer)
+    with pytest.raises(p.NonFiniteControlError, match="it drives the PWM duty of switch index 0") as e:
+        for k, kw in enumerate(seq):
+            for n, v in kw.items():
+                ch._cxx_chain.set_channel(f"in_{n}", v)
+            obs(k * 1e-6, np.zeros(1))
+    assert e.value.block == "blk" and e.value.detail == "integrator state"
+    # ... and tells it once where nothing reads the output
+    with pytest.warns(RuntimeWarning, match="integrator state of block 'blk'.*No switch gate"):
+        _kernel(make(), ("setpoint", "measured", "dt"), seq)
 
 
 @pytest.mark.parametrize("block", [
@@ -136,12 +161,18 @@ def test_pid_derivative_acts_on_the_error():
         [2.0, -1.0, 4.0, 0.0]
 
 
-def test_integrator_holds_when_pushed_past_its_limit():
-    # gain 1, dt 1, limits +-1: 0.75; 0.75 + 0.5 = 1.25 > 1 with x > 0
-    # holds 0.75 (a clamp would give 1.0); 0.75 - 0.25 = 0.5.
-    seq = [dict(x=0.75, dt=1.0), dict(x=0.5, dt=1.0), dict(x=-0.25, dt=1.0)]
+def test_integrator_reaches_its_limit_and_holds_there():
+    # gain 1, dt 1, limits +-1: 0.75; 0.75 + 0.5 = 1.25 is clamped to the limit 1.0 (it
+    # held 0.75 below the limit before update-3.0-follow-ups N6); pushed further out it
+    # holds 1.0; 1.0 - 0.25 = 0.75. The Python class, the kernel and CxxIntegrator agree.
+    seq = [dict(x=0.75, dt=1.0), dict(x=0.5, dt=1.0), dict(x=0.5, dt=1.0), dict(x=-0.25, dt=1.0)]
     blk = p.Integrator(gain=1.0, output_min=-1.0, output_max=1.0)
-    assert _kernel(blk, ("x", "dt"), seq) == [0.75, 0.75, 0.5]
+    assert _kernel(blk, ("x", "dt"), seq) == [0.75, 1.0, 1.0, 0.75]
+    py = p.Integrator(gain=1.0, output_min=-1.0, output_max=1.0)
+    assert [py.update(**s) for s in seq] == [0.75, 1.0, 1.0, 0.75]
+    cx = p._pulsim.CxxIntegrator()
+    cx.gain, cx.output_min, cx.output_max = 1.0, -1.0, 1.0
+    assert [cx.update(s["x"], s["dt"]) for s in seq] == [0.75, 1.0, 1.0, 0.75]
 
 
 def test_sum_applies_its_weights():

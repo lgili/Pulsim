@@ -598,14 +598,26 @@ def test_layer_fundamental_i_a(params: GeanThesisParams,
 
 
 def test_thd_ordering(params: GeanThesisParams) -> BaselineResult:
-    """Tier 2.3 — THD: L0 ≈ L1 ≤ L2.
+    """Tier 2.3 — THD: L0 ≈ L1, and L2's dead time moves it by no more than
+    its own voltage error can.
 
     ``thd`` sums harmonics 2..50 (≤ 3 kHz), so the carrier content near
     9 kHz is outside it. What it sees is the 5th/7th harmonic that the
     v_C ripple puts into m·v_C — the same in the average model and the
-    switched one. So L0 and L1 agree to 0.1 pp, and dead time
-    (L2) only adds distortion. (The old "L0 < L1" passed only while
-    both read an arm current through a stale state index.)
+    switched one. So L0 and L1 agree to 0.1 pp. (The old "L0 < L1" passed
+    only while both read an arm current through a stale state index.)
+
+    Dead time (L2): a dead SM conducts by its diodes, inserted iff the arm
+    current charges it, so each window late in the current's direction adds
+    sign(i)·v_C·t_dead: on average a square wave of amplitude
+    A = n_sm·f_carrier·t_dead·v_C/n_sm per arm, in phase with the current
+    (a resistance: it lowers the fundamental). Its odd harmonics 3..49 through
+    the load (|Z_k| = |r_load + j·k·ω·l_load|, the arm impedance left out:
+    a smaller Z) bound the harmonic current it can add or cancel, so
+    |THD(L2) − THD(L1)| ≤ that RSS / I1 (triangle inequality on the harmonic
+    vector). "L1 ≤ L2" held only with the wrong dead-time sign (86feb9e3):
+    added to the ripple's harmonics in phase, the right sign lowers the THD
+    (measured L1 1.715 %, L2 1.640 %, bound 1.16 pp; I1 26.06 -> 25.95 A).
     """
     plant_l0 = build_l0_plant(params)
     plant_l1 = build_l1_plant(params)
@@ -614,15 +626,29 @@ def test_thd_ordering(params: GeanThesisParams) -> BaselineResult:
     res_l1 = run_mmc_open_loop(plant_l1, t_end=200e-3, dt=5e-6, layer="l1")
     res_l2 = run_mmc_open_loop(plant_l2, t_end=200e-3, dt=5e-6, layer="l2")
 
-    def thd_meas(res, fs):
+    def window(res, fs):
         mask = res.t >= 150e-3
         n_win = int(round(3 * (1.0 / params.f_grid) * fs))
-        return thd(res.i_a[mask][:n_win], fs, params.f_grid)
+        return res.t[mask][:n_win], res.i_a[mask][:n_win]
+
+    def thd_meas(res, fs):
+        return thd(window(res, fs)[1], fs, params.f_grid)
+
+    def fund(res, fs):
+        t, x = window(res, fs)
+        return 2.0 * abs(np.mean(x * np.exp(-2j * np.pi * params.f_grid * t)))
 
     thd_l0 = thd_meas(res_l0, 1e5)
     thd_l1 = thd_meas(res_l1, 2e5)
     thd_l2 = thd_meas(res_l2, 2e5)
-    passed = abs(thd_l0 - thd_l1) <= 0.1 and thd_l1 <= thd_l2
+    i1_l1, i1_l2 = fund(res_l1, 2e5), fund(res_l2, 2e5)
+    a_dead = params.f_carrier * params.t_dead * params.v_c_init
+    w = params.omega_grid
+    bound = 100.0 * np.sqrt(sum(
+        (4.0 * a_dead / (k * np.pi) / abs(params.r_load + 1j * k * w * params.l_load)) ** 2
+        for k in range(3, 50, 2))) / i1_l1
+    passed = (abs(thd_l0 - thd_l1) <= 0.1 and abs(thd_l2 - thd_l1) <= bound
+              and i1_l2 < i1_l1)
     return BaselineResult(
         name="thd_ordering",
         passed=passed,
@@ -630,8 +656,9 @@ def test_thd_ordering(params: GeanThesisParams) -> BaselineResult:
         predicted=thd_l0,
         tolerance=0.0,
         units="%",
-        msg=(f"THD L0={thd_l0:.3f} %, L1={thd_l1:.3f} %, "
-             f"L2={thd_l2:.3f} %  (must be |L0 − L1| ≤ 0.1 pp, L1 ≤ L2)"),
+        msg=(f"THD L0={thd_l0:.3f} %, L1={thd_l1:.3f} %, L2={thd_l2:.3f} %, "
+             f"I1 L1={i1_l1:.3f} A, L2={i1_l2:.3f} A  (must be |L0 − L1| ≤ 0.1 pp, "
+             f"|L2 − L1| ≤ {bound:.2f} pp, I1(L2) < I1(L1))"),
         tier=2,
     )
 

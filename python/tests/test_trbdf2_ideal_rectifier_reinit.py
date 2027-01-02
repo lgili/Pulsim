@@ -16,6 +16,16 @@ import pytest
 
 import pulsim as p
 
+from tests._esdirk43_param import generate, trbdf2_integrator  # noqa: E402,F401
+
+# the variable-step event tests also run on integrator='esdirk43'
+# (add-high-order-stiff-integrator 4.3; see tests/_esdirk43_param.py)
+pytestmark = pytest.mark.usefixtures("trbdf2_integrator")
+
+
+def pytest_generate_tests(metafunc):
+    generate(metafunc)
+
 A, F, R, C, G_OFF = 10.0, 50e3, 100.0, 10e-6, 1e-9
 W, TAU = 2 * math.pi * F, R * C
 AL, BE = (1 / R + G_OFF) / C, G_OFF * A / C          # OFF: v' = -AL v + BE sin(wt)

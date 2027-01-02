@@ -309,33 +309,21 @@ def test_thermal_conduction_power_takes_the_starts(case):
     assert abs(charge(_hidden(r)) - q_loop) > 10 * bound
 
 
-def test_held_rows_keep_the_old_start_only_on_their_step():
-    """A mixed-mode step (stage 1 held, then stage 2) stores its pieces'
-    starts as held rows (quadrature_starts["held"]); no stored row lies
-    there, so the line into them and the line after them keep the default
-    start (_quadrature_rows' shortcut). The readings then equal the in-loop
-    record on every window that avoids that step (1e-9, as above; from the
-    right limits they miss by > 1e-4), and over the whole run they miss it
-    by less than that one step's charge range h·2·max|i| (measured 1.1e-7 C
-    against a bound of 1.7e-5 C)."""
+def test_sub_step_pieces_are_rows_with_their_own_starts():
+    """A restart step's sub-step pieces (held rows) are stored as inner-event rows (solved
+    states) and their quadrature starts as ordinary (not held) entries, so the readings
+    equal the in-loop record on every window, the whole run included (1e-9, as above).
+    Before, the held rows were stored as held and the readers skipped them, starting the
+    line at the event's pre-dump right limit: this boost (D1 closing onto Cs = 100 nF, one
+    such step at 2.67 ms) read the whole run 1.1e-7 C off the in-loop record (measured
+    2026-12-27; a bound of h*2*max|i| = 1.7e-5 C held it). Mixed-mode steps (stage 1 held,
+    then stage 2) keep their held rows and the readers' shortcut."""
     b, fn = _boost(100e-9, rx=False)
     t_end, dt = 3e-3, 5e-8
-    r = _run_rec(b, t_end, dt, [], [], fn)
-    q = r.quadrature_starts
-    held = np.asarray(q["held"], dtype=bool)
-    assert held.any()
-    t = np.asarray(r.times)
-    steps = sorted({int(a) for a in np.asarray(q["after"])[held]})
-    ta, tb = t[steps[0]], t[steps[-1] + 1]
-    wins = [(0.0, ta), (tb, t_end), (0.0, t_end)]
+    wins = [(0.0, 2.6e-3), (2.6e-3, t_end), (0.0, t_end)]
     r = _run_rec(b, t_end, dt, ["i(D1)"], wins, fn)
-    assert np.array_equal(np.asarray(r.quadrature_starts["held"], dtype=bool), held)
-    i_max = float(np.max(np.abs(np.asarray(r.i("D1")))))
+    assert not np.asarray(r.quadrature_starts["held"], dtype=bool).any()
     loop = r.recorded["q"].windows["i(D1)"]["integral"]
-    h0 = _hidden(r)
-    for k, w in enumerate(wins[:2]):
+    for k, w in enumerate(wins):
         q_imp = impulse_charge(r, "D1", *w)   # res.integral takes the records' charges
         assert r.integral("i(D1)", *w) - q_imp == pytest.approx(loop[k], rel=1e-9, abs=0.0), w
-        assert abs(h0.integral("i(D1)", *w) / loop[k] - 1) > 1e-4, w
-    q_imp = impulse_charge(r, "D1", 0.0, t_end)
-    assert abs(r.integral("i(D1)") - q_imp - loop[2]) <= len(steps) * dt * 2 * i_max

@@ -323,7 +323,10 @@ def _run_circuit_points(points, grid, kpi_fn, *, parallel, backend,
     args_iter = [(points, kpi_fn, p, k) for p, k in zip(grid, kws)]
     if (n < 2 or (parallel and backend == "process")
             or any(kw.get(k) is not None for k in _PER_RUN_KWARGS)
-            or kw.get("progress") or kw.get("enable_nonlinear_refresh") is False):
+            or kw.get("progress") or kw.get("enable_nonlinear_refresh") is False
+            # point 0's recipe replay runs the raw kernel, which does not carry
+            # declared nominals (the fixed engine's Newton step test reads them)
+            or points.circuit.nominal_tables()[0]):
         return (*_run_jobs(args_iter, parallel=parallel, backend=backend,
                            n_workers=n_workers, verbose=verbose), stats)
 
@@ -719,6 +722,15 @@ def _check_path_aware_eligible(builder,
     return (len(unknown) == 0, unknown)
 
 
+def _declares_nominals(builder) -> bool:
+    """`builder` declares nominal values (set_nominal). A builder that does not
+    lower (simulate() would refuse it too) reads False: the raw entry then warns."""
+    try:
+        return bool(builder.build().nominal_tables()[0])
+    except (ValueError, RuntimeError):
+        return False
+
+
 def sweep_path_aware(
     builder,
     *,
@@ -799,6 +811,9 @@ def sweep_path_aware(
             "rename the affected components or use a path-aware-"
             "compatible device kind.",
             RuntimeWarning, stacklevel=2)
+    # declared nominals: the raw kernel replay below does not carry them, so each point
+    # takes simulate() (the same fallback), which does
+    if not eligible or _declares_nominals(builder):
         # Legacy path needs a builder_factory; wrap the single
         # builder + apply updates via update_* before each sim.
         def _legacy_factory(**p):
@@ -965,6 +980,9 @@ def monte_carlo_path_aware(
             "are not parametric-refactor-supported; falling back to "
             "the legacy monte_carlo() path.",
             RuntimeWarning, stacklevel=2)
+    # declared nominals: the raw kernel replay below does not carry them, so each point
+    # takes simulate() (the same fallback), which does
+    if not eligible or _declares_nominals(builder):
         def _legacy_factory(**p):
             for n, v in p.items():
                 kind = _resolve_param_kind(builder, n)

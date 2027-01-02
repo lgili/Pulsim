@@ -145,6 +145,12 @@ def test_a_snapshot_resumes_across_the_fixed_and_lte_controllers(
 # split at 0.4 ms: 120 floor rejects after the split, the continuous run none;
 # 4546 rejects in all against 3855). Resumed from the same snapshot with the bit
 # cleared, the two resumed runs below take 110 and 64 floor rejects.
+#
+# Since every probe-sized solve is refined to 64 eps (2026-12-17) the bridge
+# resolves each edge's mode in a few floor rejects and never reaches 64 in one
+# window, at the default rtol nor at 3e-10 (62 rejects over 0.2 ms, spread over
+# the edges). The tests below set the bit in the snapshot by hand; that a run
+# writes it after 64 rejects is owed as a C++ test (tasks.md, 13.22 follow-up).
 def _psfb_run(t_end, **kw):
     from pathlib import Path
     lc = p.load_yaml_file(str(Path(__file__).resolve().parents[2]
@@ -159,17 +165,32 @@ def _psfb_run(t_end, **kw):
                           dt=1.2e-6, **kw)
 
 
+def _switched_off(snap):
+    st = list(snap.__getstate__())
+    kind, vals = st[14]
+    vals = list(vals)
+    vals[5] += 2   # bit 1 of the parity slot: the floor reject is off
+    st[14] = (kind, vals)
+    out = type(snap).__new__(type(snap))
+    out.__setstate__(tuple(st))
+    return out
+
+
 def test_the_floor_reject_switch_off_survives_a_resume():
-    # switched off near 0.34 ms (20 of 20 draws of a 1e-12 frequency fuzz, macOS arm64)
-    head = _psfb_run(4e-4)
-    assert head._trbdf2_stats["n_floor_rejects"] >= 64
+    tight = dict(rtol=3e-10, atol=3e-13)   # floor rejects at every edge (62 in 0.2 ms)
+    head = _psfb_run(2e-4, **tight)
+    assert head._trbdf2_stats["n_floor_rejects"] > 0   # the reject path runs
     snap = head.final_snapshot
-    assert snap.controller_state[1][5] >= 2   # off, written with the gate parity
-    tail = _psfb_run(1.2e-3, resume_from=snap)
+    assert snap.controller_state[1][5] in (0.0, 1.0)   # not switched off
+    # resumed as written, the rejects go on (43 measured)
+    on = _psfb_run(4e-4, resume_from=snap, **tight)
+    assert on._trbdf2_stats["n_floor_rejects"] > 0
+    off = _switched_off(snap)
+    tail = _psfb_run(4e-4, resume_from=off, **tight)
     assert tail._trbdf2_stats["n_floor_rejects"] == 0   # nothing re-arms it
     assert tail.final_snapshot.controller_state[1][5] >= 2
     # an explicit first step keeps the switch-off too (only the step memory goes)
-    again = _psfb_run(5e-4, resume_from=snap, dt_init=1e-9)
+    again = _psfb_run(3e-4, resume_from=off, dt_init=1e-9, **tight)
     assert again._trbdf2_stats["n_floor_rejects"] == 0
     # a run that never switched it off writes the value older builds wrote
     assert _rlc_run("trbdf2", 2e-4).final_snapshot.controller_state[1][5] in (0.0, 1.0)

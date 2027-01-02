@@ -50,6 +50,7 @@ def test_newton_circuit_runs_from_a_zero_start(form):
     # What this test now proves: the start is made consistent by the probe
     # (one derivative refresh) and the first Newton solve then needs no help.
     assert r._trbdf2_stats["n_newton_start_retries"] == 0
+    assert r.stats.n_newton_start_retries == 0   # the public counter
     assert r.newton_roundoff_accepts == 0
     assert r._trbdf2_stats["n_derivative_refreshes"] == 1
     # the capacitor charges through the switch and the diode: both engines

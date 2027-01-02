@@ -237,8 +237,8 @@ for R, v in zip(out.params["R_load"][:3], out.kpis["vout"][:3]):
 
 For Monte Carlo, swap `sweep_path_aware` →
 `monte_carlo_path_aware(builder, distributions={"R_load": lambda r:
-r.uniform(1, 20)}, n_samples=1000, ...)` and get the same ~3.4×
-speedup over the legacy rebuild-per-sample pattern.
+r.uniform(1, 20)}, n_samples=1000, ...)` and get a similar
+speedup (2.5–3.7× on 1000 samples of the circuit above, 3.1.0, two runs) over the legacy rebuild-per-sample pattern.
 
 ### Using Pulsim with AI assistants
 

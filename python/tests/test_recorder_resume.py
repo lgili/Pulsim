@@ -76,7 +76,8 @@ def test_resumed_record_equals_the_uninterrupted_one(eng):
     snap = first.final_snapshot
     assert len(snap.recorder_state) > 0
     snap = pickle.loads(pickle.dumps(snap))          # through the pickle (field 18)
-    assert len(snap.__getstate__()) == 19
+    # 23 on trbdf2: its diode's turn-off band is field 22 (fields 19-21 then written neutral)
+    assert len(snap.__getstate__()) == (23 if eng == "trbdf2" else 19)
     second = _sim(T_END, recorders=_recs(), resume_from=snap, **_RUNS[eng])
     assert second.recorder_feed["mode"] == "in-loop"
     assert second.recorder_feed["resume"].startswith("continued"), second.recorder_feed

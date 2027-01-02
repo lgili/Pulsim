@@ -71,9 +71,15 @@ def test_a_closing_records_one_right_limit_and_the_state_is_continuous(split):
     # (2.0, 2.5] us, a tie, taken at the end: 2.5 us. The split lands it at T_E
     # (an inner event, not a sample)
     v, tv, k = _limits(r)
-    assert tv[k] == pytest.approx([T_E if split else 2.5e-6], rel=1e-12)
-    vc, va = np.asarray(v.v("c")), np.asarray(v.v("a"))
     (j,) = k
+    if split:
+        # an opaque switch_fn is bisected until the bracket is <= dt·split_snap (1e-6) and
+        # the edge taken at its upper end: T_E <= t <= T_E + 5e-13 s (measured 4.77e-13 =
+        # dt/2^20 late; rel 1e-12 passed only through approx's abs=1e-12)
+        assert T_E <= tv[j] <= T_E + DT * 1e-6
+    else:
+        assert tv[j] == pytest.approx(2.5e-6, rel=1e-12, abs=0)   # the grid point, its sum's round-off
+    vc, va = np.asarray(v.v("c")), np.asarray(v.v("a"))
     assert vc[j] == 0.0
     assert abs(vc[j + 1] - vc[j]) <= 1e-12 * 10.0
     assert va[j] == 0.0 and va[j + 1] == pytest.approx(10.0, rel=1e-12)
@@ -182,13 +188,15 @@ def _half_wave_rl():
 @pytest.mark.parametrize("dt", [20e-6, 30e-6])   # the crossing lands on b / inside the step
 def test_a_located_turn_off_is_continuous_at_its_right_limit(dt):
     """At a LOCATED crossing where only V_f = 0 diodes flip and nothing else
-    happens, the ON and OFF laws meet (i = 0, v_D = 0): nothing jumps. With
-    the split the right limit is still solved in the new mode (the left read
-    under the new law broke KCL by the residual); the rule alone keeps the
-    left value. The located current
-    is zero only to the locator's tolerance (here ~26 uA); read through the
-    OFF mode's 1/g_off it was a 25.6 V spike (the scoreboard cell 9.6e-4 ->
-    5.5e-2)."""
+    happens, the ON and OFF laws meet (i = 0, v_D = 0). The right limit is
+    solved in the new mode (the left read under the new law broke KCL by the
+    residual). The located current is zero only to the locator's tolerance
+    (here ~26 uA); read through the OFF mode's 1/g_off it was a 25.6 V spike
+    (the scoreboard cell 9.6e-4 -> 5.5e-2). L1 then sits in a one-inductor set
+    fed by D1's g_off: its tau = L/(R + 1/g_off) = 1e-9 s mode ends, at the
+    instant, on the slow manifold v_L = 0, i_L = g_off·v_in/(1 + g_off·R), as
+    the exact engine's row (-3.1384e-7 A, v(out) -3.1384e-6 V); it held i_L at
+    the left value and read v(out) = v_in (-0.3139 V) before."""
     r = _quiet(p.simulate, _half_wave_rl(), t_end=12e-3, dt=dt,
                enable_substep_state_correction=True, **RULE)
     v, t, k = _limits(r)
@@ -198,22 +206,16 @@ def test_a_located_turn_off_is_continuous_at_its_right_limit(dt):
     vo, il = np.asarray(v.v("out")), np.asarray(v.i("L1"))
     v_in = 10.0 * np.sin(2 * np.pi * 50.0 * t[j])
     span = 20.0
-    # snap-right-limit: the right limit is taken AT the crossing: the states
-    # move along their slope by the tau (|tau| <= split_snap·dt) that zeroes
-    # v_D; the inductor enters the OFF mode with none of the leftover current
-    # what the move leaves is its secant's curvature term, |i''|/2 · tau · dt
-    # (|tau| <= split_snap·dt; |i''| <= omega²·max|i| for the 50 Hz drive, x2)
-    snap = p.SimulationOptions().split_snap
-    curv = (2 * np.pi * 50.0) ** 2 * np.max(np.abs(il)) * snap * dt * dt
-    assert abs(il[j + 1]) <= 1e-3 * abs(il[j]) + curv
+    # the slow manifold of the OFF mode: v_L = 0, i_L = g_off*v_in/(1 + g_off*R)
+    vi, vnl = np.asarray(v.v("in")), np.asarray(v.v("nl"))
+    assert il[j + 1] == pytest.approx(1e-6 * vi[j + 1] / (1.0 + 1e-6 * 10.0), rel=1e-6)
+    assert abs(vnl[j + 1]) <= 1e-9 * span
     # re-pinned (split-open-events): the right limit is solved in the OFF mode
     # (the left value read under the OFF law broke KCL by the located residual
     # i_L). It is the pinned eps solve's: the source is read eps/2 later
     # (v_in moves by 1.8e-5 / 2.8e-5 V), v_out follows the OFF law
     # v_out = v_in - i_L / g_off; no jump beyond the source's and the residual's
-    vi = np.asarray(v.v("in"))
     assert vo[j + 1] == pytest.approx(vi[j + 1] - il[j + 1] / 1e-6, abs=1e-9 * span)
-    assert abs(vo[j + 1] - vo[j]) <= abs(vi[j + 1] - vi[j]) + abs(il[j]) / 1e-6 + 1e-9 * span
     assert abs(vi[j + 1] - v_in) <= 2e-3 * dt * 2 * np.pi * 50.0 * 10.0   # eps = 1e-3 * gamma * dt
     assert r.n_right_limit_fallbacks == 0
 
@@ -360,7 +362,7 @@ def test_a_located_turn_off_row_reads_the_off_law(circ, snap, form, monkeypatch)
     0.01 with 30 crossings counted unmoved); on the half-wave RL at 0.01 the move's
     secant left 2.5e-10 A and the row went back ON likewise."""
     path, an, ca, g_off = {"buck_dcm": ("switching/buck/buck_dcm.yaml", "0", "sw", 1e-6),
-                           "half_wave_rl": ("diodes/diode_half_wave_rl_load.yaml", "in", "out", 1e-9)}[circ]
+                           "half_wave_rl": ("diodes/diode_half_wave_rl_load.yaml", "in", "out", 1e-6)}[circ]
     case = _load_v1(path, form, monkeypatch)
     r = _quiet(case.run, "pwl", discontinuity_restart=True, enable_substep_state_correction=True,
                **({} if snap is None else {"split_snap": snap}))
@@ -1263,3 +1265,174 @@ def test_branch_form_dcm_turn_off_right_limit_obeys_the_off_law():
     sel = natural & d1_off
     assert sel.sum() >= 30
     assert np.max(np.abs(i_d[sel] - 1e-6 * v_d[sel])) <= 1e-12
+
+
+@pytest.mark.parametrize("snub", [False, True])
+def test_a_zero_current_set_between_inductors_keeps_its_voltage(snub):
+    """update-3.0-follow-ups 13.13: the PSFB's pri_pos, joined only by L_leak and the
+    primary, at a zero-current body-diode turn-off. Its currents (-2.07e-6 A) met
+    KCL to 1.9e-10 A, outside the set's own 1e-6 relative test: both were pinned and
+    the right-limit row read v(pri_pos) 3.1e10 V (snubbed) / 2.4e12 V (bare), the
+    stored samples never above 108 V. A set no OFF switch or diode leaks into is now
+    held whatever its mismatch (a pin has no conductance to put it through): those
+    rows read 97.4 V, the inductive divider's, and keep every current. The largest
+    snubbed row, 153.1 V, is leg B's 0 -> 100 V edge at 321.49 us: a 0.1 ns run reads
+    152.5 V there 0.1 ns later (2026-12-11)."""
+    ld = p.load_yaml_file(str(ROOT / "examples/phase_shift_full_bridge.yaml"))
+    b = ld.builder
+    if snub:
+        p.add_rc_snubber(b, R=100.0, C=1e-9, from_node="sec_pos", to_node="sec_neg",
+                         name_prefix="SN_rect")
+    ps = p.make_phase_shift_full_bridge_fn(
+        switching_frequency=100e3, phase_shift=1.0, leg_a_hs_idx=0, leg_a_ls_idx=1,
+        leg_b_hs_idx=2, leg_b_ls_idx=3, num_switches=b.graph.num_switches, dead_time=100e-9)
+    r = _quiet(p.simulate, b, t_end=0.401e-3, dt=2e-8, switch_fn=ps)
+    names = b.state_var_names()
+    nodes = [k for k, n in enumerate(names) if n.startswith("V(")]
+    ie = r.inner_events
+    assert len(ie["times"]) > 100
+    # the bus is 100 V; the stored samples reach 108 V (snubbed ring)
+    assert np.nanmax(np.abs(ie["right_states"][:, nodes])) < 200.0
+
+
+@pytest.mark.parametrize("choke", [False, True], ids=["alone", "beside_2kA_choke"])
+def test_a_set_cut_into_g_off_reads_its_own_leak_whatever_flows_elsewhere(choke):
+    """update-3.0-follow-ups 13.13 (review 2026-12-11i): 1 V -> 20 kOhm -> L1 (1 mH,
+    50 uA) -> n; S (g_off 1e-6 S) n -> gnd opens at 50.5 us; L2 (1 mH, 0 A) n -> 1 kOhm ->
+    gnd. The conductance-form right limit keeps both currents, so v(n) = 50 uA / 1e-6 S =
+    50 V. An unconnected 100 V / 2 kA source-R-choke branch read 0.261 V there (the KCL
+    test was relative to the circuit's largest inductor current: the 5e-5 A mismatch
+    counted as balanced) and, before that, 47.3 V (the probe's jump floor read the
+    circuit's largest voltage, 100 V, so the 6.2e-13 J cut was not recorded and the row
+    came from an epsilon step 6 % of the 1 ns L*g_off mode long)."""
+    b = p.CircuitBuilder()
+    if choke:
+        b.add_voltage_source("Vb", "vb", "gnd", 100.0)
+        b.add_resistor("Rb", "vb", "lb", 100.0 / 2000.0)
+        b.add_inductor("Lb", "lb", "gnd", 1e-3, i0=2000.0)
+    b.add_voltage_source("V2", "v2", "gnd", 1.0)
+    b.add_resistor("R2", "v2", "a", 2e4)
+    b.add_inductor("L1", "a", "n", 1e-3, i0=5e-5)
+    b.add_switch("S", "n", "gnd", 1e3, 1e-6)
+    b.add_inductor("L2", "n", "m", 1e-3, i0=0.0)
+    b.add_resistor("R3", "m", "gnd", 1e3)
+    fn = p.make_edge_list_fn([(0.0, 0, True), (5.05e-5, 0, False)], b.graph.num_switches)
+    r = _quiet(p.simulate, b, 1e-4, engine="pwl", dt=1e-7, switch_fn=fn,
+               discontinuity_restart=True)
+    ix = {n: k for k, n in enumerate(b.state_var_names())}
+    t = np.asarray(r.times)
+    rows = [q for q, k in enumerate(np.asarray(r.right_limit_index))
+            if abs(t[k] - 5.05e-5) < 1e-9]
+    assert rows
+    rs = np.asarray(r.right_limit_states)[rows[0]]
+    # rel 1e-5: L2's row current keeps its epsilon step (5.0e-11 / 5.1e-11 A, 1e-6 of
+    # i1), so v(n) = (i1 - i2) / g_off reads 49.99995 V; the failures were 0.261 / 47.3 V
+    assert rs[ix["V(n)"]] == pytest.approx(50.0, rel=1e-5)
+    assert rs[ix["I(L1)"]] == pytest.approx(5e-5, rel=1e-6)
+
+
+@pytest.mark.parametrize("form", ["conductance", "branch"])
+@pytest.mark.parametrize("choke", [False, True], ids=["alone", "beside_2kA_choke"])
+def test_a_set_no_conductance_touches_shares_its_flux_in_the_row(choke, form):
+    """Reviews 2026-12-11m/p: L1 (i1) -> n -> L2 (0 A) -> R3, S from n to ground opening at
+    50.5 us with g_off = 0. Nothing takes L1's current at the instant, so L1 and L2 share
+    their flux: i/2 each (equal L), and the series pair's V(n) = (V(a) + V(m))/2 with
+    V(a) = V2 - R2 i/2 = 1e4 i, V(m) = R3 i/2 = 500 i, so V(n) = 5250 i. The conductance
+    form held x0's currents (i, ~0) and read V(n) = 1.7e7 V at i = 1 uA beside a 2 kA
+    choke (its floor was 1e-9 of the circuit's largest current, not the set's). Property
+    over seven decades of i: a published row meets KCL at n, and here there is one."""
+    for i in (1e-9, 1e-7, 1e-6, 1.9e-6, 1e-4, 1e-2, 1.0, 10.0):
+        b = p.CircuitBuilder()
+        if choke:
+            b.add_voltage_source("Vb", "vb", "gnd", 100.0)
+            b.add_resistor("Rb", "vb", "lb", 100.0 / 2000.0)
+            b.add_inductor("Lb", "lb", "gnd", 1e-3, i0=2000.0)
+        b.add_voltage_source("V2", "v2", "gnd", 2e4 * i)
+        b.add_resistor("R2", "v2", "a", 2e4)
+        b.add_inductor("L1", "a", "n", 1e-3, i0=i)
+        kw = {"g_on": 1e3} if form == "conductance" else {}
+        b.add_switch("S", "n", "gnd", form=form, g_off=0.0, **kw)
+        b.add_inductor("L2", "n", "m", 1e-3, i0=0.0)
+        b.add_resistor("R3", "m", "gnd", 1e3)
+        fn = p.make_edge_list_fn([(0.0, 0, True), (5.05e-5, 0, False)], b.graph.num_switches)
+        r = _quiet(p.simulate, b, 1e-4, engine="pwl", dt=1e-7, switch_fn=fn,
+                   discontinuity_restart=True)
+        ix = {n: k for k, n in enumerate(b.state_var_names())}
+        t = np.asarray(r.times)
+        rows = [np.asarray(r.right_limit_states)[q] for q, k in
+                enumerate(np.asarray(r.right_limit_index)) if abs(t[k] - 5.05e-5) < 1e-9]
+        for rs in rows:   # the property: KCL at n (no conductance there) to the set's own scale
+            i1, i2 = rs[ix["I(L1)"]], rs[ix["I(L2)"]]
+            assert abs(i1 - i2) <= 1e-9 * max(abs(i1), abs(i2)), (i, i1, i2)
+        assert len(rows) == 1, (i, len(rows))
+        rs = rows[0]
+        assert rs[ix["I(L1)"]] == pytest.approx(i / 2, rel=1e-6), i
+        # the branch form's row is O(eps) off (2.5e-4 relative); the conductance form's exact
+        assert rs[ix["V(n)"]] == pytest.approx(5250.0 * i, rel=1e-3), i
+
+
+def _island_buck(island, store_every=1):
+    """DIAG 2026-12-18c row 21 (diag_work/d7_island.py, L2 20 uH, reversed D2):
+    a floating capacitor island makes the step-start right limit's eps solve
+    singular at the 50.0012 us turn-off (1 fallback, max event view 719.7 V
+    where the closed form gives 3925.8 V); without the island the row is stored."""
+    b = p.CircuitBuilder()
+    b.add_voltage_source("V", "in", "gnd", 1.0)
+    b.add_resistor("R", "in", "a", 0.1)
+    b.add_inductor("L", "a", "sw", 10e-6)
+    b.add_switch("S", "sw", "gnd", 1e3, 1e-9)
+    b.add_resistor("Rp", "sw", "gnd", 1e3)
+    b.add_inductor("L2", "gnd", "m", 20e-6)
+    b.add_resistor("R2", "m", "k", 10.0)
+    b.add_diode("D2", "sw", "k", 1e3, 1e-9)
+    if island:
+        b.add_capacitor("Ci", "p", "n", 100e-6)
+        for nd in ("p", "n"):
+            b.add_resistor("Rt" + nd, nd, "gnd", 1e9)
+            b.add_diode("Di" + nd, nd, "gnd", 1e3, 1e-9)
+    k = b.switch_index_of("S")
+
+    def fn(t):
+        m = p.SwitchStateMask(b.graph.num_switches)
+        m.set(k, t < 50.0012e-6)
+        return m
+
+    with warnings.catch_warnings(record=True) as cw:
+        warnings.simplefilter("always")
+        r = p.simulate(b, t_end=52e-6, dt=1e-8, engine="pwl", switch_fn=fn,
+                       store_every=store_every)
+    return r, [str(w.message) for w in cw if "right limit(s) could not" in str(w.message)]
+
+
+@pytest.mark.parametrize("store_every", [1, 2, 5])
+@pytest.mark.parametrize("island", [True, False])
+def test_missing_right_limits_are_named(island, store_every):
+    """A run that ends with n_right_limit_fallbacks > 0 says so by name, with
+    the instant of the missing event row; a run with 0 says nothing. Thinned
+    storage keeps no event rows but still warns: at store_every 5 the peak v(sw)
+    reads 5.68 V where the closed form gives 3925.8 V, and it was silent."""
+    r, msgs = _island_buck(island, store_every)
+    if not island:
+        assert r.n_right_limit_fallbacks == 0 and not msgs
+        return
+    assert r.n_right_limit_fallbacks == 1
+    (m,) = msgs
+    assert "1 event right limit(s) could not be computed" in m
+    if store_every == 1:
+        assert "first at t = 5e-05 s" in m and "1 switch change(s)" in m
+    else:
+        assert "rerun with store_every=1" in m
+    assert "Distrust the event-row values" in m
+
+
+@pytest.mark.parametrize("store_every", [1, 2, 5])
+def test_right_limit_warning_is_silent_when_every_row_was_computed(store_every):
+    """Half-wave RL with V_f = 0.7: one counted fallback (a located turn-off solved
+    through g_off) whose row is stored. Thinned storage keeps no event rows, so
+    there is nothing to distrust there either: it warned at store_every 2 and 5."""
+    with warnings.catch_warnings(record=True) as cw:
+        warnings.simplefilter("always")
+        r = p.simulate(_half_wave_rl_with(V_f=0.7)[0], t_end=12e-3, dt=30e-6,
+                       engine="pwl", store_every=store_every)
+    assert r.n_right_limit_fallbacks >= 1
+    assert not [w for w in cw if "right limit(s) could not" in str(w.message)]

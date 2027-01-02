@@ -90,7 +90,8 @@ def run_periodic_shooting(builder,
     from .periodic_steady_state import ConvergenceError, _unsup
 
     warnings.warn(
-        "run_periodic_shooting is deprecated; use pulsim.periodic_"
+        "run_periodic_shooting is deprecated and removed in 4.0; use "
+        "pulsim.periodic_"
         "steady_state(..., engine='pwl', dt=dt), which it calls.",
         DeprecationWarning, stacklevel=2)
     if t_period <= 0:

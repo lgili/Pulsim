@@ -399,23 +399,23 @@ def test_fy3_a_window_max_inside_one_exact_step_is_the_trajectory_peak():
     assert w["min"] == pytest.approx(0.0, abs=1e-9)        # from rest: the start
     cf = on.recorder_feed["closed_form"]
     assert cf["n_extrema_closed"] >= 1 and cf["n_extrema_ends"] == 0, cf
-    # the rule off counts nothing; its maximum never exceeds the trajectory's peak. Without
-    # dt a diode-free run takes each step's exact extremum, so it can EQUAL the peak: the
-    # bound carries 1e-12 relative for libm (it read 1 ulp above on Linux and Windows).
+    # the rule off: the same closed form inside each exact step (an exact step spans a swing
+    # with or without the rule; before, the rule off read the step ends only)
     wo = {k: float(np.asarray(v)[0]) for k, v in off.recorded["r"].windows["v(c)"].items()}
-    assert "n_extrema_closed" not in off.recorder_feed["closed_form"]
-    assert wo["max"] <= peak * (1 + 1e-12) and vmin2 > 0
+    assert off.recorder_feed["closed_form"]["n_extrema_ends"] == 0, off.recorder_feed
+    assert wo["max"] == pytest.approx(peak, rel=1e-9) and vmin2 > 0
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "release finding F-R-6: on this branch after the 2045996c merge the referee's traced peak is 200.9 MB against "
-    "8 x 24.3 MB (the integration build: 155.5 MB; the same 18 windows and ratio 0.99555); .scratch/triage13/fr1.py"))
 def test_f_r_1_the_referee_keeps_one_window_not_the_chain(monkeypatch):
     """F-R-1 (rehearsal on cbdce080): the referee kept every window of its rule-off reference
     (+25 MB per 30 us window; lc_low_pass_sine 8.1 GB, the machine froze). It now reads each
     window once the next is known and releases it: the traced peak stays a few windows
     whatever their number (diode_half_wave_rl_load, 13 windows of <= 21 MB: 300 MB before,
-    104 MB after). tracemalloc sees numpy's buffers on every platform (no ``resource``)."""
+    104 MB after). tracemalloc sees numpy's buffers on every platform (no ``resource``).
+    F-R-6 (update-3.0-follow-ups 9.11): the peak had come back to 178.8 MB against 8 x 20.8 MB
+    (sum of the windows 181 MB). It was not the chain: each window's seam copies and alignment
+    arrays stayed alive through the read of the window before it. Released before that read,
+    the peak is 149.2 MB (macOS, 2026-12-11)."""
     import tracemalloc
 
     import next_defaults_rehearsal as R

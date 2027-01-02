@@ -171,6 +171,8 @@ def scope(builder, result, *,
         ax_list = [ax] * n
 
     lw = 0.4 if tight_lw else 0.8
+    from . import _pulsim
+    units = _pulsim.state_units(builder)   # the axis label's unit, per state column
 
     for i, sig in enumerate(signals):
         ax = ax_list[i] if stack else ax_list[0]
@@ -187,7 +189,7 @@ def scope(builder, result, *,
                 label = f"{sig} (?)"
             else:
                 y = np.array([s[idx] for s in result.states])
-                label = sig
+                label = f"{sig} [{units[idx]}]" if idx < len(units) and units[idx] != "?" else sig
         ax.plot(times * scale, y, lw=lw, label=label)
         if stack:
             ax.set_ylabel(label)

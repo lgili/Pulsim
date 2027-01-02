@@ -15,6 +15,16 @@ import pytest
 import pulsim as p
 from tests.oracles import ideal_switch_reference as ref
 
+from tests._esdirk43_param import generate, trbdf2_integrator  # noqa: E402,F401
+
+# the variable-step event tests also run on integrator='esdirk43'
+# (add-high-order-stiff-integrator 4.3; see tests/_esdirk43_param.py)
+pytestmark = pytest.mark.usefixtures("trbdf2_integrator")
+
+
+def pytest_generate_tests(metafunc):
+    generate(metafunc)
+
 RULE = dict(discontinuity_restart=True)
 TAU = 1e-3
 

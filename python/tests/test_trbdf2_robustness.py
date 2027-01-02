@@ -591,22 +591,61 @@ def test_an_unresolvable_island_is_refused_by_name():
 _EXAMPLES = __import__("pathlib").Path(__file__).resolve().parents[2] / "examples"
 
 
-def test_example_flyback_grind_is_refused_by_name():
+def test_example_flyback_completes_at_the_exact_output():
     """examples/flyback.yaml (doc gates): the switch node has no
     capacitance, so with Q1, its body diode and D_cl all OFF the leakage
-    drives it through g_off alone (tau ~ 3e-14 s). Before: 10 M steps to
-    max_steps at t = 68 us. Now refused after one 200,000-step window
-    (0.40-0.80 M samples recorded, about 1-2 s), naming the nodes."""
+    drives it through g_off alone (tau ~ 3e-14 s). That mode used to grind
+    (refused after 200,000 steps at t = 47 us): its probe-sized solves were
+    left unrefined. Every probe-sized solve is refined to 64 eps now and the
+    run ends at 5 ms; the mean output over the last 0.1 ms equals the exact
+    engine's (19.8084301 V, 1.3e-9 apart measured)."""
     lc = p.load_yaml_file(str(_EXAMPLES / "flyback.yaml"))
     si, n = lc.builder.switch_index_of, len(lc.switch_names)
     fn = p.make_pwm_switch_fn(frequency=100e3, duty=0.5,
                               switch_idx=si("Q1"), num_switches=n)
-    with pytest.raises(p.SimulationAborted) as ei:
-        p.simulate(lc, engine="trbdf2", switch_fn=fn)
+
+    def vout_mean(r):
+        t = np.asarray(r.times)
+        v = np.asarray(r.v("vout")) - np.asarray(r.v("sec_neg"))
+        m = t >= t[-1] - 1e-4
+        return np.trapezoid(v[m], t[m]) / (t[m][-1] - t[m][0])
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(lc, engine="trbdf2", switch_fn=fn)
+        ref = p.simulate(lc, engine="exact", switch_fn=fn, t_end=r.times[-1])
+    assert r.times[-1] == pytest.approx(5e-3, rel=1e-12)
+    assert vout_mean(r) == pytest.approx(vout_mean(ref), rel=1e-6)
+
+
+def test_a_tolerance_below_round_off_is_refused_as_a_grind():
+    """rtol = 1e-12, atol = 1e-15 on examples/phase_shift_full_bridge.yaml (trbdf2): the
+    steps fall to a median 1.2e-14 s (max 2e-12 s over the last 50,000 rows) and stay
+    there; the run is refused by name after its 200,000-step window (t = 20 us; 400,017
+    stored rows on macOS, 187,082 on Windows CI), not run to max_steps. Why the estimate
+    cannot meet that target is not measured here. (trbdf2 at rtol = 1e-11 ground at 383 us
+    until wave 24 and completes now, avg v(vout) 24.17872 V against 24.17867 V at the
+    default; a review measured esdirk43 at rtol 1e-11 still grinding at 345 us and trbdf2
+    at rtol 1e-12, atol 1e-14 at 383.4 us.)"""
+    lc = p.load_yaml_file(str(_EXAMPLES / "phase_shift_full_bridge.yaml"))
+    si, n = lc.builder.switch_index_of, len(lc.switch_names)
+    fn = p.make_phase_shift_full_bridge_fn(
+        100e3, np.pi / 2, si("HS_A"), si("LS_A"), si("HS_B"), si("LS_B"), n, 100e-9)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        with pytest.raises(p.SimulationAborted) as ei:
+            p.simulate(lc, engine="trbdf2", switch_fn=fn, t_end=4e-4, dt=1.2e-6,
+                       rtol=1e-12, atol=1e-15)
     msg = str(ei.value)
-    assert "controller is grinding" in msg and "sw" in msg
+    assert "controller is grinding" in msg and "unresolved fast mode" in msg
+    # the hint names the capacitance-free nodes and the two cures
+    assert "Node(s) mid_a, mid_b" in msg and "tau = L*g_off" in msg
     assert "Coss" in msg and "engine='pwl'" in msg
-    assert len(ei.value.partial.times) < 1_100_000
+    t = np.asarray(ei.value.partial.times)
+    assert 50_000 < len(t) < 10_000_000         # stopped by the window, not max_steps
+    # the stored rows before the refusal did not advance: the last 50,000 cover < 1e-4 of the
+    # span (measured 9.5e-10 s against 4e-8 s); the row count itself is the platform's
+    assert t[-1] - t[-50_000] < 1e-4 * 4e-4
 
 
 def test_example_psfb_completes_with_a_bounded_step_count():

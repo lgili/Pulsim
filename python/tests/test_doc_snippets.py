@@ -97,6 +97,7 @@ DOC_FILES = [
     REPO_ROOT / "docs" / "migration-guide.md",
     REPO_ROOT / "docs" / "known-limitations.md",
     REPO_ROOT / "docs" / "magnetic-models.md",
+    REPO_ROOT / "docs" / "sweeps.md",
     *sorted((REPO_ROOT / "docs" / "tutorials").glob("*.md")),
 ]
 BUDGET_ROWS = 2_900_000  # measured 2,175,414 rows on 77ce4a28: 33 % margin

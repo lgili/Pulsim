@@ -121,9 +121,24 @@ def test_trbdf2_progress_prints_each_quarter(capsys):
 
 
 def _island():
+    # The island (1 mF between x and y) floats once Sx opens at 20 us: every draw aborts
+    # there after >= 116 rows (fuzz seeds 0..60: 51 at the diode probe at 20 us, 10 one
+    # step later). The subject before, g_off = 1e-12 from t = 0, had 2C/h x eps = 2e-9 S
+    # against g_off = 1e-12 S at the 2e-10 s probe: rounding decided whether the probe
+    # factored, and 51 of 61 draws aborted at t = 0 with no row to stream.
     from . import test_trbdf2_robustness as rb
-    b, pwm, t_end = rb._buck_with_island(True, c_f=1e-3, g_off_island=1e-12)
-    return b, t_end, dict(engine="trbdf2", switch_fn=pwm)
+    b, pwm, t_end = rb._buck_with_island(True, c_f=1e-3, g_off_island=0.0)
+    b.add_switch("Sx", "x", "gnd", 1e3, 0.0, form="conductance")
+    n, kx = b.graph.num_switches, b.switch_index_of("Sx")
+
+    def fn(t):
+        m0, m = pwm(t), p.SwitchStateMask(n)
+        for i in range(n):
+            if i != kx and m0.get(i):
+                m.set(i, True)
+        m.set(kx, bool(t < 20e-6))
+        return m
+    return b, t_end, dict(engine="trbdf2", switch_fn=fn)
 
 
 def _newton_stall():

@@ -86,6 +86,16 @@ struct ReinitRecord {
     /// engine attributes no charge (cut sets, ideal-element records, older
     /// results). res.avg / res.integral / the loss summary add it.
     std::vector<Real> charges;
+    /// An inductor cut's impulse volt-seconds [V·s] at each node of `area_nodes`
+    /// (pwl::impulse_node_areas; NaN where the instant's network does not decide
+    /// it; nodes left out hold none). res.avg / res.integral add it to v(node).
+    std::vector<std::string> area_nodes;
+    std::vector<Real> areas;
+    /// The exact engine's per-device share of dW [J] for each of `energy_devices`
+    /// (a projected collapse split by each switch / diode's law over the collapsed
+    /// transient); dW minus their sum is booked to the cause. Empty: dW is the cause's.
+    std::vector<std::string> energy_devices;
+    std::vector<Real> energies;
 };
 
 /// add-complementarity-mode-selection on pwl: one decision site where the
@@ -385,6 +395,12 @@ public:
     /// Continuous-rate control state (xc, xdot, xc_gamma, regions, cmp_states)
     /// when a compiled BlockChain with Continuous blocks ran in this solver.
     std::vector<Real> continuous_control_state;
+    /// trbdf2: each switched diode's turn-off band state (on_peak, on_max,
+    /// on_top of pwl::DiodeEventState, three per diode in registration
+    /// order). Without it a run resumed 1 us before a current zero turned
+    /// off 5e-7 s late. Empty: none recorded (another engine, or an older
+    /// snapshot); the band then rebuilds from the first commits.
+    std::vector<Real> diode_band;
     /// True once populated by a run.
     bool valid = false;
     /// Why a run left its snapshot invalid, when it knows (a route that keeps
@@ -426,10 +442,25 @@ struct NewtonCounters {
     std::uint64_t iterations        = 0;  ///< Newton iterations
     std::uint64_t analyses          = 0;  ///< symbolic analyses
     std::uint64_t factorizations    = 0;  ///< full numeric factorisations
+    std::uint64_t factor_skips      = 0;  ///< factorisations skipped: J bit-equal to the last
     std::uint64_t partial_refactors = 0;  ///< low-rank refactors (stage B)
     std::uint64_t lm_attempts       = 0;  ///< LM factorisation attempts
+    /// LM solves accepted with the residual under tol_res but the last step not
+    /// under tol_dx: at the LM floor (no improving step) or after a stalled run
+    /// of requested LM's plain finishing steps. simulate() warns when > 0.
+    std::uint64_t lm_floor_accepts  = 0;
+    /// Requested-LM solves that spent their budget damped and that a plain Newton
+    /// retake from the solve's start finished instead.
+    std::uint64_t lm_plain_retakes  = 0;
+    /// pwl with declared nominals: step tests passed on a weak island's common mode (its step
+    /// at the round-off of the island's summed KCL; pwl::newton_nominal_island_dx_ok).
+    std::uint64_t nominal_island_accepts = 0;
     /// Iterations of each Newton call, in call order (saturates at 65535).
     std::vector<std::uint16_t> iterations_per_solve;
+    /// pwl with declared nominals: non-empty when a nominal exceeded 10x the largest value its
+    /// kind reached in the run's converged solves, so the cap replaced it (simulate() warns with it;
+    /// Simulation.run_until does not: one segment's peaks are not the whole run's).
+    std::string nominal_cap_note;
 };
 
 /// add-parameter-sensitivities group 5: the run's sensitivities, sampled at the start and at every accepted step
@@ -476,6 +507,9 @@ struct SimulationResult {
     /// voltages to ground are set to round-off only (Python warns once per run).
     std::vector<std::string> floating_island_notes;
 
+    /// pwl: SimulationOptions::store_every of the run (1: every step stored).
+    /// A view that integrates the stored rows aliases on a decimated grid.
+    Size store_every = 1;
     /// Steps taken as SDIRK(2,2) restart steps
     /// (SimulationOptions::discontinuity_restart). 0 with the rule off.
     Size n_restart_steps = 0;
@@ -494,6 +528,12 @@ struct SimulationResult {
     /// 1/g_off; the next step starts from the states) and, of them, those whose
     /// solve failed (also counted in n_right_limit_fallbacks)
     Size n_right_limit_late = 0, n_right_limit_late_failed = 0;
+    /// pwl: of n_right_limit_fallbacks, the counted rows that need no word: those that
+    /// ARE stored (a located turn-off solved through g_off, an in-step impulse's row)
+    /// and those at a re-initialisation with no switch change (a source closing onto
+    /// a capacitor: its ReinitRecord holds the jump). The rest are due rows that are
+    /// missing (a decimated run has no event rows to tell them apart by)
+    Size n_right_limit_solved = 0;
     /// Row 0 (pwl / trbdf2) kept the start vector because the Newton solve
     /// of the circuit's static laws (Shockley / PWL-Newton diode, level-1
     /// MOSFET / IGBT) at t_start did not converge (pwl/consistent_row.hpp).
@@ -714,16 +754,32 @@ struct SimulationResult {
     /// (the event split): after sample `inner_event_after[j]`, at
     /// `inner_event_times[j]`, the left limit (the sub-step that ended
     /// there, under its mask) and the right limit as above (a NaN row:
-    /// none). `has_event_limits` false: no record (Python reads None).
+    /// none); also each piece of a sub-stepped restart interval (a solved
+    /// state; right = left where nothing jumps), so the readers take the
+    /// pieces' lines. `has_event_limits` false: no record (Python reads None).
     bool has_event_limits = false;
     Size event_limit_width = 0;
     Size event_limit_switches = 0;
     std::vector<Size> right_limit_index;
     std::vector<Real> right_limit_states;
     std::vector<std::uint8_t> right_limit_switch_bits;
-    /// trbdf2: how many right limits a gate edge stored (the rest are diode
-    /// landings'). -1: not known (another engine, or the arrays were set).
+    /// Time means of the trajectory between two stored rows, where the engine
+    /// knows more than their chord (wave 26): the j-th covers
+    /// [interval_mean_t0[j], interval_mean_t1[j]] (two stored sample times),
+    /// its mean state row `interval_mean_states[j*w .. (j+1)*w)` (w = the
+    /// state width). esdirk43: its b-weight quadrature over the step's stages
+    /// (as the in-kernel losses). Readers match the rows by time and ignore an
+    /// entry whose times are not two adjacent rows.
+    std::vector<Real> interval_mean_t0, interval_mean_t1, interval_mean_states;
+    /// trbdf2: how many right limits a step starts from: a gate edge's, a start
+    /// settle's or a chatter break's (the rest are diode landings'). -1: not known
+    /// (another engine, or the arrays were set).
     std::int64_t gate_edge_right_limits = -1;
+    /// The stored rows that are no step's end (increasing): trbdf2's post-edge and
+    /// post-event probe rows, the state a probe reached just after an event (the
+    /// next step starts from the event's row, at its right limit). Every other row
+    /// is a step's end. Empty on the other engines.
+    std::vector<Size> probe_rows;
     std::vector<Size> inner_event_after;
     std::vector<Real> inner_event_times;
     std::vector<Real> inner_event_left, inner_event_right;
@@ -741,6 +797,12 @@ struct SimulationResult {
     std::vector<Size> quadrature_after;
     std::vector<Real> quadrature_times, quadrature_states;
     std::vector<std::uint8_t> quadrature_switch_bits, quadrature_held;
+    /// In a run with a static Newton law (empty otherwise), per line start: `c` (NaN: the
+    /// start is a solved state) and the stage-1 state X1 (width `event_limit_width`) of a
+    /// start that is the stage combination q = c·X1 + (1 − c)·X2, so a reading nonlinear in
+    /// the state takes c·r(X1) + (1 − c)·r(X2) there, not r(q) (ll13's freewheel diode read
+    /// 1.7e8 A at q; its stage values give the step's charge and energy).
+    std::vector<Real> quadrature_stage_c, quadrature_stage1;
 
     /// add-pwl-igbt-and-thyristor 2.2: per sample, the gate bit `g` each
     /// gated device was decided under (the COMMANDED state; the stamped
@@ -992,6 +1054,69 @@ inline void decimate_accepted(SimulationResult& r, Size n) {
         new_of[k] = rows.size();
         if (keep[k]) rows.push_back(k);
     }
+    // wave 27: each kept interval's mean, time-weighted over the full run's
+    // intervals it merges (exact: a mean is an integral over its length). A
+    // sub-interval takes its stored mean (esdirk43) or else the full run's
+    // line from its start's right limit, so a decimated res.avg reads the
+    // undecimated one (the chord of the kept rows read 17.06 V for 23.9994 V
+    // at store_every 10). An inner event or a restart-rule start inside keeps
+    // the kept rows' line (no mean); a single-interval keep keeps its own.
+    {
+        const Size W = static_cast<Size>(r.states.cols());
+        std::vector<std::uint8_t> split(N, 0);   // a line start other than the row's
+        for (const Size k : r.inner_event_after) if (k < N) split[k] = 1;
+        for (const Size k : r.quadrature_after) if (k < N) split[k] = 1;
+        std::vector<Size> mean_of(N, N);   // interval k (ending at row k) -> its stored mean
+        const Size M = r.interval_mean_t0.size();
+        if (W > 0 && r.interval_mean_states.size() == M * W) {
+            for (Size j = 0; j < M; ++j) {
+                const auto it = std::lower_bound(r.times.begin(), r.times.end(), r.interval_mean_t1[j]);
+                if (it == r.times.begin() || it == r.times.end() || *it != r.interval_mean_t1[j]) continue;
+                const Size k = static_cast<Size>(it - r.times.begin());
+                if (r.times[k - 1] == r.interval_mean_t0[j] && mean_of[k] == N) mean_of[k] = j;
+            }
+        }
+        std::vector<Size> rl_of(N, N);   // row -> its right limit's slot
+        if (r.right_limit_states.size() == r.right_limit_index.size() * W)
+            for (Size j = 0; j < r.right_limit_index.size(); ++j)
+                if (r.right_limit_index[j] < N) rl_of[r.right_limit_index[j]] = j;
+        std::vector<Real> t0s, t1s, ms;
+        Vector acc(static_cast<Index>(W));
+        const Real* X = r.states.data();
+        for (Size a = 0; W > 0 && r.states.size() == N && a + 1 < rows.size(); ++a) {
+            const Size k0 = rows[a], k1 = rows[a + 1];
+            if (k1 == k0 + 1) {   // one interval: its own mean, if it has one
+                if (mean_of[k1] == N) continue;
+                acc = Eigen::Map<const Vector>(r.interval_mean_states.data() + mean_of[k1] * W,
+                                               static_cast<Index>(W));
+            } else {
+                acc.setZero();
+                bool ok = true;
+                for (Size k = k0 + 1; k <= k1 && ok; ++k) {
+                    const Real hk = r.times[k] - r.times[k - 1];
+                    if (mean_of[k] != N) {
+                        acc += hk * Eigen::Map<const Vector>(r.interval_mean_states.data() + mean_of[k] * W,
+                                                             static_cast<Index>(W));
+                    } else if (split[k - 1]) {
+                        ok = false;
+                    } else {
+                        const Real* s = rl_of[k - 1] != N ? r.right_limit_states.data() + rl_of[k - 1] * W
+                                                          : X + (k - 1) * W;
+                        acc += (Real{0.5} * hk) * (Eigen::Map<const Vector>(s, static_cast<Index>(W))
+                                                   + Eigen::Map<const Vector>(X + k * W, static_cast<Index>(W)));
+                    }
+                }
+                if (!ok) continue;
+                acc /= r.times[k1] - r.times[k0];
+            }
+            t0s.push_back(r.times[k0]);
+            t1s.push_back(r.times[k1]);
+            ms.insert(ms.end(), acc.data(), acc.data() + W);
+        }
+        r.interval_mean_t0 = std::move(t0s);
+        r.interval_mean_t1 = std::move(t1s);
+        r.interval_mean_states = std::move(ms);
+    }
     auto take = [&](auto& v, Size w) {   // a per-row table of width w
         if (w == 0 || v.size() != N * w) return;
         Size out = 0;
@@ -1011,6 +1136,8 @@ inline void decimate_accepted(SimulationResult& r, Size n) {
     take(r.times, 1);
     for (auto& k : r.right_limit_index) if (k < N) k = new_of[k];
     for (auto& k : r.inner_event_after) if (k < N) k = new_of[k];
+    std::erase_if(r.probe_rows, [&](Size k) { return k >= N || !keep[k]; });
+    for (auto& k : r.probe_rows) k = new_of[k];
     if (!r.quadrature_after.empty()) {   // a line start only where its step stays whole
         const Size w = r.event_limit_width, nb = r.event_limit_switches;
         Size out = 0;
@@ -1024,6 +1151,11 @@ inline void decimate_accepted(SimulationResult& r, Size n) {
                         r.quadrature_states.begin() + static_cast<std::ptrdiff_t>(out * w));
             std::copy_n(r.quadrature_switch_bits.begin() + static_cast<std::ptrdiff_t>(j * nb), nb,
                         r.quadrature_switch_bits.begin() + static_cast<std::ptrdiff_t>(out * nb));
+            if (!r.quadrature_stage_c.empty()) {
+                r.quadrature_stage_c[out] = r.quadrature_stage_c[j];
+                std::copy_n(r.quadrature_stage1.begin() + static_cast<std::ptrdiff_t>(j * w), w,
+                            r.quadrature_stage1.begin() + static_cast<std::ptrdiff_t>(out * w));
+            }
             ++out;
         }
         r.quadrature_after.resize(out);
@@ -1031,6 +1163,10 @@ inline void decimate_accepted(SimulationResult& r, Size n) {
         r.quadrature_held.resize(out);
         r.quadrature_states.resize(out * w);
         r.quadrature_switch_bits.resize(out * nb);
+        if (!r.quadrature_stage_c.empty()) {
+            r.quadrature_stage_c.resize(out);
+            r.quadrature_stage1.resize(out * w);
+        }
     }
     for (auto& k : r.switch_state_unsolved) if (k < N) k = new_of[k];
     for (auto& rr : r.reinit_records) {

@@ -239,8 +239,28 @@ def test_a_parasitic_mode_at_rounding_does_not_set_the_output_step():
     t = np.asarray(on.times)
     assert np.all(np.diff(t) >= 0)
     og = on.diagnostics["output_grid"]
-    assert (og["n_output_capped"], og["n_output_unbounded"], og["output_budget_t"]) == (0, 0, None)
+    assert (og["n_output_capped"], og["output_budget_t"]) == (0, None)
     assert len(t) - len(off.times) <= 1300
+    # n_output_unbounded is not asserted 0: one mode of this circuit sits at the tier-1 cliff
+    # (exact_lti.hpp: kappa2(V) <= 1e-10/u and propagator defect <= 1e-10), so rounding decides
+    # whether its steps are certified. Under the fuzz plugin (8 ulp on R / C) 44 of 61 draws
+    # (seeds 0..60) put it on tier 2: n_output_unbounded = 679 every time, 0 otherwise. The
+    # answer does not move: the six inductor currents' chords against a dense dt = 1e-6 exact
+    # grid read 9.954e-6 of their range on all 61 draws, inside output_rtol = 1e-5 (the rule's
+    # own promise, tol = rtol x range so far <= rtol x range). Control: the same samples with
+    # every second one dropped miss that band (3.98e-5 nominal, 9.09e-5 at seed 1).
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        dense = pulsim.simulate(_bridges(2), 0.02, engine="exact", dt=1e-6)
+    td = np.asarray(dense.times)
+
+    def chord_err(step):
+        return max(np.abs(np.interp(td, t[::step], np.asarray(on.i(L))[::step])
+                          - np.asarray(dense.i(L))).max() / np.ptp(np.asarray(dense.i(L)))
+                   for L in [f"L{k}{ph}" for k in (0, 1) for ph in "abc"])
+
+    assert chord_err(1) <= 1e-5
+    assert chord_err(2) > 1e-5
 
 
 def test_the_run_budget_stops_the_rule_with_one_warning(monkeypatch):
@@ -257,8 +277,10 @@ def test_the_run_budget_stops_the_rule_with_one_warning(monkeypatch):
     with warnings.catch_warnings(record=True) as w:
         warnings.simplefilter("always")
         r = pulsim.simulate(b, 2e-3, engine="exact", output_rtol=1e-4)
-    budget = [x for x in w if "sample budget" in str(x.message)]
+    budget = [x for x in w if "stored-row budget" in str(x.message)]
     assert len(budget) == 1 and budget[0].category is RuntimeWarning
+    # wave 61b: it named engine='exact', output_rtol=... (never passed) and not dt_out
+    assert "dt_out" in str(budget[0].message) and "'exact'" not in str(budget[0].message)
     tb = r.diagnostics["output_grid"]["output_budget_t"]
     assert tb is not None and 0.0 < tb < 2e-3
     t = np.asarray(r.times)
@@ -359,6 +381,8 @@ def _output_grid_reference(native_res, ncol, t_start):
     og["n_output_samples"] = int(native_res.get("n_output_samples", 0))
     og["n_output_floored"] = int(native_res.get("n_output_floored", 0))
     og["n_output_inconsistent"] = int(native_res.get("n_output_inconsistent", 0))   # F-X-8
+    for k in ("n_output_g_pass", "n_output_g_skipped"):   # F-X-8 second solves (round 71c)
+        og[k] = int(native_res.get(k, 0))
     fr = np.asarray(native_res.get("output_floor_row", []), dtype=float)
     og["output_floor_max"] = float(fr.max()) if fr.size else 0.0
     og["output_floor_by_column"] = fr[-ncol:] if fr.size >= ncol > 0 else np.zeros(ncol)
@@ -384,7 +408,8 @@ def _output_grid_reference(native_res, ncol, t_start):
 def test_the_output_grid_dict_is_the_python_definition(ncol, t_start, budget):
     from pulsim import _pulsim as k
     raw = {"n_output_capped": 2, "n_output_unbounded": 1, "n_output_samples": 41,
-           "n_output_floored": 3, "output_floor_row": [1e-15, 4e-15, 2e-15, 3e-15, 5e-16],
+           "n_output_floored": 3, "n_output_g_pass": 4, "n_output_g_skipped": 9,
+           "output_floor_row": [1e-15, 4e-15, 2e-15, 3e-15, 5e-16],
            "n_projections": 5, "projection_max_row": [0.5, 2.0, 0.0, 7.0, 1.0],
            "projection_records": np.array([(1e-5, 2.0, 1, 1e-12), (2e-5, 7.0, 3, 2e-12),
                                            (3e-5, 1.0, 4, 1e-12), (4e-5, 0.5, -1, 1e-12)]),

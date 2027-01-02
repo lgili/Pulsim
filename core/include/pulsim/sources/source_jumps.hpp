@@ -129,6 +129,27 @@ bool source_jump_in(const pwl::DevicePool& pool,
     return false;
 }
 
+/// Does any built-in source jump within the CLOSED window [t - half, t + half]?
+/// The step-start restart check: the half-open count cancels a jump that is
+/// "at" both ends, which happens once the snap tolerance (64 eps max(T, |t|))
+/// exceeds `half` (period 1 s at dt 10 ns: 1.4e-14 s vs 1e-14 s, row 36).
+template <bool Corners = false>
+bool source_jump_near(const pwl::DevicePool& pool, const topology::Graph& graph,
+                      Real t, Real half) {
+    for (Index b_id = 0; b_id < graph.num_branches(); ++b_id) {
+        if (graph.branch(b_id).kind != topology::BranchKind::Source) continue;
+        bool hit = false;
+        detail::for_each_family<Corners>(pool, b_id,
+            [&](Real off, Real T, Real th, bool all_n) {
+                const auto a = detail::count_family(t - half, off, T, th, all_n);
+                const auto b = detail::count_family(t + half, off, T, th, all_n);
+                if (b.le - a.le + a.at > Real{0}) hit = true;
+            });
+        if (hit) return true;
+    }
+    return false;
+}
+
 /// First jump of any built-in source strictly after `t` (snapped like
 /// `value_at`); +inf when none. add-fixed-step-event-splitting locates
 /// the jumps that fall inside a step with it.

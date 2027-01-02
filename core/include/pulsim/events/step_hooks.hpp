@@ -108,6 +108,13 @@ struct StepRunView {
     /// row (the one that closes KCL there; the start companion's i_prev
     /// otherwise). nullptr: the companion's i_prev.
     const Real* row0_cap = nullptr;
+    /// Set only during an `event` whose right side is not the probe: per history entry, a
+    /// capacitor's current at that row (nullptr: read through the probe's companion).
+    const Real* cap_event = nullptr;
+    /// Set by `line_stage` for the next `line` only: its start is the stage combination
+    /// c·X1 + (1 − c)·X2 (StepLines::qc_*), X1 here; nullptr: a solved start.
+    const Vector* q1_start = nullptr;
+    Real qc_start = 0;
 };
 
 class StepHooks {
@@ -168,6 +175,15 @@ public:
                const Vector& x_right, const topology::SwitchStateMask& mask_right) {
         flush_steps();   // the sink sees its steps before an event at their end
         for (const auto& f : event_) f(t, x_left, mask_left, x_right, mask_right);
+    }
+    /// The same with a right side that is not a probe (TR-BDF2's held-state right limit):
+    /// `cap_right` gives each history entry's capacitor current there (`StepRunView::cap_event`).
+    void event(Real t, const Vector& x_left, const topology::SwitchStateMask& mask_left,
+               const Vector& x_right, const topology::SwitchStateMask& mask_right,
+               const Real* cap_right) {
+        view_.cap_event = cap_right;
+        event(t, x_left, mask_left, x_right, mask_right);
+        view_.cap_event = nullptr;
     }
     // probes 3.1: the fixed engine without the restart rule, asked by a
     // listener: at the grid point t where a step's stamp or a built-in
@@ -332,7 +348,14 @@ public:
         sink_(sink_ctx_, t0, &xs, &ms, t, xe, me);
         view_.cap_start = view_.cap_end = nullptr;
         view_.st_start = view_.st_end = nullptr;
+        view_.q1_start = nullptr;
         view_.line = false;
+    }
+    /// The next `line`'s start is a stage combination with weight c and stage 1 `x1`
+    /// (nullptr: a solved start); reset by that `line`.
+    void line_stage(const Vector* x1, Real c) noexcept {
+        view_.q1_start = x1;
+        view_.qc_start = c;
     }
     /// Hand the batched steps to the sink (no-op when none are held).
     void flush_steps() {

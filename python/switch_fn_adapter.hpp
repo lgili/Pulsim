@@ -8,10 +8,15 @@
 // trbdf2, sampled every h/4, and a 1 µs window in a 1 ms period was
 // never seen (0 of 40 gate events).
 
+#include <pybind11/eigen.h>
 #include <pybind11/functional.h>
+#include <pybind11/numpy.h>
 #include <pybind11/pybind11.h>
 
 #include <functional>
+#include <memory>
+#include <stdexcept>
+#include <string>
 
 #include "pulsim/blockchain/chain.hpp"
 #include "pulsim/numeric/types.hpp"
@@ -21,6 +26,17 @@
 #include "pulsim/topology/switch_state.hpp"
 
 namespace pulsim_bindings_common {
+
+/// > 0 while a Python switch function is being evaluated (this thread): a control graph's
+/// get() made there decides a gate (BlockChain.gate_read: used, refused when non-finite);
+/// made anywhere else (a step observer, after the run) it is monitoring.
+inline thread_local int in_switch_fn = 0;
+struct InSwitchFn {
+    InSwitchFn() noexcept { ++in_switch_fn; }
+    ~InSwitchFn() { --in_switch_fn; }
+    InSwitchFn(const InSwitchFn&) = delete;
+    InSwitchFn& operator=(const InSwitchFn&) = delete;
+};
 
 struct SwitchFnAdapter {
     std::function<pulsim::topology::SwitchStateMask(pulsim::Real)> fn;
@@ -68,10 +84,41 @@ inline SwitchFnAdapter adapt_switch_fn(const pybind11::object& obj) {
         a.fn = [p](Real t) { return (*p)(t); };
         a.next_edge = [p](Real t) { return p->next_edge_after(t); };
     } else {
-        a.fn = obj.cast<std::function<
-            pulsim::topology::SwitchStateMask(Real)>>();
+        a.fn = [fn = obj.cast<std::function<
+                    pulsim::topology::SwitchStateMask(Real)>>()](Real t) {
+            try {
+                const InSwitchFn in_fn;
+                return fn(t);
+            } catch (const py::cast_error& e) {
+                std::string why = e.what();
+                throw std::invalid_argument(
+                    "switch_fn(t) must return a SwitchStateMask: " +
+                    why.substr(0, why.find(" to C++")));
+            } catch (const py::reference_cast_error&) {   // None: pybind would read it
+                throw std::invalid_argument(                 // as an overload mismatch
+                    "switch_fn(t) must return a SwitchStateMask, not None");
+            }
+        };
     }
     return a;
+}
+
+/// A Python schedule's `next_edge_after` method; a return that is not a number
+/// (None, a string) is refused by name, not left to pybind's anonymous cast error.
+inline std::function<pulsim::Real(pulsim::Real)> py_next_edge(const pybind11::object& obj) {
+    namespace py = pybind11;
+    return [fn = obj.attr("next_edge_after").cast<std::function<pulsim::Real(pulsim::Real)>>()](
+               pulsim::Real t) {
+        try {
+            const InSwitchFn in_fn;   // the oracle decides the gate's edges: a gate read too
+            return fn(t);
+        } catch (const py::cast_error&) {
+            throw std::invalid_argument(
+                "switch_fn.next_edge_after(t) must return a number (the first edge strictly "
+                "after t, or +inf for no more edges); it returned another type at t = " +
+                std::to_string(t));
+        }
+    };
 }
 
 /// Same, refusing every mask whose width is not `num_switches`.
@@ -84,6 +131,51 @@ inline SwitchFnAdapter adapt_switch_fn(const pybind11::object& obj,
         return m;
     };
     return a;
+}
+
+/// A Python b_extra_fn whose return is not a 1-D sequence of numbers is
+/// refused by name (a ValueError), not left to pybind's anonymous cast
+/// error, which the engines' step retries turned into an abort.
+inline pulsim::solver::BExtraFn named_b_extra(pulsim::solver::BExtraFn fn) {
+    return [fn = std::move(fn)](pulsim::Real t) {
+        try {
+            return fn(t);
+        } catch (const pybind11::cast_error& e) {
+            std::string why = e.what();
+            why = why.substr(0, why.find(" to C++"));
+            throw std::invalid_argument(
+                "b_extra_fn(t) must return a 1-D sequence of numbers, one per "
+                "state variable: " + why);
+        }
+    };
+}
+
+/// A Python b_extra_fn as a BExtraFn. pybind's Eigen caster also takes an
+/// (n, 1) column; the control-graph merge and run_ac_sweep refuse it, so every
+/// engine refuses any array that is not 1-D. The callable is released under
+/// the GIL (the std::function may die on a thread that does not hold it).
+inline pulsim::solver::BExtraFn py_b_extra(const pybind11::object& obj) {
+    namespace py = pybind11;
+    std::shared_ptr<py::object> h(new py::object(obj), [](py::object* p) {
+        py::gil_scoped_acquire gil;
+        delete p;
+    });
+    return named_b_extra([h](pulsim::Real t) -> pulsim::Vector {
+        py::gil_scoped_acquire gil;
+        py::object r = (*h)(t);
+        if (py::isinstance<py::array>(r)) {
+            const auto a = py::reinterpret_borrow<py::array>(r);
+            if (a.ndim() != 1) {
+                std::string shape = "(";
+                for (py::ssize_t k = 0; k < a.ndim(); ++k)
+                    shape += (k ? ", " : "") + std::to_string(a.shape(k));
+                throw std::invalid_argument(
+                    "b_extra_fn(t) must return a 1-D sequence of numbers, one per "
+                    "state variable: got an array of shape " + shape + ")");
+            }
+        }
+        return r.cast<pulsim::Vector>();
+    });
 }
 
 /// A b_extra_fn argument as (fn, next_jump_after). A control graph's
@@ -101,7 +193,7 @@ inline void resolve_b_extra(const pybind11::object& obj,
         };
         return;
     }
-    fn = obj.cast<pulsim::solver::BExtraFn>();
+    fn = py_b_extra(obj);
     if (pybind11::hasattr(obj, "next_jump_after")) {
         next_jump = obj.attr("next_jump_after")
                         .cast<std::function<pulsim::Real(pulsim::Real)>>();
@@ -136,6 +228,7 @@ inline pybind11::dict trbdf2_stats_dict(const pulsim::solver::TrBdf2Stats& st) {
     d["n_diode_events"] = st.n_diode_events;
     d["n_solves"]       = st.n_solves;
     d["n_chatter_breaks"] = st.n_chatter_breaks;
+    d["n_hidden_windows"] = st.n_hidden_windows;
     d["n_forced_accepts"] = st.n_forced_accepts;
     d["n_ctrl_ticks"]     = st.n_ctrl_ticks;
     d["control_tick_counts"] = st.ctrl_tick_counts;
@@ -170,6 +263,12 @@ inline pybind11::dict trbdf2_stats_dict(const pulsim::solver::TrBdf2Stats& st) {
     d["n_conditioning_rejects"] = st.n_conditioning_rejects;
     d["h_conditioning_floor"] = st.h_conditioning_floor;
     d["n_floor_rejects"] = st.n_floor_rejects;
+    d["n_interp_rejects"] = st.n_interp_rejects;
+    d["n_interp_standdowns"] = st.n_interp_standdowns_jump + st.n_interp_standdowns_floor
+        + st.n_interp_standdowns_newton;
+    d["n_interp_standdowns_jump"] = st.n_interp_standdowns_jump;
+    d["n_interp_standdowns_floor"] = st.n_interp_standdowns_floor;
+    d["n_interp_standdowns_newton"] = st.n_interp_standdowns_newton;
     return d;
 }
 

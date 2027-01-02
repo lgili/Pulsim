@@ -97,3 +97,37 @@ def test_the_ladder_composes_over_the_whole_sweep():
         v = np.asarray(res.v("vout"))
         assert np.isfinite(v).all(), (vpk, k, dt)
         assert v.max() == pytest.approx(vpk - 0.7, rel=0.03), (vpk, k, dt)
+
+
+def _follower_buck(tr, kappa):
+    # IGBT gate driven from ground: an emitter follower. At the freewheel diode's turn-on the
+    # trbdf2 diode probe (diode OFF) holds node sw only by the logistic channel and h/(2L):
+    # Newton proposed 2e6 V steps that 8 halvings could not shrink, and 2-cycled to an abort.
+    T = 1 / 20e3
+    b = p.CircuitBuilder()
+    b.add_voltage_source("Vdc", "p", "gnd", 24.0)
+    b.add_igbt_level1("Q", "p", "sw", "g", 1.5, 0.05, kappa=kappa)
+    b.add_pulse_voltage_source("Vg", "g", "gnd", 0.0, 40.0, 1e-7, 0.5 * T, T, tr, tr)
+    b.add_diode("D", "gnd", "sw", 1e3, 1e-9)
+    b.add_inductor("L", "sw", "o", 100e-6)
+    b.add_capacitor("C", "o", "gnd", 10e-6)
+    b.add_resistor("RL", "o", "gnd", 2.0)
+    return b, 10 * T
+
+
+@pytest.mark.parametrize("kappa", [10.0, 100.0])
+@pytest.mark.parametrize("tr", [1e-8, 1e-7, 1e-6])
+def test_trbdf2_runs_a_follower_igbt_with_a_gate_ramp(tr, kappa):
+    def avg(res):
+        t, v = np.asarray(res.times), np.asarray(res.v("o"))
+        m = t >= 5 * (1 / 20e3)
+        return np.trapezoid(v[m], t[m]) / (t[m][-1] - t[m][0])
+
+    b, t_end = _follower_buck(tr, kappa)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        got = avg(p.simulate(b, t_end=t_end, engine="trbdf2"))
+        b, _ = _follower_buck(tr, kappa)
+        ref = avg(p.simulate(b, t_end=t_end, engine="pwl", dt=2e-8))
+    # measured 4e-6 .. 1.2e-5 (pwl's own dt 2e-8 discretisation of the ramp)
+    assert got == pytest.approx(ref, rel=1e-4)

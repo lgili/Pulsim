@@ -20,6 +20,16 @@ from scipy.linalg import expm
 
 import pulsim as p
 
+from tests._esdirk43_param import generate, per_integrator, trbdf2_integrator  # noqa: E402,F401
+
+# the variable-step event tests also run on integrator='esdirk43'
+# (add-high-order-stiff-integrator 4.3; see tests/_esdirk43_param.py)
+pytestmark = pytest.mark.usefixtures("trbdf2_integrator")
+
+
+def pytest_generate_tests(metafunc):
+    generate(metafunc)
+
 VIN, L, C, GON, GOFF, T, T0 = 24.0, 100e-6, 47e-6, 1e3, 1e-9, 1e-5, 2e-6
 NPER = 400
 PERIODS = (1, 2, 3, 5, 10, 50, 100, 399)
@@ -70,14 +80,9 @@ def _post_edge_step(t, te):
     return t[k + 1] - t[k]
 
 
-@pytest.fixture(scope="module")
-def ccm():
-    return _buck(1.0, 0.5)
-
-
-@pytest.fixture(scope="module")
-def dcm():
-    return _buck(50.0, 0.3)
+# one run per integrator (tests/_esdirk43_param.py)
+ccm = pytest.fixture(name="ccm")(per_integrator(lambda: _buck(1.0, 0.5)))
+dcm = pytest.fixture(name="dcm")(per_integrator(lambda: _buck(50.0, 0.3)))
 
 
 def test_ccm_post_edge_step_and_steps_per_period(ccm):

@@ -706,3 +706,100 @@ def test_pwl_saturating_pi_holds_at_its_bound():
     assert float(r.v("u")[-1]) == pytest.approx(2.0, rel=1e-9)
     # closed form 2 (1 - exp(-t/RC)) after saturation; both engines agree to 3e-8
     assert float(r.v("vout")[-1]) == pytest.approx(float(ref.v("vout")[-1]), rel=1e-6)
+
+
+def _freewheel_cell(case: str, pwm: bool = False):
+    """An RL load fed by S1, freewheeling through diodes when S1 opens; S1 is driven by a
+    hysteretic comparator on i(L) (or, with `pwm`, by a 10 kHz time gate while the same
+    comparator chain is attached as the step observer)."""
+    b = p.CircuitBuilder()
+    b.add_voltage_source("Vin", "in", "gnd", 10.0)
+    b.add_switch("S1", "in", "sw", 1e8, 1e-12)
+    if case == "par2":    # two parallel freewheel diodes, V_f 0.7 / 1.5 V: only D1 conducts
+        b.add_diode("D1", "gnd", "sw", 1e3, 1e-12, V_f=0.7)
+        b.add_diode("D2", "gnd", "sw", 1e3, 1e-12, V_f=1.5)
+        th, hy, L, R = 5.0, 1.0, 1e-3, 1.0
+    elif case == "ser":   # a series pair D1-D2 with a lower-threshold clamp D3 across D2
+        b.add_diode("D1", "mid", "sw", 1e3, 1e-12, V_f=0.7)
+        b.add_diode("D2", "gnd", "mid", 1e3, 1e-12, V_f=0.7)
+        b.add_diode("D3", "gnd", "mid", 1e3, 1e-12, V_f=0.3)
+        th, hy, L, R = 5.0, 1.0, 1e-3, 1.0
+    else:                 # "ideal2": two parallel ideal branch diodes (a loop when both ON)
+        b.add_diode("D1", "gnd", "sw", None, 1e-12, form="branch", R_on=0.0)
+        b.add_diode("D2", "gnd", "sw", None, 1e-12, form="branch", R_on=0.0)
+        th, hy, L, R = 3.0, 0.8, 5e-4, 2.0
+    b.add_resistor("R", "sw", "n1", R)
+    b.add_inductor("L", "n1", "gnd", L)
+    ch = p.MixedDomainBlockChain(rate=p.Continuous)
+    ch.add("cmp", p.Comparator(threshold=th, hysteresis=hy, output_high=0.0, output_low=1.0,
+                               state=False),
+           inputs=dict(input_value="current:L"), output="gate")
+    obs = ch.make_step_observer(b)
+    if pwm:
+        k = int(b.switch_index_of("S1"))
+
+        def gate(t):
+            m = p.SwitchStateMask(3)   # S1, D1, D2
+            m.set(k, (t % 1e-4) < 5e-5)
+            return m
+    else:
+        gate = ch.gate(b, {"gate": "S1"})
+    return b, obs, gate
+
+
+def _masks_after_s1_edges(b, r):
+    idx = []
+    for n in ("S1", "D1", "D2", "D3"):
+        try:
+            idx.append(int(b.switch_index_of(n)))
+        except Exception:
+            pass
+    ss = np.asarray([[row[k] for k in idx] for row in r.switch_states], bool)
+    e = np.where(ss[1:, 0] != ss[:-1, 0])[0] + 1
+    # the event row and the row after it: the mask each engine decided at the edge
+    return [("".join("1" if v else "0" for v in ss[j]),
+             "".join("1" if v else "0" for v in ss[min(j + 1, len(ss) - 1)])) for j in e]
+
+
+@pytest.mark.parametrize("case", ["par2", "ser", "ideal2"])
+def test_trbdf2_comparator_event_settle_reads_dsed_masks(case):
+    """At a comparator event that opens S1 onto the freewheel diodes, trbdf2 decides the same
+    mask as the exact engine at every edge. Before: the settle re-solved the pre-event mask on
+    every round (par2 recorded both diodes ON, i(D2) = -397 A, v(sw) = -1.10 V for dsed's
+    -0.7055 V; ser: -197 A), and probing each round's bits without pwl's round-off floor turned
+    a released ideal diode (ideal2, v = 0 exactly) back ON into its loop: a refusal."""
+    t_end = 2.5e-3 if case != "ideal2" else 1.5e-3
+    b, obs, gate = _freewheel_cell(case)
+    ref = p.simulate(b, t_end, engine="exact", step_observer=obs, switch_fn=gate,
+                     rtol=1e-9, atol=1e-12)
+    b, obs, gate = _freewheel_cell(case)
+    r = p.simulate(b, t_end, engine="trbdf2", step_observer=obs, switch_fn=gate,
+                   rtol=1e-8, atol=1e-11)
+    m_ref, m_tr = _masks_after_s1_edges(b, ref), _masks_after_s1_edges(b, r)
+    assert len(m_ref) >= 6
+    n = min(len(m_ref), len(m_tr))
+    assert abs(len(m_ref) - len(m_tr)) <= 1   # the last edge may fall either side of t_end
+    assert m_tr[:n] == m_ref[:n]
+    if case != "ser":
+        # a real miss reads hundreds of amperes; D2's OFF leak is ~1e-12 A
+        assert float(np.max(np.abs(r.i("D2")))) < 1e-6
+
+
+def test_trbdf2_time_edge_with_a_continuous_observer_keeps_a_released_ideal_diode_off():
+    """A 10 kHz time gate opens S1 onto two parallel ideal freewheel diodes while a continuous
+    comparator chain is attached (the engine's nonlinear-refresh path, which has no noise bound).
+    The edge's cascade releases D2 from the loop; its voltage then reads 0 = V_th exactly and the
+    raw law turned it back ON: the run was refused (ideal_voltage_loop). pwl's round-off floor
+    keeps it OFF, as the exact engine and the observer-free run decide."""
+    b, obs, gate = _freewheel_cell("ideal2", pwm=True)
+    ref = p.simulate(b, 1e-3, engine="exact", step_observer=obs, switch_fn=gate,
+                     rtol=1e-9, atol=1e-12)
+    b, obs, gate = _freewheel_cell("ideal2", pwm=True)
+    r = p.simulate(b, 1e-3, engine="trbdf2", step_observer=obs, switch_fn=gate,
+                   rtol=1e-8, atol=1e-11)
+    m_ref, m_tr = _masks_after_s1_edges(b, ref), _masks_after_s1_edges(b, r)
+    assert len(m_ref) >= 18 and abs(len(m_ref) - len(m_tr)) <= 1
+    n = min(len(m_ref), len(m_tr))
+    assert m_tr[:n] == m_ref[:n]
+    assert float(np.max(np.abs(r.i("D2")))) < 1e-6
+    assert float(r.i("L")[-1]) == pytest.approx(float(ref.i("L")[-1]), rel=1e-6)

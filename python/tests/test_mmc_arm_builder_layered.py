@@ -141,11 +141,11 @@ class TestL2:
         expected = (0.5 * 4.0 / params.c_arm) * (duration + dt)
         assert arm.v_C == pytest.approx(expected, rel=0.02)
 
-    def test_dead_time_reduces_charging_rate_for_positive_current(self):
-        """With t_dead > 0 and i_b > 0, free-wheel SMs are bypassed,
-        which *reduces* the effective m_b at every transition. The
-        L2 v_C should rise slightly less than the L1 (no-dead-time)
-        equivalent over the same window."""
+    def test_dead_time_raises_charging_rate_for_positive_current(self):
+        """With t_dead > 0 and i_b > 0, dead-time SMs conduct through the
+        upper diode, i.e. stay *inserted*: each inserted -> bypass edge
+        keeps the SM inserted t_dead longer (the bypass -> inserted edge
+        changes nothing), so the effective duty is m + f_carrier·t_dead."""
         # L2 with dead-time
         b1 = p.CircuitBuilder()
         params_l2 = p.MmcArmEquivalentParams(
@@ -179,16 +179,12 @@ class TestL2:
                        step_observer=obs1, b_extra_fn=bex1,
                        start_from_dc_op=True)
 
-        # L2 should charge less due to dead-time bypass losses.
-        assert arm_l2.v_C < arm_l1.v_C, (
-            f"L2 v_C ({arm_l2.v_C}) should be ≤ L1 ({arm_l1.v_C}) "
-            "due to dead-time"
-        )
-        # But not vastly less — dead-time duty for these params is
-        # 2·N·f·t_dead = 2·8·2000·20e-6 = 64 % → the L2 rate is roughly
-        # 36 % of L1. Be lenient (10 %–95 %).
+        # (0.5 + 2000 * 20e-6) / 0.5 = 1.08; each window ends on a step,
+        # and PS-PWM edges fall within one dt (1e-6 of 2.5e-4 per period)
         ratio = arm_l2.v_C / arm_l1.v_C
-        assert 0.10 < ratio < 0.95, f"unexpected L2/L1 ratio = {ratio:.3f}"
+        assert ratio == pytest.approx(1.08, rel=0.01), (
+            f"unexpected L2/L1 ratio = {ratio:.4f}"
+        )
 
     def test_state_carries_through_observer(self):
         """The MmcArmEquivalent.state object should accumulate

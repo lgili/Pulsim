@@ -7,15 +7,15 @@ ramp triggers a burst of per-SM toggles, and the L2 model shows
 the characteristic ``t_dead``-wide free-wheel "notches" in the arm
 voltage that L1 misses entirely.
 
-We hold ``i_b`` positive throughout so free-wheel SMs are *bypassed*
-(D2 conducts), and the dead-time notches *subtract* from v_b. Flip
-``I_B`` to a negative value to see the symmetric "inserted-during-
-dead-time" behaviour where notches *add* to v_b instead.
+We hold ``i_b`` positive throughout (into the arm's + terminal) so
+dead-time SMs are *inserted* (D1 conducts), and the dead-time pulses
+*add* to v_b. Flip ``I_B`` to a negative value to see the symmetric
+"bypassed-during-dead-time" behaviour where notches *subtract* from
+v_b instead.
 """
 
 from __future__ import annotations
 
-import math
 from pathlib import Path
 
 import numpy as np
@@ -28,7 +28,7 @@ C_SM      = 5e-3
 V_C0      = 800.0
 F_CARRIER = 1000.0
 T_DEAD    = 30e-6              # 30 µs IGBT-class dead-time
-I_B       = 10.0               # positive — free-wheel SMs are bypassed
+I_B       = 10.0               # positive — dead-time SMs are inserted
 
 DT        = 1e-6               # 1 µs → resolves the dead-time well
 T_END     = 4e-3               # 4 carrier periods
@@ -89,7 +89,7 @@ def main() -> None:
                      label="m_ref(t)", linewidth=1.4)
     axes[0].set_ylabel("m_ref")
     axes[0].set_title(
-        f"Modulation reference (fast ramp 0.2 → 0.9 over 0.5 ms)"
+        "Modulation reference (fast ramp 0.2 → 0.9 over 0.5 ms)"
     )
     axes[0].grid(True, alpha=0.3)
     axes[0].legend(loc="upper right", fontsize=9)
@@ -105,8 +105,8 @@ def main() -> None:
                      linewidth=0.9, alpha=0.85, color="C3")
     axes[1].set_ylabel("v_b [V]")
     axes[1].set_title(
-        f"Arm voltage — L2 'notches' during dead-time (i_b > 0 ⇒ "
-        f"SMs bypassed)"
+        "Arm voltage — L2 pulses during dead-time (i_b > 0 ⇒ "
+        "SMs inserted)"
     )
     axes[1].grid(True, alpha=0.3)
     axes[1].legend(loc="upper right", fontsize=9)

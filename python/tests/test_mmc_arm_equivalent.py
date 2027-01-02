@@ -203,10 +203,11 @@ def test_dead_time_introduces_free_wheel_window():
 
 
 def test_dead_time_current_routing():
-    """Free-wheel SMs are routed by ``sign(i_b)``:
-        * i_b > 0 ⇒ s_u SMs are *bypassed* (v_b drops momentarily).
-        * i_b < 0 ⇒ s_u SMs are *inserted* (v_b spikes momentarily).
-    Test the bypass case here (i_b > 0)."""
+    """Dead-time SMs are routed by ``sign(i_b)`` (i_b > 0 flows into the
+    + terminal, the sign under which the arm charges):
+        * i_b > 0 ⇒ the upper diode inserts the s_u SMs (v_b spikes).
+        * i_b < 0 ⇒ the lower diode bypasses them (v_b drops).
+    Test the insert case here (i_b > 0)."""
     n_sm = 4
     v_c0 = 100.0
     f_carrier = 500.0
@@ -222,21 +223,18 @@ def test_dead_time_current_routing():
         duration=5e-3, dt=dt,
         m_ref=0.5, i_b=1.0, params=params,
     )
-    # During free-wheel events with i_b > 0, v_b should be (s_w / N) · v_C
-    # — the s_u SMs don't contribute. Find a sample where s_u > 0 and
-    # check v_b matches.
     free_wheel_idx = np.where(res.s_u > 0)[0]
     assert len(free_wheel_idx) > 0, "expected some free-wheel samples"
     k = int(free_wheel_idx[0])
-    expected_v_b = (res.s_w[k] / n_sm) * res.v_C[k]
+    expected_v_b = ((res.s_w[k] + res.s_u[k]) / n_sm) * res.v_C[k]
     assert res.v_b[k] == pytest.approx(expected_v_b, rel=1e-9), (
         f"i_b>0 free-wheel: v_b={res.v_b[k]} expected {expected_v_b}"
     )
 
 
-def test_dead_time_negative_current_inserts_free_wheel_sms():
-    """Mirror of the previous test for i_b < 0: free-wheel SMs are
-    inserted, so v_b = ((s_w + s_u) / N) · v_C in those samples."""
+def test_dead_time_negative_current_bypasses_free_wheel_sms():
+    """Mirror of the previous test for i_b < 0: dead-time SMs are
+    bypassed, so v_b = (s_w / N) · v_C in those samples."""
     n_sm = 4
     v_c0 = 100.0
     f_carrier = 500.0
@@ -254,10 +252,86 @@ def test_dead_time_negative_current_inserts_free_wheel_sms():
     free_wheel_idx = np.where(res.s_u > 0)[0]
     assert len(free_wheel_idx) > 0
     k = int(free_wheel_idx[0])
-    expected_v_b = ((res.s_w[k] + res.s_u[k]) / n_sm) * res.v_C[k]
+    expected_v_b = (res.s_w[k] / n_sm) * res.v_C[k]
     assert res.v_b[k] == pytest.approx(expected_v_b, rel=1e-9), (
         f"i_b<0 free-wheel: v_b={res.v_b[k]} expected {expected_v_b}"
     )
+
+
+# ---------------------------------------------------------------------------
+# Dead-time routing against a circuit oracle: one blocking SM (diodes only)
+# on engine="dsed", 4.7 mF at 100 V, +-100 A for 1 ms (dv = 21.28 V when the
+# diodes insert it).
+# ---------------------------------------------------------------------------
+
+_OC, _OV0, _OT, _OI = 4.7e-3, 100.0, 1e-3, 100.0
+
+
+def _dsed_blocking_sm(fb, i):
+    """(dv_C, sign of v_SM) of one all-off SM; ``i`` flows into its + terminal."""
+    import warnings
+
+    import pulsim as p
+
+    b = p.CircuitBuilder()
+    b.add_capacitor("C", "cp", "cn", _OC, _OV0)
+    b.add_resistor("Rg", "cn", "gnd", 1e6)
+    d = dict(g_on=1e3, g_off=1e-9)
+    b.add_diode("D1a", "a", "cp", **d)
+    b.add_diode("D2a", "cn", "a", **d)
+    neg = "cn"
+    if fb:
+        b.add_diode("D1b", "b", "cp", **d)
+        b.add_diode("D2b", "cn", "b", **d)
+        neg = "b"
+    b.add_resistor("Rb", neg, "gnd", 1e-6)
+    b.add_current_source("I", "a", "gnd", i)  # out of the source into node a
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(b, t_end=_OT, engine="dsed")
+    dv = (r.v("cp")[-1] - r.v("cn")[-1]) - _OV0
+    v_sm = r.v("a")[-1] - r.v(neg)[-1]
+    return dv, np.sign(v_sm) if abs(v_sm) > 1.0 else 0.0
+
+
+@pytest.mark.parametrize("sm_type", ["half_bridge", "full_bridge"])
+@pytest.mark.parametrize("i", [_OI, -_OI])
+def test_dead_time_routing_matches_blocking_sm_circuit(sm_type, i):
+    """One SM held in dead time for the whole run (it toggles at t = 0
+    and t_dead covers the window) must charge and read as the diode
+    circuit does: HB charges for i > 0 only, FB for both signs with
+    v_SM = +sign(i) v_C."""
+    dv_ref, sgn_ref = _dsed_blocking_sm(sm_type == "full_bridge", i)
+    params = MmcArmEquivalentParams(
+        n_sm=1, c_sm=_OC, v_c0=_OV0, sm_type=sm_type,
+        f_carrier=50.0, t_dead=2 * _OT,
+    )
+    dt = 1e-5
+    res = simulate_mmc_arm_equivalent(
+        duration=_OT, dt=dt, m_ref=1.0, i_b=i, params=params,
+    )
+    assert (res.s_w == 0).all() and (res.s_n == 0).all()
+    # the 1e6 / 1e-9 S leaks move dv_C by < 1e-5 relative on dsed
+    assert res.v_C[-1] - _OV0 == pytest.approx(dv_ref, rel=1e-4, abs=1e-3)
+    assert np.sign(res.v_b[:-1]).tolist() == [sgn_ref] * (len(res.v_b) - 1)
+    assert np.sign(res.v_b[-1]) == sgn_ref  # the no-update last sample
+
+
+def test_full_bridge_zero_dead_time_matches_l1():
+    """Settled FB bypass SMs (bits (0,0)) are not in dead time: with
+    t_dead = 0, FB L2 reproduces FB L1 (it sat 307.6 V off over 10 ms)."""
+    import math
+
+    common = dict(n_sm=8, c_sm=4.7e-3, v_c0=800.0, sm_type="full_bridge",
+                  f_carrier=2000.0)
+    kw = dict(duration=10e-3, dt=1e-6,
+              m_ref=lambda t: 0.9 * math.sin(2 * math.pi * 60 * t),
+              i_b=lambda t: 100.0 * math.sin(2 * math.pi * 60 * t - 0.1))
+    l2 = simulate_mmc_arm_equivalent(
+        params=MmcArmEquivalentParams(t_dead=0.0, **common), **kw)
+    l1 = simulate_mmc_arm_multilevel(
+        params=MmcArmMultilevelParams(**common), **kw)
+    np.testing.assert_allclose(l2.v_C, l1.v_C, rtol=1e-6)
 
 
 # ---------------------------------------------------------------------------
@@ -434,3 +508,24 @@ class TestFullBridgeEndToEnd:
         assert mean_vb < 0
         # Magnitude in the expected ballpark (|m| · v_C ≈ 0.5 · 400 = 200V).
         assert abs(mean_vb) > 100.0
+
+
+@pytest.mark.parametrize("sm_type", ["half_bridge", "full_bridge"])
+def test_dead_time_effect_does_not_scale_with_step(sm_type):
+    """A window shorter than dt weighs the fraction of the step it lasts.
+    At constant i > 0 every edge into a lower level keeps the SM up t_dead
+    longer, so over T: L2 - L1 = f T t_dead i / C_arm per SM edge set
+    (8 SMs x 20 periods; one edge per SM may fall outside T: 1/20).
+    It read +4.4 V at dt = 1e-6 and +38.7 V at 2e-5 when each window
+    lasted at least one step."""
+    common = dict(n_sm=8, c_sm=4.7e-3, v_c0=800.0, sm_type=sm_type,
+                  f_carrier=2000.0)
+    T, t_dead, i = 10e-3, 2e-6, 100.0
+    oracle = 2000.0 * T * t_dead * i / (4.7e-3 / 8)
+    for dt in (1e-6, 2e-5):
+        kw = dict(duration=T, dt=dt, m_ref=0.5, i_b=i)
+        l2 = simulate_mmc_arm_equivalent(
+            params=MmcArmEquivalentParams(t_dead=t_dead, **common), **kw)
+        l1 = simulate_mmc_arm_multilevel(
+            params=MmcArmMultilevelParams(**common), **kw)
+        assert l2.v_C[-1] - l1.v_C[-1] == pytest.approx(oracle, rel=0.05), dt

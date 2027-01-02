@@ -43,9 +43,11 @@ right at ``event_t_right``, the end of the first step under the new mode).
 """
 from __future__ import annotations
 
+import ast
 import math
 import numbers
 import re
+import warnings
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from typing import Any, Callable, Optional, Sequence
@@ -394,6 +396,22 @@ class EventRows:
                 kind = np.concatenate([kind, np.full(ks.size, 2, np.intp)])
                 o = np.argsort(t_ev, kind="stable")
                 left, right, t_ev, t_r, kind = left[o], right[o], t_ev[o], t_r[o], kind[o]
+        # the variable-step engines' in-loop event row carries a probe value;
+        # where the run stored the right limit at that instant under the same
+        # mask, that limit is the row's right state (pwl's rows already equal it)
+        rli = getattr(result, "right_limit_index", None)
+        if rli is not None and len(rli) and st.ndim == 2 and t_ev.size:
+            rli = np.asarray(rli, dtype=np.int64)
+            t_rl = times[rli]
+            rs = np.asarray(result.right_limit_states, dtype=float).reshape(rli.size, w)
+            rm = np.asarray(result.right_limit_switch_states, dtype=bool).reshape(rli.size, -1)
+            j = np.minimum(np.searchsorted(t_rl, t_ev), rli.size - 1)
+            hit = (t_rl[j] == t_ev) & (t_r == t_ev) & (rm.shape[1] == nb)
+            if nb and hit.any():
+                hit &= np.all(rm[j] == (right[:, w:] > 0.5), axis=1)
+            if hit.any():
+                right = right.copy()   # never write into the feed's buffer
+                right[hit, :w] = rs[j[hit]]
         res = np.asarray(_RESOLUTION, dtype=object)[kind]
         return cls(t_ev, t_r, res, left[:, :w], right[:, :w],
                    left[:, w:] > 0.5, right[:, w:] > 0.5, times)
@@ -510,7 +528,11 @@ def _check_device_atoms(builder, r: "Recorder", p: str, atoms,
 
 
 def _refuse(kw: dict, recs: "list[Recorder]", t_start: float,
-            t_end: float) -> None:
+            t_end: float, tail: "float | None" = None) -> None:
+    """``tail``: a reading of a stored result (res.avg ...): a window must also end
+    by ``t_end`` (``_window`` has already read an end less than ``tail`` past it, a
+    pwl run's one dt, as ``t_end``); a run's recorder window may end after it
+    (reported open)."""
     from . import _pulsim
     for r in recs:
         if r.keep not in ("every", "decimate", "none", "times"):
@@ -542,11 +564,13 @@ def _refuse(kw: dict, recs: "list[Recorder]", t_start: float,
         for k, (a, b) in enumerate(r.windows):
             # a window may end after t_end: it is reported open (NaN) and a
             # run resumed from final_snapshot continues it (task 0b.7)
-            if not (t_start <= a < b and a < t_end):
+            if not (t_start <= a < b and a < t_end and (tail is None or b <= t_end)):
                 raise ValueError(
                     f"recorder {r.name!r}: windows[{k}] = ({a!r}, {b!r}) "
                     f"must satisfy t_start <= t0 < t1 and t0 < t_end "
-                    f"([{t_start!r}, {t_end!r}])")
+                    + ("" if tail is None else "and t1 <= t_end " if not tail else
+                       f"and t1 < t_end + one step ({tail!r} s) ")
+                    + f"([{t_start!r}, {t_end!r}])")
         if r.period is not None and not (np.isfinite(r.period)
                                          and r.period > 0):
             raise ValueError(
@@ -575,6 +599,11 @@ def _reading(res, atom: str) -> np.ndarray:
                           device=arg, kind=str(d.get("kind")))
     if kind == "i":
         return np.asarray(res.i(arg), dtype=float)
+    if kind == "u":   # the voltage across a device: p()'s other factor (_product_pass)
+        from ._result_views import node_voltage_trace, states_as_array
+        st = states_as_array(res)
+        f, to = (int(n) for n in _descriptor(builder, arg)["nodes"][:2])
+        return node_voltage_trace(st, f) - node_voltage_trace(st, to)
     if kind == "p":
         if d is None or d.get("kind") not in _P_KINDS:
             raise ValueError(
@@ -590,12 +619,15 @@ def _reading(res, atom: str) -> np.ndarray:
 
 
 def record_result(res, recs: "list[Recorder]", stream: bool = True,
-                  flips: bool = False) -> dict:
+                  flips: bool = False, dumps: bool = True, sq: bool = True) -> dict:
     """Run the kernel recorders over a finished result. ``flips``: a
     ``pwl`` step that flips a mask without the restart rule is integrated
     as its midpoint jump (:func:`_flip_pass`; ``res.avg`` / ``res.rms`` /
     ``res.integral``). Off for the stored-array recorder pass, which
-    matches the in-loop feed (it integrates the line there)."""
+    matches the in-loop feed (it integrates the line there). ``dumps``
+    False keeps a held diode's pre-dump right limit (``flips`` only). ``sq`` False:
+    the caller reads no ``rms`` (engine='dsed' skips the exact mean square of p());
+    ``"rms"``: the caller reads only ``rms``."""
     from . import _pulsim
     from ._result_views import with_inner_events, with_right_limits
 
@@ -608,6 +640,19 @@ def record_result(res, recs: "list[Recorder]", stream: bool = True,
             for a in _pulsim._probe_atoms(p):
                 if a not in atoms:
                     atoms.append(a)
+    # a product of two readings (p(X) = u(X) * i(X), or a probe that is not one bare reading)
+    # over windows: its factors' lines, integrated exactly (_product_pass)
+    n_real, pf = len(atoms), []
+    if (flips and getattr(res, "interval_means", None) is None
+            and all(r.windows and not r.period and r.keep == "none" for r in recs)
+            and any(_BARE_ATOM.match(p) is None for r in recs for p in r.probes)):
+        for j, a in enumerate(atoms[:n_real]):
+            if a[0] == "p":
+                for h in ("u" + a[1:], "i" + a[1:]):
+                    if h not in atoms:
+                        atoms.append(h)
+                pf.append((j, atoms.index("u" + a[1:]), atoms.index("i" + a[1:])))
+        pf = pf or True
     t = np.asarray(res.times, dtype=float)
     idx = getattr(res, "right_limit_index", None)
     idx = np.zeros(0, dtype=np.int64) if idx is None else \
@@ -632,13 +677,56 @@ def record_result(res, recs: "list[Recorder]", stream: bool = True,
         cols = [_reading(res, a) for a in atoms]
         left = np.column_stack(cols) if cols else np.zeros((t.size, 0))
         right = np.zeros((0, len(atoms)))
-    q = None
+    q = qm = None
     if any(r.windows or r.period for r in recs):
         q = _quadrature_pass(res, atoms, t)
+        stage_rows = None
         if q is not None:
-            q = (t, *q)
+            stage_rows = q[3]
+            q = (t, *q[:3])
         elif flips and not idx.size:
             q = _flip_pass(res, t, left)
+        if flips and dumps and idx.size:
+            from ._diode_state import dump_right_limits
+            kr = dump_right_limits(res, idx)
+            if kr is not None:   # integrals skip a held diode's pre-dump limit; peaks keep it
+                if q is None:
+                    q = (t, left, [int(k) for k in idx], right)
+                ev = np.asarray(q[2], dtype=np.int64)
+                ok = ~np.isin(ev, idx[~kr])
+                q = (q[0], np.ascontiguousarray(q[1]), [int(k) for k in ev[ok]],
+                     np.ascontiguousarray(q[3][ok]))
+        # the engine's interval means (esdirk43, exact), over the lines above:
+        # integral, avg and rms (_mean_pass's quadratic)
+        if flips:
+            qa = q if q is not None else (t, left, idx, right)
+            nogrid = getattr(res, "_sq_nogrid", False)
+            # wave 65: windows alone (res.avg / rms / integral): only the row intervals
+            # they overlap are read (each interval's pieces are its own)
+            span = (min(a for r in recs for a, _ in r.windows),
+                    max(b for r in recs for _, b in r.windows)) if all(
+                r.windows and not r.period and r.keep == "none" for r in recs) else None
+            # dsed without a grid option (wave 60): rms from the exact flow, integral / avg
+            # from the pass that reads i() / v() as before (bit for bit); only one of them
+            # asked (sq False / "rms"): that pass only
+            qm = None if nogrid and not sq else _mean_pass(res, atoms, *qa, sq=bool(sq), span=span)
+            if nogrid and sq != "rms":
+                q0 = _mean_pass(res, atoms, *qa, exact_affine=False, sq=bool(sq), span=span)
+                qm = q0 if not sq else (qm, q0) if qm is not None else None
+            if pf and qm is None:
+                mode = None   # an interval whose two rows are in different modes, no right limit
+                if qa[0].size == t.size:
+                    from ._result_views import recorded_switch_states
+                    sw = recorded_switch_states(res)[0]
+                    if sw is not None and sw.shape[0] == t.size and sw.shape[1]:
+                        mode = np.append(np.any(sw[:-1] != sw[1:], axis=1), False)
+                        mode[np.asarray(qa[2], dtype=np.int64)] = False
+                if stage_rows is not None and qa[0].size == t.size:
+                    # a step from a Newton device's stage-combination start: p() its line
+                    mode = np.zeros(t.size, dtype=bool) if mode is None else mode
+                    mode[stage_rows] = True
+                q = _product_pass(*qa, [] if pf is True else pf,
+                                  sorted({x for r in recs for w in r.windows for x in w}), mode)
     out = {}
     for r in recs:
         head = (list(r.probes), r.keep, int(r.every),
@@ -653,12 +741,156 @@ def record_result(res, recs: "list[Recorder]", stream: bool = True,
             # integral-type fields from the restart rule's quadrature starts
             # (the in-loop Integrals feed) or the flip steps' midpoint jumps;
             # samples stay the states'
-            dq = _pulsim._record_pass(*head, *q, times, None)
+            dq = _feed_q(head, q, times)
             for kind in ("windows", "periods"):
                 for f in ("integral", "avg", "rms"):
                     d[kind][f] = dq[kind][f]
+        if qm is not None:
+            two = isinstance(qm[0], tuple)
+            dm = _pulsim._record_pass(*head, *(qm[0] if two else qm), times, None)
+            dm0 = (_pulsim._record_pass(*head, *qm[1], times, None) if two and qm[1] is not None
+                   else None)
+            for kind in ("windows", "periods"):
+                for f in ("integral", "avg", "rms"):
+                    d[kind][f] = (dm0 if dm0 is not None and f != "rms" else dm)[kind][f]
         out[r.name] = _checked(r, d, t[0], t[-1], "stored-arrays")
     return out
+
+
+_BARE_ATOM = re.compile(r"^\s*[vi]\(\s*[^()]+?\s*\)\s*$")
+
+
+def _product_pass(t, left, idx, right, pf, bounds, mode=None):
+    """``(times, left, event_rows, right)`` that integrate a PRODUCT of readings exactly.
+    Between two stored rows every reading is a line (from the right limit where one is
+    stored), so a product of two is a parabola; the line through the product's samples is
+    off by ``-h/6 * dv * di`` per step (``p(Q1)`` of a pulsed buck at dt 1e-7: +2.35e-5).
+    Each interval (cut at the window bounds ``bounds``) is held at its 3-point
+    Gauss-Legendre values over pieces of 5/18, 8/18, 5/18: exact for ``integral`` / ``avg``
+    / ``rms`` of any polynomial of the lines up to degree 5 (a product of two and its
+    square). ``pf``: ``(p column, u column, i column)`` per ``p(X)`` reading, which is the
+    product of its two factors' lines (Simpson's rule on the ends and the midpoint the lines
+    imply). ``mode``: per row, True when the interval that starts there ends in another
+    switch / diode mode with no right limit stored (trbdf2's 1 ps gate-edge interval: the two
+    factors' lines cross a mode change there, and their product booked 1/6 * dV * dI * 1 ps
+    per edge, +1.5e-5 on a buck): ``p(X)`` keeps the line of its samples on it. Rows outside
+    the windows are left out.
+    shortcut: the in-loop Recorder feed keeps the product's line; upgrade it in
+    record/loop_feed.hpp when an in-loop p() window must match res.avg to better than O(h^2)."""
+    idx = np.asarray(idx, dtype=np.int64)
+    k = np.flatnonzero(np.diff(t) > 0)
+    k = k[(t[k + 1] > bounds[0]) & (t[k] < bounds[-1])]
+    if not k.size:
+        return (t, left, idx, right)
+    ta, tb = t[k], t[k + 1]
+    seg, s0, s1 = np.arange(k.size), np.zeros(k.size), np.ones(k.size)
+    for c in bounds:   # a window bound inside an interval cuts it: each part is exact
+        j = int(np.searchsorted(tb, c, side="left"))
+        if j < k.size and ta[j] < c < tb[j]:
+            sc = (c - ta[j]) / (tb[j] - ta[j])
+            m = int(np.flatnonzero((seg == j) & (s0 < sc) & (sc < s1))[0]) if np.any(
+                (seg == j) & (s0 < sc) & (sc < s1)) else -1
+            if m >= 0:
+                seg, s0, s1 = np.append(seg, j), np.append(s0, sc), np.append(s1, s1[m])
+                s1[m] = sc
+    o = np.lexsort((s0, seg))
+    seg, s0, s1 = seg[o], s0[o], s1[o]
+    del o
+    # the segments' rows are built a chunk at a time and fed as they come (_feed_q): a
+    # 400k-row buck took 457 MB for 155 MB with the whole expansion held (wave 64a-9)
+    ridx = np.full(t.size, -1, dtype=np.int64)
+    ridx[idx] = np.arange(idx.size)
+    n = seg.size
+    t_last = tb[seg[-1]] if s1[-1] == 1.0 else ta[seg[-1]] + s1[-1] * (tb - ta)[seg[-1]]
+
+    def chunks():
+        carry = None   # the previous chunk's last piece end, seen from the left
+        for c0 in range(0, n, _CHUNK):
+            sg = seg[c0:c0 + _CHUNK]
+            ks = k[sg]
+            y0 = left[ks]
+            m = ridx[ks]
+            if idx.size and np.any(m >= 0):
+                y0[m >= 0] = right[m[m >= 0]]
+            dy = left[ks + 1] - y0
+            sa, sb = s0[c0:c0 + _CHUNK], s1[c0:c0 + _CHUNK]
+            h = tb[sg] - ta[sg]
+            w = (sb - sa)[:, None]
+            line = np.zeros(sg.size, dtype=bool) if mode is None else mode[ks]
+            # the two lines' product must keep the sign the device's power has at both
+            # ends: where it takes the other one in between, the device changed mode inside
+            # the interval (a Shockley diode that turns off in the step: 0.83 V, 0.38 A ->
+            # -12.8 V, -1e-12 A booked -3.5e-8 J for +5.4e-9 J), and p(X) keeps its
+            # samples' line there
+            y1 = y0 + dy
+            pfs = []
+            for jp, ju, ji in pf:
+                u0, i0, du, di = y0[:, ju], y0[:, ji], dy[:, ju], dy[:, ji]
+                with np.errstate(divide="ignore", invalid="ignore"):
+                    sv = -0.5 * (u0 / du + i0 / di)        # the product parabola's vertex
+                    qv = (u0 + du * sv) * (i0 + di * sv)
+                p0, p1 = u0 * i0, y1[:, ju] * y1[:, ji]
+                flip = (np.isfinite(sv) & (sv > 0) & (sv < 1) & (qv * p0 <= 0) & (qv * p1 <= 0)
+                        & (np.abs(qv) > 1e-9 * np.maximum(np.abs(p0), np.abs(p1))))
+                pfs.append((jp, ju, ji, ~flip))
+
+            def at(g, held=True):   # every reading at fraction g of its segment
+                y = y0 + dy * (sa[:, None] + g * w)
+                if held:
+                    for jp, ju, ji, ok in pfs:
+                        y[ok, jp] = y[ok, ju] * y[ok, ji]
+                return y
+
+            g = [at(x) for x in _GL_S]            # held pieces: the value at the piece's Gauss node
+            e = list(g)                           # each piece's value at its end, seen from the left
+            if line.any():                        # a mode-change interval: the samples' line
+                b0, b1 = at(0.0, False)[line], at(1.0, False)[line]
+                for j in range(3):
+                    g[j][line], e[j][line] = b0, b0 if j < 2 else b1
+            nc = sg.size
+            tt = np.empty(3 * nc)
+            t0 = ta[sg] + sa * h
+            tt[0::3], tt[1::3], tt[2::3] = t0, t0 + _GL_B[0] * w[:, 0] * h, t0 + _GL_B[1] * w[:, 0] * h
+            rr = np.empty((3 * nc, left.shape[1]))
+            ll = np.empty_like(rr)
+            rr[0::3], rr[1::3], rr[2::3] = g[0], g[1], g[2]
+            ll[0] = g[0][0] if carry is None else carry
+            ll[1::3], ll[2::3], ll[3::3] = e[0], e[1], e[2][:-1]
+            carry = e[2][-1].copy()
+            del g, e
+            if line.any():                        # ... as ONE piece: its two inner rows are left out
+                keep = np.ones(3 * nc, dtype=bool)
+                keep[1::3], keep[2::3] = ~line, ~line
+                tt, ll, rr = tt[keep], ll[keep], rr[keep]
+            yield tt, ll, np.arange(tt.size), rr
+        yield (np.array([t_last]), carry[None, :], np.zeros(1, dtype=np.int64), carry[None, :])
+
+    return _Chunks(chunks, 3 * n + 1, float(t_last))
+
+
+_CHUNK = 1 << 15   # segments per chunk of a product pass (3 rows each)
+
+
+class _Chunks:
+    """A product pass's rows, made a chunk at a time (``make()`` yields ``(times, left,
+    event_rows, right)`` per chunk); ``_feed_q`` feeds them to one recorder in order."""
+    __slots__ = ("make", "n", "t_last")
+
+    def __init__(self, make, n, t_last):
+        self.make, self.n, self.t_last = make, n, t_last
+
+
+def _feed_q(head, q, times):
+    """``_record_pass`` over ``q``: a ``(times, left, event_rows, right)`` tuple, or the
+    chunks of a product pass (one ``_TablePass``: the fields of one pass, bit for bit)."""
+    from . import _pulsim
+    if isinstance(q, _Chunks):
+        tp = _pulsim._TablePass(*head, q.n, q.t_last)
+        for tt, ll, er, rr in q.make():
+            tp.feed(np.ascontiguousarray(tt), np.ascontiguousarray(ll), er,
+                    np.ascontiguousarray(rr))
+        return tp.finish()
+    return _pulsim._record_pass(*head, *q, times, None)
 
 
 def _flip_pass(res, t, left):
@@ -689,6 +921,122 @@ def _flip_pass(res, t, left):
             np.ascontiguousarray(left[k]))
 
 
+# readings that are affine in the state row under the row's mask (a mean
+# row reads their mean); others (p(), a nonlinear device) keep the line
+_MEAN_KINDS = frozenset({
+    "resistor", "inductor", "diode", "switch", "voltage_source",
+    "pwm_voltage_source", "sine_voltage_source", "pulse_voltage_source"})
+
+
+# 3-point Gauss-Legendre on [0, 1]: nodes, and the piece boundaries their weights make
+_GL_S = (0.5 - 0.15 ** 0.5, 0.5, 0.5 + 0.15 ** 0.5)
+_GL_B = (5.0 / 18.0, 13.0 / 18.0)
+
+
+def _mean_pass(res, atoms, t, left, idx, right, exact_affine=True, sq=True, span=None):
+    """``(times, left, event_rows, right)`` for the integral-type fields of
+    a result that stores interval means (``res.interval_means``: esdirk43's
+    stage quadrature, the exact engine's closed form): on each interval
+    ``[t0, t1]`` between two adjacent stored rows that has one, a reading
+    affine in the state is the quadratic ``q`` through its start value
+    ``y0`` (the right limit where one is stored), its end value ``y1`` and
+    the mean row's reading ``ybar`` (q(s) = y0 + b s + c s^2, b = 6 ybar -
+    4 y0 - 2 y1, c = 3 y0 + 3 y1 - 6 ybar), held at its 3-point
+    Gauss-Legendre values over pieces of 5/18, 8/18, 5/18 of the interval.
+    The pieces integrate ``q`` and ``q * q'`` exactly (degree <= 5), so
+    ``integral`` / ``avg`` read ``ybar`` and ``rms`` (a probe's square or a
+    product of two readings) reads the quadratic: its interpolation error
+    is O(h^3) with zero mean, so a square's mean is off by O(h^4) (that of
+    ``ybar``) where the line's is O(h^2). A reading that is not affine in
+    the state (``p()``, a nonlinear device) keeps its line; a window bound
+    inside such an interval cuts its pieces. None (or False) when nothing
+    applies."""
+    import warnings
+    from ._result_views import _ResultView, states_as_array
+    im = getattr(res, "interval_means", None)
+    if im is None or not atoms or t.size < 2:
+        return None
+    idx = np.asarray(idx, dtype=np.int64)
+    t0 = np.asarray(im["t0"], dtype=float)
+    t1 = np.asarray(im["t1"], dtype=float)
+    ms = np.asarray(im["states"], dtype=float)
+    st = states_as_array(res)
+    if ms.ndim != 2 or st.ndim != 2 or ms.shape[1] != st.shape[1]:
+        return None
+    # wave 65: rows of ms picked by one index chain, copied once and only for an affine
+    # reading (four copies of a 55 MB mean-state array per reading at 599k rows)
+    r = np.searchsorted(t, t1)
+    sel = np.flatnonzero((r > 0) & (r < t.size))
+    r = r[sel]
+    ok = (t[r] == t1[sel]) & (t[r - 1] == t0[sel])
+    r, sel = r[ok], sel[ok]
+    if r.size:   # one mean per interval (a row stored twice keeps its first)
+        r, first = np.unique(r, return_index=True)
+        sel = sel[first]
+    if span is not None:   # ``span`` (a, b): only the intervals that touch it (an interval
+        # ending on a sets that row's left value: leaving it out moved a near-zero
+        # one-interval window 1.9e-9 relative, 1e-15 of the signal's scale)
+        ok = (t[r] >= span[0]) & (t[r - 1] <= span[1])
+        r, sel = r[ok], sel[ok]
+    ta, tb, h = t[r - 1], t[r], t[r] - t[r - 1]
+    tp = (ta + _GL_B[0] * h, ta + _GL_B[1] * h)
+    ok = (tp[0] > ta) & (tp[1] > tp[0]) & (tb > tp[1])
+    r, sel, h = r[ok], sel[ok], h[ok]
+    tp = (tp[0][ok], tp[1][ok])
+    builder = getattr(res, "_builder", None)
+    affine = np.array([a[0] == "v" or (a[0] == "i" and builder is not None and (
+        _descriptor(builder, a[2:-1]) or {}).get("kind") in _MEAN_KINDS) for a in atoms])
+    from ._dsed_dispatch import exact_moments, exact_pieces   # dsed grid runs only
+    ex = exact_moments(res, atoms, affine, t, r, st, exact_affine, sq) if r.size else None
+    if not r.size or not (affine.any() or (ex is not None and np.isfinite(ex[0]).any())):
+        return None
+    ybar = np.zeros((r.size, len(atoms)))
+    if affine.any():   # p() alone needs no mean rows (a full states copy)
+        mst = np.array(st, dtype=float, copy=True)
+        mst[r] = ms[sel]
+        mv = _ResultView(res)
+        mv.states = mst
+        with warnings.catch_warnings():   # not states: the sample pass checked those
+            warnings.simplefilter("ignore")
+            for j, (a, f) in enumerate(zip(atoms, affine)):
+                if f:
+                    ybar[:, j] = _reading(mv, a)[r]
+        del mst, mv
+    del ms
+    # every row's right value: its stored right limit, else its left
+    rv = left.copy()
+    if idx.size:
+        rv[idx] = right
+    y0, y1 = rv[r - 1], left[r]
+    bq, cq = 6.0 * ybar - 4.0 * y0 - 2.0 * y1, 3.0 * y0 + 3.0 * y1 - 6.0 * ybar
+    q = [np.where(affine, y0 + bq * s + cq * s * s, 0.0) for s in _GL_S]
+    line = [y0 + (y1 - y0) * s for s in _GL_B]   # p(), nonlinear devices: no jump
+    if ex is not None:
+        q, line, affine = exact_pieces(ex, q, line, affine, y0, y1)
+    newl, newr = left.copy(), rv.copy()
+    newl[r] = np.where(affine, q[2], y1)
+    newr[r - 1] = np.where(affine, q[0], y0)
+    n, k = t.size, r.size
+    # the two piece boundaries of interval r go in before row r
+    pos = np.concatenate([r, r]) + np.concatenate([np.arange(k), np.arange(k)]) * 2 \
+        + np.repeat([0, 1], k)
+    rows = np.arange(n) + 2 * np.searchsorted(r, np.arange(n), side="right")
+    tt = np.empty(n + 2 * k)
+    tt[rows], tt[pos] = t, np.concatenate(tp)
+    ll = np.empty((n + 2 * k, left.shape[1]))
+    rr = np.empty_like(ll)
+    ll[rows], rr[rows] = newl, newr
+    ll[pos] = np.concatenate([np.where(affine, q[0], line[0]), np.where(affine, q[1], line[1])])
+    rr[pos] = np.concatenate([np.where(affine, q[1], line[0]), np.where(affine, q[2], line[1])])
+    ev = np.zeros(n + 2 * k, dtype=bool)
+    ev[pos] = True
+    ev[rows[idx]] = True
+    ev[rows[r - 1]] = True
+    ev[rows[r]] = True
+    er = np.flatnonzero(ev)   # an int64 array: a list of 2.4M Python ints was 86 MB
+    return (tt, np.ascontiguousarray(ll), er, np.ascontiguousarray(rr[er]))
+
+
 def _quadrature_pass(res, atoms, t):
     """``(left, event_rows, right)`` for a pass whose steps start from the
     restart rule's quadrature starts where the result stores one
@@ -708,8 +1056,90 @@ def _quadrature_pass(res, atoms, t):
         warnings.simplefilter("ignore")
         cols = [_reading(wr, a) for a in atoms]
     full = np.column_stack(cols) if cols else np.zeros((keep.size, 0))
-    return (np.ascontiguousarray(full[keep]), [int(k) for k in qv.right_limit_index],
-            np.ascontiguousarray(full[pos]))
+    left, right = np.ascontiguousarray(full[keep]), np.ascontiguousarray(full[pos])
+    qi = np.asarray(qi, dtype=np.int64)
+    stage = _newton_stage_values(res, atoms, t.size, qi, right)
+    # a stage-valued start is the step's own quadrature: never bounded (an inrush shorter
+    # than the step reads ~0 at both ends, and the bound lost the whole step: -100 %)
+    free = qi if stage is None else qi[~np.isin(qi, stage)]
+    sub = np.searchsorted(qi, free)
+    rb = right[sub]
+    _bound_newton_starts(res, atoms, left, free, rb)
+    right[sub] = rb
+    return left, [int(k) for k in qv.right_limit_index], right, stage
+
+
+def _newton_stage_values(res, atoms, n, qi, right):
+    """At each line start that is a stage combination, a static Newton device's ``i(X)`` /
+    ``p(X)`` from its stage values (``_result_views.newton_stage_starts``), in place in
+    ``right`` (rows ``qi``). Returns those start rows (the product pass keeps ``p``'s line
+    on their steps: the lines of its factors would multiply a combined current by the
+    voltage AT the combination), or None."""
+    from ._result_views import newton_stage_starts
+    builder = getattr(res, "_builder", None)
+    if builder is None or not qi.size:
+        return None
+    done = []
+    for d in {a[2:-1].strip() for a in atoms if a[0] in "ip"}:
+        desc = _descriptor(builder, d) or {}
+        if desc.get("kind") not in _NEWTON_KINDS or "branch_id" not in desc:
+            continue
+        got = newton_stage_starts(res, n, builder, int(desc["branch_id"]))
+        if got is None:
+            continue
+        rows, i_s, p_s = got
+        k = np.searchsorted(qi, rows)
+        ok = (k < qi.size) & (qi[np.minimum(k, qi.size - 1)] == rows)
+        for c, a in enumerate(atoms):
+            if a[0] in "ip" and a[2:-1].strip() == d:
+                right[k[ok], c] = (i_s if a[0] == "i" else p_s)[ok]
+        done.append(rows[ok])
+    return np.unique(np.concatenate(done)) if done else None
+
+
+_NEWTON_KINDS = frozenset({"shockley_diode", "lauritzen_diode", "mosfet_level1", "igbt_level1"})
+
+
+def _bound_newton_starts(res, atoms, left, rows, right, factor: float = 4.0) -> None:
+    """A step's quadrature start is the state that makes a LINE integrate the step exactly:
+    right for a reading that is affine in the states. A Newton law (a Shockley diode's
+    exponential) evaluated AT it is a reading of no state the circuit was in when the mode
+    changed inside the step: ll13's freewheel diode turning off inside a restart step read
+    v_D = 1.42 V -> 1.7e8 A (avg p 4.5e6 W; oracle 0.0137 W). Such a start reading of
+    ``i(X)`` / ``p(X)``, more than ``factor`` times the larger of the step's two end
+    readings, is bounded by them (in place), and with it the device's other readings on
+    that row (its voltage, the other factor of p). A start within that band is a right
+    limit the law reads well and is kept: bounding every start read the same case 11 % low.
+    A start that is a stage combination reads the stage values instead (_newton_stage_values,
+    as the in-loop feed does) and is not passed here."""
+    builder = getattr(res, "_builder", None)
+    if builder is None or not rows.size:
+        return
+    k1 = np.minimum(rows + 1, left.shape[0] - 1)
+    lo, hi = np.minimum(left[rows], left[k1]), np.maximum(left[rows], left[k1])
+    dev = [a[2:-1].strip() if a[0] in "ipu" else None for a in atoms]
+    newton = {d: (_descriptor(builder, d) or {}).get("kind") in _NEWTON_KINDS for d in set(dev) if d}
+    bad = {}
+    for c, a in enumerate(atoms):
+        if a[0] in "ip" and newton.get(dev[c]):
+            b = np.abs(right[:, c]) > factor * np.maximum(np.abs(lo[:, c]), np.abs(hi[:, c]))
+            bad[dev[c]] = bad.get(dev[c], False) | b
+    for d, b in bad.items():
+        if np.any(b):
+            # the bound is a repair of a reading the law cannot give, not the step's truth: say so
+            # (a Shockley diode charging 1 uF through 1 Ohm, pwl against dt = 1e-8: charge and
+            # energy -100 % at dt/tau 5 and 10, -55 % at 2; unbounded +1e9 % and +41 %)
+            warnings.warn(
+                f"reading {d!r}: {int(np.count_nonzero(b))} step(s) start in a state its Newton law "
+                f"cannot be read at (the reading there was more than {factor:g}x both ends of the "
+                f"step and is bounded by them). The current / power of {d!r} over such a step is "
+                f"not resolved: right to a few % where {d!r} turns off inside the step, up to "
+                f"100 % low where it carries an inrush shorter than the step. Use a smaller dt, "
+                f"or engine='trbdf2'.", RuntimeWarning, stacklevel=2)
+    for c in range(len(atoms)):
+        b = bad.get(dev[c])
+        if b is not None and np.any(b):
+            right[b, c] = np.clip(right[b, c], lo[b, c], hi[b, c])
 
 
 def _checked(r: "Recorder", d: dict, t0, t1, feeding: str) -> "Recording":
@@ -910,7 +1340,7 @@ def _resume_state(plan):
                         "recorders); a window or period before it is not in "
                         "this record")
         return None
-    if snap.recorder_spec != _spec_signature(plan.recs, plan.event_rows):
+    if snap.recorder_spec.split(_CARRY)[0] != _spec_signature(plan.recs, plan.event_rows):
         raise unsupported(
             "any", "resume_from",
             "simulate(recorders=..., resume_from=...): the snapshot's recorder "
@@ -1095,6 +1525,13 @@ def simulate_with_recorders(simulate: Callable[..., Any], kw: dict,
                         "could not be placed in the record")
         feed = None
     exact = isinstance(plan.sim, ExactFeedSlot)
+    n_ends = (plan.closed_form or {}).get("n_extrema_ends", 0) if exact else 0
+    if feed is not None and n_ends and any(r.windows or r.period for r in recs):
+        # a window's min / max inside a step with no closed form: never the step ends
+        # (an LLC's i(Lr) read 0.914 A for a 5.885 A peak); the stored pass, or the refusal
+        plan.why_not = (f"{int(n_ends)} window piece(s) of the exact engine had no closed-form "
+                        "extremum inside the step")
+        feed = None
     if feed is not None and feed.n_steps > plan.n_steps0:   # fed by THIS run
         snap = getattr(res, "final_snapshot", None)
         if snap is not None:
@@ -1102,6 +1539,7 @@ def simulate_with_recorders(simulate: Callable[..., Any], kw: dict,
             try:
                 # before finish(): no flush
                 feed.save_to(snap, _spec_signature(recs, plan.event_rows))
+                snap.recorder_spec += _open_impulses(res, recs, float(t[-1]), plan.resume)
             except RuntimeError as e:   # an event report pending at the end
                 plan.resumed = f"final_snapshot without recorder state: {e}"
         feed.finish()
@@ -1133,6 +1571,10 @@ def simulate_with_recorders(simulate: Callable[..., Any], kw: dict,
         res.recorded = {r.name: _checked(r, _exact_rows(feed.result(k), exact),
                                          t[0], t[-1], "in-loop")
                         for k, r in enumerate(recs)}
+        if not exact:
+            _loop_interval_means(res, recs)
+        _add_impulses(res, recs, plan.resume if plan.resumed and
+                      plan.resumed.startswith("continued") else None)
         return res
     if plan.resume is not None and list(
             getattr(plan.resume, "recorder_state", None) or []):
@@ -1166,20 +1608,182 @@ def simulate_with_recorders(simulate: Callable[..., Any], kw: dict,
     res.recorder_feed = {"mode": "stored-arrays", "why": why}
     stats = [r.name for r in recs if r.windows or r.period]
     if getattr(res, "engine_used", None) == "dsed" and stats:
-        # the exact engine's statistics are closed forms in the loop; here they
-        # are the trapezoid of its stored samples: never silently
+        # the exact engine's statistics are closed forms in the loop; here integral /
+        # avg / rms are res.avg's (interval means) where stored, min / max the stored
+        # samples': never silently
         import warnings
+        left = _exact_stored_means(res, recs)
+        what = ("the trapezoid of the stored samples, O(h^2)" if left is None else
+                "res.avg's interval means, their min / max the stored samples'" + (
+                    f" ({left} keep the means' quadratic on a row interval a window cuts)"
+                    if left else ""))
         warnings.warn(
             f"simulate(engine='exact', recorders={stats!r}): the recorders were not "
             f"fed in the loop ({why}), so their window and period statistics are "
-            "the trapezoid of the stored samples, O(h^2) "
-            "(res.recorder_feed['mode'] == 'stored-arrays'). Pass dt for a finer line.",
+            f"{what} (res.recorder_feed['mode'] == 'stored-arrays'). Pass dt for a finer line.",
             RuntimeWarning, stacklevel=3)
+    _add_impulses(res, recs)
     if plan.resume is not None:
         res.recorder_feed["resume"] = (
             f"started at the resume instant t = {float(plan.resume.t)!r}: the "
             "snapshot carries no recorder state")
     return res
+
+
+def _exact_stored_means(res, recs) -> "list[str] | None":
+    """engine='dsed', the stored-arrays pass: window / period integral, avg and rms from
+    what ``res.avg`` reads (the interval means, record_result(flips=True); a bound inside a
+    row interval from the exact flow, exact_window), not the trapezoid of the rows
+    (output_rtol=0: 0.014202 for res.avg's 0.142679 on an LLC). Returns the
+    'recorder:probe' whose cut windows kept the means' quadratic; None: no means stored."""
+    if getattr(res, "interval_means", None) is None:
+        return None
+    from ._dsed_dispatch import exact_window
+    stats = [r for r in recs if r.windows or r.period]
+    m = record_result(res, stats, stream=False, flips=True) if stats else {}
+    t = np.asarray(res.times, dtype=float)
+    left = []
+    for r in stats:
+        for kind in ("windows", "periods"):
+            for pr in r.probes:
+                g, y = getattr(res.recorded[r.name], kind)[pr], getattr(m[r.name], kind)[pr]
+                for f in ("integral", "avg", "rms"):
+                    g[f] = np.array(y[f], dtype=float)
+                for k, (a, b) in enumerate(zip(np.ravel(g["t0"]), np.ravel(g["t1"]))):
+                    if not (np.isfinite(g["avg"].flat[k]) and b > a) or (
+                            np.isin(a, t) and np.isin(b, t)):
+                        continue   # an open window, or both bounds on rows: the means are exact
+                    for f in ("integral", "avg", "rms"):
+                        v = exact_window(res, pr, f, float(a), float(b))
+                        if v is None:
+                            left.append(f"{r.name}:{pr}")
+                        else:
+                            g[f].flat[k] = v
+    return sorted(set(left))
+
+
+_CARRY = " impulses="   # recorder_spec's suffix: the open windows' volt-seconds so far
+
+
+def _carried(resume) -> list:
+    """The (recorder, probe, kind, t0, volt-seconds) a resumed snapshot carries."""
+    carry = resume.recorder_spec.split(_CARRY) if resume is not None else []
+    return ast.literal_eval(carry[1]) if len(carry) > 1 else []
+
+
+def _open_impulses(res, recs, t_split: float, resume=None) -> str:
+    """The volt-seconds the records put into each window / period that starts before
+    the split, for the resumed run's _add_impulses: its restored state re-emits them, and
+    the snapshot carries no records. A run that was itself resumed passes on what it got
+    (a second resume read 5.7251 V for 0.4604 V)."""
+    ts = np.array([float(x.t) for x in getattr(res, "reinit_records", None) or ()])
+    out = list(_carried(resume))
+    for k, r in enumerate(recs):
+        spans = [("windows", a, b) for a, b in r.windows if a < t_split]
+        if r.period:   # only the periods that hold a record
+            x = (ts[ts < t_split] - r.offset) / r.period   # + 1e-6: an instant a round-off
+            for n in np.unique(np.floor(np.r_[x, x + 1e-6])):   # before its period's start
+                a = r.offset + n * r.period
+                spans.append(("periods", float(a), float(a + r.period)))
+        for pr in r.probes:
+            for kind, a, b in spans:
+                q = _impulse_term(res, pr, a, min(b, t_split), charges=False)
+                if q:
+                    out.append((k, pr, kind, float(a), float(q)))   # numpy floats do not literal_eval
+    return _CARRY + repr(out) if out else ""
+
+
+def _add_impulses(res, recs, resume=None) -> None:
+    """Window / period integral and avg of v() take an inductor cut's volt-seconds
+    (``ReinitRecord.areas``), as res.avg / res.integral do: the spike no step or row
+    carries. An LLC's switch node read 50.5999 V for res.avg's 50.1293 V (trbdf2 at rtol
+    1e-9: 50.1275), in-loop and in the stored pass. A loop's charge in i() stays out (the
+    regular part, test_window_impulse_convention): res.integral books it to the switch and
+    source but not to a capacitor, so a window's KCL would break. rms, min and max keep the
+    regular part, as res.rms / res.minmax; a probe not affine in the v() too, warned (as res.avg)."""
+    for k, pr, kind, a, q in _carried(resume):
+        g = getattr(res.recorded[recs[k].name], kind)[pr]
+        for i in np.flatnonzero(np.abs(g["t0"] - a) <= 1e-12 * abs(a)):
+            g["integral"][i] += q
+            g["avg"][i] += q / (g["t1"][i] - g["t0"][i])
+    rr = getattr(res, "reinit_records", None)
+    if not rr:
+        return
+    ts = np.sort(np.array([float(r.t) for r in rr]))
+    for r in recs:
+        if not (r.windows or r.period):
+            continue
+        got = res.recorded[r.name]
+        for pr in r.probes:
+            for kind in ("windows", "periods"):
+                g = getattr(got, kind)[pr]
+                for k, (a, b) in enumerate(zip(g["t0"], g["t1"])):
+                    tol = 1e-12 * max(abs(a), abs(b))   # _in_window's band
+                    if not (b > a and np.isfinite(g["avg"][k])) or np.searchsorted(
+                            ts, b - tol) == np.searchsorted(ts, a - tol):
+                        continue   # an open window, or no record instant in [a, b)
+                    q = _impulse_term(res, pr, float(a), float(b), charges=False)
+                    g["integral"][k] += q
+                    g["avg"][k] += q / (b - a)
+
+
+def _loop_interval_means(res, recs) -> None:
+    """The in-loop feed integrates the line between steps; where the run
+    stores interval means (esdirk43; plain trbdf2 when decimated) add to each window / period what
+    ``res.avg`` adds over the stored rows (the means' quadrature minus the
+    line): integral and avg by the difference, rms by the difference of the
+    mean squares. Only where the feed's line is the stored rows' line (rel
+    1e-9 of the rms; a decimated run's is not) and for probes the stored
+    pass reads (a capacitor's i() / p() is loop-only). A11 (review
+    2026-12-17n): the window read 23.825 V where res.avg reads 23.9994 V."""
+    import dataclasses
+    from ._diode_state import dump_right_limits
+    idx = getattr(res, "right_limit_index", None)
+    held = idx is not None and dump_right_limits(res, np.asarray(idx, dtype=np.int64)) is not None
+    means = getattr(res, "interval_means", None) is not None
+    if not means and not held:
+        return
+    left = []   # (recorder, probe) still on the line: warned by name, never silent
+    for r in recs:
+        if not (r.windows or r.period):
+            continue
+        got = res.recorded[r.name]
+        for pr in r.probes:
+            one = [dataclasses.replace(r, probes=[pr])]
+            try:
+                a = record_result(res, one, stream=False)[r.name]
+                m = record_result(res, one, stream=False, flips=True, dumps=False)[r.name]
+                md = record_result(res, one, stream=False, flips=True)[r.name] if held else m
+            except (UnsupportedError, ValueError):
+                left.append(f"{r.name}:{pr}")
+                continue
+            for kind in ("windows", "periods"):
+                g, x, y0, y = (getattr(o, kind)[pr] for o in (got, a, m, md))
+                if g["avg"].shape != x["avg"].shape:
+                    left.append(f"{r.name}:{pr}")
+                    continue
+                # a decimated run's line is not the stored rows': there the window takes
+                # the stored pass with the means outright, what res.avg reads (store_every
+                # 2: 23.8250 -> 23.9994 V)
+                ok = np.abs(g["avg"] - x["avg"]) <= 1e-9 * np.abs(x["rms"])
+                if held:
+                    # a held diode's dump step (dump_right_limits): the loop's line plus the
+                    # stored rows' local difference, also on a decimated run where the means
+                    # leave the probe on the line (p(): the stored line runs from a sample
+                    # inside the dump over the merged interval, 8.4x at store_every 50)
+                    ok |= (y0["avg"] == x["avg"]) & (y0["rms"] == x["rms"])
+                for f in ("integral", "avg"):
+                    g[f] = np.where(ok, g[f] + (y[f] - x[f]), y[f])
+                g["rms"] = np.where(ok, np.sqrt(np.maximum(
+                    g["rms"] ** 2 + y["rms"] ** 2 - x["rms"] ** 2, 0.0)), y["rms"])
+    if left and means:   # held only: those probes keep the loop's line, as before
+        import warnings
+        warnings.warn(
+            "in-loop recorders (interval means: esdirk43 or decimated trbdf2): the window / period statistics of "
+            f"{sorted(set(left))} read the straight line between steps (the stored pass "
+            "cannot read these probes, e.g. a capacitor's i() / p()), not the interval "
+            "means res.avg uses; read them from res instead",
+            RuntimeWarning, stacklevel=4)
 
 
 def _simulate_selected(simulate, kw: dict, sel, rest) -> Any:
@@ -1228,48 +1832,265 @@ def _simulate_selected(simulate, kw: dict, sel, rest) -> Any:
 
 # ---- measures on the result (add-probes-and-recorders D3, section 4) ----
 
-def _window(res, t0, t1):
+def _window(res, t0, t1, what=None):
     t = np.asarray(res.times, dtype=float)
     if t.size < 2:
         raise ValueError("result: fewer than two samples, nothing to measure")
-    return (float(t[0]) if t0 is None else float(t0),
-            float(t[-1]) if t1 is None else float(t1))
+    last = float(t[-1])
+    a = float(t[0]) if t0 is None else float(t0)
+    b = last if t1 is None else float(t1)
+    # a t1 past the last row read NaN with no error. On a pwl result (end_band: its own dt,
+    # not the last stored spacing) within 1e-6*dt it is that row (the grid band: a t_end
+    # summed from dt lands 2.5e-9*dt past it) and within one dt (the off-grid tail: t_end
+    # 0.1 at dt 3e-6 stops at 0.099999) it is read to that row with a warning, once per
+    # result, call site and reading (the readers' own catch_warnings blocks reset Python's
+    # once-per-line registry: three calls warned three times). trbdf2 / dsed end at t_end:
+    # round-off only (1e-9 of the span). Anything else, and a window that starts past the
+    # last row, is left for _refuse(tail=): the error shows the numbers as given.
+    if a < last < b:
+        from ._result_views import end_band
+        band = end_band(res)
+        if b - last <= max(1e-6 * band, 1e-9 * (last - float(t[0]))):
+            b = last
+        elif b - last < band:
+            import sys
+            f = sys._getframe(3)   # the line that called res.avg / rms / integral
+            key = (f.f_code.co_filename, f.f_lineno, what, b)
+            seen = res.__dict__.setdefault("_window_warned", set())
+            if key not in seen:
+                seen.add(key)
+                warnings.warn(
+                    f"window end {b!r} is past the last row {last!r}; read to {last!r}",
+                    UserWarning, stacklevel=4)
+            b = last
+    return (a, b)
+
+
+def _at_or_after(t: float, edge: float, a: float, b: float) -> bool:
+    """t >= edge, with an instant within 1e-12 of max(|a|, |b|) of the window edge counted
+    as AT it: the engines accumulate an instant over up to ~1e4 steps of round-off eps*t/2
+    each (pwl stores a 5 us cut at 4.9999999999999996e-6, dsed at 5.000000000000001e-6),
+    and no two events of a run are that close. So an impulse at a window boundary belongs
+    to the window that STARTS there (the half-open [t0, t1) rule) on every engine, and
+    adjacent windows sum to the whole."""
+    return t >= edge - 1e-12 * max(abs(a), abs(b))
+
+
+def _in_window(t: float, a: float, b: float) -> bool:
+    return _at_or_after(t, a, a, b) and not _at_or_after(t, b, a, b)
 
 
 def impulse_charge(res, name: str, a: float, b: float) -> float:
     """The impulse charge [C] the result's re-initialisation records put
     through device ``name`` (``ReinitRecord.charges``, from -> to) at
     instants ``a <= t < b``: a capacitor loop dumped through it inside one
-    step, which no stored row carries. NaN entries (not decided) count 0."""
+    step, which no stored row carries. A NaN entry (KCL does not decide the
+    split: a cycle of elements that can carry an impulse) is left out with a
+    RuntimeWarning naming the device and the instant: the result then lacks
+    that impulse, and the warning says so rather than reading it as 0."""
     q = 0.0
     for r in getattr(res, "reinit_records", None) or ():
         ch = list(getattr(r, "charges", None) or ())
-        if not ch or not (a <= float(r.t) < b):
+        if not ch or not _in_window(float(r.t), a, b):
             continue
         for dev, c in zip(r.devices, ch):
-            if dev == name and np.isfinite(c):
+            if dev != name:
+                continue
+            if np.isfinite(c):
                 q += float(c)
+            else:
+                warnings.warn(
+                    f"i({name}): the impulse charge of the {r.kind} re-initialisation at "
+                    f"t = {float(r.t):.9g} s is not decided by KCL (a cycle of elements that "
+                    f"can carry an impulse; ReinitRecord.charges is NaN): it is left out of "
+                    f"this measure, which misses that charge", RuntimeWarning, stacklevel=3)
     return q
 
 
 _CURRENT_PROBE = re.compile(r"^\s*i\(\s*([^()]+?)\s*\)\s*$")
+_POWER_PROBE = re.compile(r"^\s*p\(\s*([^(),]+?)\s*\)\s*$")
+_VOLTAGE_PROBE = re.compile(r"^\s*[vV]\(\s*([^(),]+?)\s*(?:,\s*([^(),]+?)\s*)?\)\s*$")
 
 
-def _impulse_term(res, probe: str, a: float, b: float) -> float:
+def impulse_area(res, node: str, a: float, b: float) -> float:
+    """The impulse volt-seconds [V*s] the result's inductor-cut records put on
+    node ``node`` (``ReinitRecord.areas``) at instants ``a <= t < b``: the
+    spike of a cut current, which no stored row carries. A NaN entry (the
+    instant's network does not decide the node's area) is left out with a
+    RuntimeWarning, as for an undecided charge."""
+    v = 0.0
+    for r in getattr(res, "reinit_records", None) or ():
+        ar = list(getattr(r, "areas", None) or ())
+        if not ar or not _in_window(float(r.t), a, b):
+            continue
+        for n, x in zip(r.area_nodes, ar):
+            if n != node:
+                continue
+            if np.isfinite(x):
+                v += float(x)
+            else:
+                warnings.warn(
+                    f"v({node}): the impulse volt-seconds of the {r.kind} re-initialisation at "
+                    f"t = {float(r.t):.9g} s are not decided by the instant's network "
+                    f"(ReinitRecord.areas is NaN): they are left out of this measure",
+                    RuntimeWarning, stacklevel=3)
+    return v
+
+
+# sources whose value law is continuous at every instant: a pulse / PWM source's own edge jumps
+# its node inside the record (the energy of a zero-rise edge is not v_right * q)
+_V_SOURCE_KINDS = frozenset({"voltage_source", "sine_voltage_source", "pulse_voltage_source",
+                             "pwm_voltage_source"})
+
+
+def _sine_drift(builder, srcs, t0: float, t1: float) -> dict:
+    """node -> v(node, root)(t0) - v(node, root)(t1) that the sine sources in ``srcs``
+    ((pos, neg, state row or None for DC)) add along the held chains: what the row read
+    at t1 misses of the value at t0. Each held component is walked from ground if it
+    holds it, else from an arbitrary root; v() across one component is a difference."""
+    if all(r is None for _, _, r in srcs):
+        return {}
+    b0 = np.asarray(builder.compute_time_varying_b_extra(t0), dtype=float)
+    b1 = np.asarray(builder.compute_time_varying_b_extra(t1), dtype=float)
+    adj = {}
+    for pos, neg, r in srcs:   # v(pos) - v(neg) = -b_extra[row]
+        d = 0.0 if r is None else float(b1[r] - b0[r])
+        adj.setdefault(pos, []).append((neg, d))
+        adj.setdefault(neg, []).append((pos, -d))
+    dp = {}
+    for root in ["0", "gnd"] + list(adj):
+        if root in dp:
+            continue
+        dp[root], todo = 0.0, [root]
+        while todo:
+            n = todo.pop()
+            for m, d in adj.get(n, ()):
+                if m not in dp:
+                    dp[m] = dp[n] - d
+                    todo.append(m)
+    return dp
+
+
+def _held_factor_term(res, probe: str, atoms, k: int, name: str, a: float, b: float):
+    """``sum c_r * q_r`` over the records charging ``i(name)`` in the window, where the
+    probe is linear in ``i(name)`` once every other atom is fixed at its value at the
+    record's instant (``v(a)*i(V)`` with v(a) held by a source), c_r its slope there.
+    An atom holds its value only when it is v() of nodes each grounded or held by a
+    chain of DC, sine, pulse or PWM voltage sources to ground, or v(a, c) across such a floating
+    source, read from the first stored row after the instant plus what the sine sources
+    on its chain moved between the instant and that row (their value AT the instant).
+    None when any record's instant does not hold every other atom (impulse 3.1)."""
+    from . import _pulsim
+    builder = getattr(res, "_builder", None)
+    held_nodes, held_pairs, srcs = {"0", "gnd"}, set(), []
+    if builder is not None:
+        nm = {d["id"]: d["name"] for d in builder.graph.nodes}
+        srcs = [(*(nm.get(n, "0") for n in c["nodes"][:2]),
+                 builder.pool.branch_var_id_for_source(c["branch_id"], builder.graph)
+                 if c["kind"] != "voltage_source" else None)
+                for c in builder.components() if c["kind"] in _V_SOURCE_KINDS]
+        held_pairs = {(pos, neg) for pos, neg, _ in srcs}
+        grew = True   # a node a chain of sources holds to ground (V2 on top of V1)
+        while grew:
+            grew = False
+            for pr in held_pairs:
+                if (pr[0] in held_nodes) != (pr[1] in held_nodes):
+                    held_nodes.update(pr)
+                    grew = True
+    # the stored rows, not the event view: a floating source's start right limit in the view
+    # read v(p) -7.8e18 V on fuzzed half bridges (its common mode is held by 1 MOhm only)
+    t = np.asarray(res.times, dtype=float)
+    cols, total = {}, 0.0
+    for r in getattr(res, "reinit_records", None) or ():
+        if not _in_window(float(r.t), a, b) or name not in list(r.devices):
+            continue
+        q = float(dict(zip(r.devices, r.charges)).get(name, 0.0) or 0.0)
+        if not q or not np.isfinite(q):
+            continue
+        js = np.flatnonzero(np.abs(t - float(r.t)) <= 1e-12 * max(abs(a), abs(b), 1e-300) + 1e-300)
+        # an instant off the stored grid (a switch closing at 10.3 us, dt 1 us): the first row
+        # after it, as at a stored instant (the held atoms' value there, drift added below)
+        j1 = int(js[-1]) + 1 if js.size else int(np.searchsorted(t, float(r.t), side="right"))
+        row = np.zeros(len(atoms))
+        dp = None
+        for i, at in enumerate(atoms):
+            if i == k:
+                continue
+            if at not in cols:
+                cols[at] = _reading(res, at)
+            v = cols[at][j1:j1 + 1]   # the rows at the instant may be a start's
+            if v.size == 0:                        # given state (0 V) or a bad event limit
+                return None
+            mv = _VOLTAGE_PROBE.match(at)
+            # only a node a source holds: the event view's two rows at a record's instant
+            # both read the pre-impulse state (a snubber dump into C1 showed v(out) and v(sw)
+            # equal on both rows while v(sw) - v(out) fell 0.7 V), so equal rows prove nothing
+            if not (mv and (all(n is None or n in held_nodes for n in mv.groups())
+                            or mv.groups() in held_pairs or mv.groups()[::-1] in held_pairs)):
+                return None
+            if dp is None:
+                # a pulse / PWM source that steps AT the instant has no one value there
+                tr, eps = float(r.t), 1e-9 * max(abs(a), abs(b), 1e-300)
+                if any(abs(d) > 1e-6 * (1.0 + abs(d)) for d in
+                       _sine_drift(builder, srcs, tr - eps, tr + eps).values()):
+                    return None
+                dp = _sine_drift(builder, srcs, tr, float(t[j1]))
+            n1, n2 = mv.groups()
+            row[i] = v[0] + dp.get(n1, 0.0) - (dp.get(n2, 0.0) if n2 is not None else 0.0)
+        pts = np.vstack([row, row, row])
+        pts[:, k] = (-1.0, 1.0, 3.0)   # both signs: abs(i) is not linear
+        e = np.asarray(_pulsim._record_pass([probe], "every", 1, [], 0.0, 0.0, atoms,
+                                            np.arange(3.0), np.ascontiguousarray(pts), [],
+                                            np.zeros((0, len(atoms))), [], None)["values"],
+                       dtype=float)[:, 0]
+        c = 0.5 * (e[1] - e[0])
+        if not (np.all(np.isfinite(e)) and abs(e[2] - e[1] - 2.0 * c) <= 1e-9 * max(1.0, float(np.max(np.abs(e))))):
+            return None
+        total += c * q
+    return total
+
+
+def _impulse_term(res, probe: str, a: float, b: float, charges: bool = True) -> float:
     """What the records' impulse charges add to the integral of ``probe``
     over ``a <= t < b``: ``sum c_X * q_X`` over the device currents ``i(X)``
     the probe is linear in with a constant coefficient ``c_X`` (``-i(D1)``,
     ``2*i(D1) - i(Q1) + v(a)``). A probe not of that form in a current
     that carries a charge (``v(a)*i(D1)``, ``abs(i(D1))``) has no defined
-    value for the impulse: refused rather than read without it."""
+    value for the impulse: refused rather than read without it. A probe not affine in a
+    v() that carries a cut's volt-seconds (``v(a)*v(r)``, ``abs(v(a))``, ``v(a)*i(Lr)``)
+    has none either (the finite-cut referee grows without bound or depends on each
+    spike's sign): its regular part is read and a RuntimeWarning names it once per
+    result. ``charges`` False: the volt-seconds only (the recorders' windows)."""
     from . import _pulsim
     atoms = _pulsim._probe_atoms(probe)
+
+    def in_call(k):   # atom k inside a function's argument: min(v(a),1e9) is linear at the
+        e = probe.replace(" ", "")   # integer test points below, and caps a positive spike
+        for j, at in sorted(enumerate(atoms), key=lambda x: -len(x[1])):
+            e = e.replace(at, "A" if j == k else "B")
+        for m in re.finditer(r"[A-Za-z_]\w*\(", e):
+            depth, i = 1, m.end()
+            while depth and i < len(e):
+                depth += {"(": 1, ")": -1}.get(e[i], 0)
+                i += 1
+            if "A" in e[m.end():i]:
+                return True
+        return False
+
     qs = {}
     for k, at in enumerate(atoms):
         m = _CURRENT_PROBE.match(at)
-        q = impulse_charge(res, m.group(1), a, b) if m else 0.0
+        mv = None if m else _VOLTAGE_PROBE.match(at)
+        if m:
+            name, q = m.group(1), impulse_charge(res, m.group(1), a, b) if charges else 0.0
+        elif mv:   # an inductor cut's spike: the node's (or the pair's) volt-seconds
+            name = mv.group(1) if mv.group(2) is None else f"{mv.group(1)}, {mv.group(2)}"
+            q = impulse_area(res, mv.group(1), a, b) - (
+                impulse_area(res, mv.group(2), a, b) if mv.group(2) is not None else 0.0)
+        else:
+            q = 0.0
         if q:
-            qs[k] = (m.group(1), q)
+            qs[k] = (name, q)
     if not qs:
         return 0.0
     # the probe at six integer points of both signs (fixed draws, every atom
@@ -1295,9 +2116,29 @@ def _impulse_term(res, probe: str, a: float, b: float) -> float:
         d1 = e[nr * (1 + 2 * j):nr * (2 + 2 * j)] - e0
         d2 = e[nr * (2 + 2 * j):nr * (3 + 2 * j)] - e0
         c = float(d1[0])
-        tol = 1e-9 * max(1.0, float(np.max(np.abs(e))))
+        # relative to the slopes, plus the rounding of e: an absolute floor of 1 let
+        # 1e-12*v(a)*v(r) pass as linear (3.3e-12 of a random point's slope), and a bar of
+        # 1e-9 |e| let v(sw)*v(out)+1e12 pass (review)
+        tol = 1e-9 * float(np.max(np.abs(d1))) + 64 * np.finfo(float).eps * float(np.max(np.abs(e)))
         if not (np.all(np.isfinite(e)) and np.all(np.abs(d1 - c) <= tol)
-                and np.all(np.abs(d2 - 2.0 * c) <= 2.0 * tol)):
+                and np.all(np.abs(d2 - 2.0 * c) <= 2.0 * tol)) or (
+                    not _CURRENT_PROBE.match(atoms[k]) and in_call(k)):
+            if not _CURRENT_PROBE.match(atoms[k]):
+                warned = res.__dict__.setdefault("_impulse_warned", set())
+                if ("nonaffine", probe) not in warned:
+                    warned.add(("nonaffine", probe))
+                    warnings.warn(
+                        f"{probe!r} is not affine in v({name}), which carries an inductor "
+                        f"cut's impulse of {q:.6g} V*s between t = {a:.9g} and {b:.9g} s "
+                        f"(ReinitRecord.areas): an impulse has no value inside a nonlinear "
+                        f"expression, so its integral / avg read the regular part only. Read "
+                        f"v({name}) on its own, or an expression affine in it (it takes the "
+                        f"volt-seconds)", RuntimeWarning, stacklevel=3)
+                continue
+            held = _held_factor_term(res, probe, atoms, k, name, a, b)
+            if held is not None:
+                add += held
+                continue
             raise unsupported(
                 "result-measure", "expression-impulse",
                 f"result measure of {probe!r}: the probe is not linear in i({name}), "
@@ -1310,16 +2151,214 @@ def _impulse_term(res, probe: str, a: float, b: float) -> float:
     return add
 
 
-def _stat(res, probe: str, field: str, t0, t1) -> float:
-    a, b = _window(res, t0, t1)
+def linear_terms(probe: str):
+    """(constant, {single-node or device atom: coefficient}) when ``probe`` is affine in
+    its readings with constant coefficients, ``v(a,b)`` split into ``v(a) - v(b)`` (a
+    ground node left out); None otherwise."""
+    from . import _pulsim
+    atoms = list(_pulsim._probe_atoms(probe))
+    e = probe.replace(" ", "")
+    for a in sorted(atoms, key=len, reverse=True):
+        e = e.replace(a, "A")
+    # arithmetic only: min(v(sw),20) is linear at the integer test points (read 21.84 for 10.06)
+    if not re.fullmatch(r"[A0-9.eE+\-*/()]*", e):
+        return None
+    n = len(atoms)
+    g = np.random.default_rng(20270101)
+    # non-integer points over 1e-3..1e6: integer points let a crafted polynomial vanish on
+    # all of them, and one scale let 1e-12*v(in)*v(out) pass as the constant 0
+    rnd = 10.0 ** g.uniform(-3, 6, size=(8, n)) * g.choice([-1, 1], size=(8, n))
+    pts = np.vstack([np.zeros(n), np.eye(n), rnd]).astype(float)
+    e = np.asarray(_pulsim._record_pass([probe], "every", 1, [], 0.0, 0.0, atoms,
+                                        np.arange(float(len(pts))), np.ascontiguousarray(pts), [],
+                                        np.zeros((0, n)), [], None)["values"], dtype=float)[:, 0]
+    c0, cs = float(e[0]), e[1:n + 1] - e[0]
+    if not np.all(np.isfinite(e)):
+        return None
+    # relative to the affine terms' own size at each point (rounding of an affine program is
+    # a few ulps of them; a dropped nonlinear term is not)
+    scale = abs(c0) + np.abs(pts[n + 1:]) @ np.abs(cs) + np.abs(e[n + 1:])
+    if not np.all(np.abs(c0 + pts[n + 1:] @ cs - e[n + 1:]) <= 1e-10 * scale):
+        return None
+    terms: dict = {}
+    for at, c in zip(atoms, cs):
+        mv = _VOLTAGE_PROBE.match(at)
+        for node, sgn in ((mv.group(1), 1.0), (mv.group(2), -1.0)) if mv else ((None, 1.0),):
+            if node in ("0", "gnd", "GND") or (mv and node is None):
+                continue
+            q = f"v({node})" if mv else at
+            terms[q] = terms.get(q, 0.0) + sgn * float(c)
+    return c0, {q: c for q, c in terms.items() if c}
+
+
+def refuse_decimated(res, what: str) -> None:
+    """A stored-row integral of a decimated pwl run aliases with the switching (a
+    1 us buck at store_every=10 read v(sw) -0.020 V for 11.977 V): refused by name.
+    trbdf2 keeps both rows of every mode change when it decimates (a merged
+    interval is one mode) and stores each kept interval's mean over the full
+    run's steps (``res.interval_means``), so res.avg / res.integral read the
+    undecimated run; not refused."""
+    n = getattr(res, "store_every", 1)
+    if n > 1:
+        from ._refusal import unsupported
+        raise unsupported(
+            "pwl", "store_every", message=
+            f"{what}: this pwl run stored every {n}th step, and an integral of the "
+            f"stored rows aliases with the switching. Run with store_every=1, or "
+            f"measure in the loop with simulate(recorders=[Recorder(..., windows=...)]).")
+
+
+_NUM = r"[\d.]+(?:[eE][-+]?\d+)?"
+_TERM = rf"(?:{_NUM}\*)?A(?:[*/]{_NUM})?"   # a reading times / over a constant
+_LINEAR_EXPR = re.compile(rf"[-+]?{_TERM}(?:[-+]{_TERM})*")
+
+
+def _warn_unresolved_expression(res, rec, probe: str, field: str, v: float) -> None:
+    """engine='dsed' on a grid (dt, dt_out, output_rtol=0): the row pieces carry each
+    reading's exact mean and mean square, so a sum of readings (and one reading's rms)
+    is exact, but any other expression of several readings is read from three points
+    per stored-row interval. Where that differs from the plain line between the rows
+    by more than 1e-3, the rows do not resolve the waveform and neither reading can be
+    trusted: a RuntimeWarning names the probe (a product of two readings is exact
+    before this: ``exact_product_window``)."""
+    if getattr(res, "_interval_sq_fn", None) is None or getattr(res, "_sq_nogrid", False):
+        return
+    from . import _pulsim
+    atoms = sorted(_pulsim._probe_atoms(probe), key=len, reverse=True)
+    e = probe.replace(" ", "")
+    for a in atoms:
+        e = e.replace(a, "A")
+    if e.startswith("(") and e.endswith(")") and "(" not in e[1:-1]:
+        e = e[1:-1]
+    # one reading, a sum of readings, one reading's square (the pieces carry its mean square)
+    if e == "A" or (field != "rms" and _LINEAR_EXPR.fullmatch(e)) or (
+            len(atoms) == 1 and field in ("integral", "avg") and e.lstrip("+-") == "A*A"):
+        return
+    line = float(record_result(res, [rec], flips=False, sq="rms" if field == "rms" else False)["_measure"]
+                 .windows[probe][field][0])
+    if abs(v - line) > 1e-3 * max(abs(v), abs(line)):
+        warnings.warn(
+            f"res.{field}({probe!r}) on engine='dsed': the stored rows do not resolve this "
+            f"expression (it reads {v:.6g} from the rows' pieces and {line:.6g} from "
+            f"the line between them): only one reading, a sum of readings and a product of "
+            f"two are exact between rows. Read the factors separately, pass a dt that "
+            f"resolves the waveform, or leave the grid option out.",
+            RuntimeWarning, stacklevel=4)
+
+
+def _stat(res, probe: str, field: str, t0, t1):
+    refuse_decimated(res, f"res.{field}({probe!r})")
+    a, b = _window(res, t0, t1, (field, probe))
     rec = Recorder("_measure", [probe], keep="none", windows=[(a, b)])
-    _refuse({}, [rec], *_window(res, None, None))
-    v = float(record_result(res, [rec], flips=True)["_measure"].windows[probe][field][0])
+    from ._result_views import end_band
+    _refuse({}, [rec], *_window(res, None, None), tail=end_band(res))
+    got, w = [], None
+    for f in ("min", "max") if field == "minmax" else (field,):   # minmax: one window, one pass
+        v = None
+        if getattr(res, "_interval_sq_fn", None) is not None:   # engine='dsed': exact inside a row
+            from ._dsed_dispatch import exact_product_window, exact_window
+            v = exact_window(res, probe, f, a, b)
+            if v is None:   # a product of two readings on a grid run
+                v = exact_product_window(res, probe, f, a, b)
+        if v is None:
+            if w is None:
+                w = record_result(res, [rec], flips=True,
+                                  sq="rms" if f == "rms" else False)["_measure"].windows[probe]
+            v = float(w[f][0])
+            _warn_unresolved_expression(res, rec, probe, f, v)
+        got.append(v)
+    if field == "minmax":
+        return (got[0], got[1])
+    v = got[0]
     if field in ("integral", "avg"):   # impulses too (an impulse has no finite RMS: left out)
         q = _impulse_term(res, probe, a, b)
+        src = 0.0 if q else _source_power_impulse(res, probe, a, b)
+        q += src
         if q:
             v += q if field == "integral" else q / (b - a)
+        if getattr(res, "reinit_records", None) and not src:
+            _warn_excluded_impulse(res, probe, field, v * (b - a) if field == "avg" else v, a, b)
     return v
+
+
+def _source_power_impulse(res, probe: str, a: float, b: float) -> float:
+    """``p(V)`` of a voltage source: the charge a re-initialisation puts through it in
+    zero time, at the source's (held) voltage. ``i(V)`` and ``v(a)*i(V)`` read it;
+    ``p(V)`` left it out (10 V onto 1 uF: -1.0e-4 J read for -2.0e-4 J)."""
+    m = _POWER_PROBE.match(probe)
+    builder = getattr(res, "_builder", None)
+    if m is None or builder is None or not getattr(res, "reinit_records", None):
+        return 0.0
+    name = m.group(1)
+    d = _descriptor(builder, name) or {}
+    if d.get("kind") not in _V_SOURCE_KINDS:   # a sine source read -1.29e-5 J for -1.566e-4 J
+        return 0.0
+    n1, n2 = next(x.terminals for x in builder.devices() if x.name == name)
+    g1, g2 = (k < 0 for k in d["nodes"][:2])
+    if d.get("kind") != "voltage_source":
+        # a time-varying source (sine, pulse, PWM), grounded or not: each instant's charge at
+        # the source's own value just AFTER the instant, the convention of a DC source that
+        # is at its value from t = 0 on (a source stepping 0 -> 10 V onto C delivers C*dV at
+        # 10 V). The stored row at a step holds the value before it: read there, a floating
+        # pulse stepping inside the window lost the charge (-1.5e-5 J for -1.15e-4 J), and
+        # a grounded one was refused, even with its edge at t = 0. (A charge KCL does not
+        # decide, NaN, is left out: i(V) warns of it by name.)
+        row = builder.pool.branch_var_id_for_source(d["branch_id"], builder.graph)
+        e = 0.0
+        for r in res.reinit_records:
+            tr = float(r.t)
+            if not _in_window(tr, a, b):
+                continue
+            q = sum(float(c) for dev, c in zip(r.devices, list(getattr(r, "charges", None) or ()))
+                    if dev == name and np.isfinite(c))
+            if q:   # v(n1) - v(n2) = -b_extra[row], one ulp-scale step past the instant
+                after = tr + 1e-9 * max(abs(tr), abs(b - a), 1e-30)
+                e += -float(builder.compute_time_varying_b_extra(after)[row]) * q
+        return e
+    if g1 or g2:
+        v = f"(0-v({n2}))" if g1 else f"v({n1})"
+        return _impulse_term(res, f"{v}*i({name})", a, b)
+    # off ground both nodes jump with the charge; the voltage across a DC source does not
+    dv = np.asarray(res.v(n1)) - np.asarray(res.v(n2))
+    if np.ptp(dv) <= 1e-9 * np.max(np.abs(dv)):
+        return float(dv[0]) * _impulse_term(res, f"i({name})", a, b)
+    # a source the control graph drives (drive_source, a C block's 'v' wire) is a
+    # 'voltage_source' whose value steps at a tick: the same convention, its value after the
+    # instant, here the first stored row past it (-1.5e-5 J read for -1.15e-4 J).
+    # shortcut: with store_every > 1, or a source moved again before that row, the row's value
+    t = np.asarray(res.times, dtype=float)
+    return float(sum(dv[min(int(np.searchsorted(t, float(r.t), side="right")), len(t) - 1)] * float(c)
+                     for r in res.reinit_records if _in_window(float(r.t), a, b)
+                     for dev, c in zip(r.devices, list(getattr(r, "charges", None) or ()))
+                     if dev == name and np.isfinite(c)))
+
+
+def _warn_excluded_impulse(res, probe: str, field: str, e_read: float, a: float, b: float) -> None:
+    """res.avg / res.integral of ``p(X)`` keep the regular part (``E_total``'s
+    convention); once per result and device, a RuntimeWarning names the
+    impulsive re-initialisation energy booked to ``X`` in the window
+    (:func:`pulsim.losses.impulse_losses`, a series loop split by
+    ``ReinitRecord.energies``) when it is more than 1 % of the reading."""
+    m = _POWER_PROBE.match(probe)
+    builder = getattr(res, "_builder", None)
+    if m is None or builder is None:
+        return
+    name = m.group(1)
+    warned = res.__dict__.setdefault("_impulse_warned", set())
+    if name in warned:
+        return
+    from .losses import impulse_losses
+    E = float(impulse_losses(builder, res, t_from=a, t_to=b).get(name, {}).get("E_impulse_total", 0.0))
+    if not abs(E) > 1e-2 * abs(e_read):
+        return
+    warned.add(name)
+    warnings.warn(
+        f"res.{field}({probe!r}): {E:.6g} J of impulsive re-initialisation energy booked to "
+        f"{name!r} in [{a:.9g}, {b:.9g}) s is not in this reading ({e_read:.6g} J of regular "
+        f"conduction): a capacitor loop or inductor cut collapsed inside a step. Read it from "
+        f"device_loss_summary(...)['E_impulse_total'] (beside E_total) or "
+        f"pulsim.losses.impulse_losses; ReinitRecord.energies holds each device's share.",
+        RuntimeWarning, stacklevel=4)
 
 
 def result_avg(self, probe: str, t0=None, t1=None) -> float:
@@ -1327,20 +2366,59 @@ def result_avg(self, probe: str, t0=None, t1=None) -> float:
     the trapezoid of the STORED samples (linear between them, from the
     right limit where one is stored) divided by ``t1 - t0``, windows
     clipped exactly. Time-weighted on any grid, unlike ``.mean()``; exact
-    for the fixed engine's rule, O(h^2) otherwise (``engine='exact'``
-    without ``dt`` stores one sample per 10 us). For the exact average of
-    the trajectory use an in-loop ``Recorder(windows=...)``. A device
+    for the fixed engine's rule. Where the result stores interval means
+    (``res.interval_means``) a reading affine in the state (``v()``, ``i()``
+    of R, L, a PWL switch / diode, a voltage source) takes them instead of
+    the line: ``engine='exact'`` its closed-form mean of every interval,
+    ``integrator='esdirk43'`` its stage quadrature (O(h^4) per step), a
+    decimated ``trbdf2`` run the full run's. An in-loop
+    ``Recorder(windows=...)`` integrates the exact trajectory on
+    ``engine='exact'``; on ``esdirk43`` (store_every 1) it adds these means'
+    correction to its line after the run (23.825 -> 23.9994 V on a switched
+    node stepped long), on plain ``trbdf2`` it is the line between steps,
+    as this is there, except that this skips the right limit at the
+    turn-on of a diode trbdf2 held across a capacitor loop (the state before
+    the capacitor's dump: :func:`_diode_state.dump_right_limits`), which the
+    in-loop window keeps (``p(D1)`` of a flyback with 10 pF across its
+    secondary: 6 % apart). A PRODUCT of readings (``p(X)`` = v * i, or a probe
+    such as ``v(a)*i(L)``) on ``pwl`` / ``trbdf2`` is the product of its
+    factors' lines, integrated exactly per step and per window part
+    (:func:`_product_pass`; it was the line through the product's samples,
+    off by ``-h/6 * dv * di`` per step: ``p(Q1)`` of a pulsed buck at ``dt`` =
+    1e-7 read +2.35e-5), so ``res.integral("p(R)")`` is ``R`` times the exact
+    mean square of ``i(R)``. An interval whose two rows are in different
+    modes with no right limit between them (trbdf2's 1 ps gate edge, a
+    Newton device that turns off inside the step) keeps the samples' line.
+    An in-loop ``Recorder`` window keeps the samples' line everywhere. On
+    ``engine='dsed'`` and ``esdirk43`` ``p()`` keeps its own form (the exact
+    flow, the interval means). A window bound inside an interval that has a mean
+    (a decimated run's merged interval, an exact-engine interval) cuts
+    that interval's pieces: interpolated, not its exact part (store_every
+    = 100 read up to 6e-2 off at such a bound; dsed 7e-6 to 2.3e-4). A device
     current ``i(X)`` also takes the impulse charge the re-initialisation
     records put through ``X`` (``ReinitRecord.charges``, instants
     ``t0 <= t < t1``): a capacitor loop dumped through it inside a step. A
     ``Recorder`` window keeps the regular part only (the records report the
-    impulse), so it reads less by that charge."""
+    impulse), so it reads less by that charge. A node voltage ``v(n)``
+    likewise takes an inductor cut's volt-seconds (``ReinitRecord.areas``),
+    and so does a probe affine in such nodes with constant coefficients
+    (``2*v(a) - v(r)``); any other probe of them (``v(a)*v(r)``, ``abs(v(a))``,
+    ``min(v(a), 1e9)``) reads its regular part and a RuntimeWarning names it
+    once per result (an impulse has no value inside it; a Recorder alike).
+    ``p(X)`` keeps the regular part: the impulsive energy booked to ``X``
+    (``device_loss_summary``'s ``E_impulse_total``) is not added; a
+    RuntimeWarning names it, once per result and device, when it is more
+    than 1 % of the reading. An impulse whose instant is within round-off (1e-12 relative) of a
+    window boundary belongs to the window that starts there, on every
+    engine: adjacent windows add up to the whole."""
     return _stat(self, probe, "avg", t0, t1)
 
 
 def result_rms(self, probe: str, t0=None, t1=None) -> float:
     """RMS of ``probe`` over [t0, t1]: exact for the line between stored
-    samples (``h(a^2 + ab + b^2)/3`` per step; see :meth:`avg`), except a
+    samples (``h(a^2 + ab + b^2)/3`` per step; see :meth:`avg`); where
+    the result stores an interval's mean, an affine reading is the
+    quadratic through its two ends and that mean (O(h^4)); except a
     ``pwl`` step that flips a switch / diode mask without the restart
     rule: the trapezoidal rule's jump at its midpoint, ``h(a^2 + c^2)/2``.
     A record's impulse charge (see :meth:`avg`) is not in it: the RMS of an
@@ -1357,7 +2435,7 @@ def result_integral(self, probe: str, t0=None, t1=None) -> float:
 def result_minmax(self, probe: str, t0=None, t1=None) -> "tuple[float, float]":
     """(min, max) of ``probe`` over [t0, t1], both limits of an event
     inside the window included."""
-    return (_stat(self, probe, "min", t0, t1), _stat(self, probe, "max", t0, t1))
+    return _stat(self, probe, "minmax", t0, t1)   # (two calls warned twice of one window end)
 
 
 def result_at(self, probe: str, t):
@@ -1365,7 +2443,21 @@ def result_at(self, probe: str, t):
     right limit at an event instant where the engine stored one. A scalar
     for a scalar ``t``; an array for an increasing 1-D ``t``."""
     ts = np.asarray(t, dtype=float)
-    rec = Recorder("_at", [probe], keep="times", times=tuple(ts.reshape(-1)))
+    # a time past the last row, as a window end (_window): within the grid band it is that
+    # row; within one step (a pwl run whose t_end is off the dt grid) it is read there with a
+    # warning; further out it is refused below with the numbers as given
+    flat, last = ts.reshape(-1).copy(), float(self.times[-1])
+    over = flat > last
+    if over.any():
+        from ._result_views import end_band
+        band = end_band(self)
+        near = over & (flat - last <= max(1e-6 * band, 1e-9 * (last - float(self.times[0]))))
+        tail = over & ~near & (flat - last < band)
+        if tail.any():
+            warnings.warn(f"res.at: time {float(flat[tail].max())!r} is past the last row "
+                          f"{last!r}; read at {last!r}", UserWarning, stacklevel=2)
+        flat[near | tail] = last
+    rec = Recorder("_at", [probe], keep="times", times=tuple(flat))
     _refuse({}, [rec], *_window(self, None, None))
     v = record_result(self, [rec])["_at"].values[probe]
     return float(v[0]) if ts.ndim == 0 else v

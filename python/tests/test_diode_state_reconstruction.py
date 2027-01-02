@@ -63,7 +63,7 @@ def _bridge(V_th: float) -> p.CircuitBuilder:
 
 
 @functools.lru_cache(maxsize=None)
-def _run_bridge(V_th: float, engine: str):
+def _run_bridge(V_th: float, engine: str, **extra):
     b = _bridge(V_th)
     kw = (dict(engine="pwl", dt=1e-6) if engine == "pwl"
           else dict(engine=engine) if engine == "exact" else {})
@@ -72,7 +72,7 @@ def _run_bridge(V_th: float, engine: str):
         # engine's sliding-mode notice are about the SIMULATION, not
         # the reporting under test.
         warnings.simplefilter("ignore")
-        r = p.simulate(b, T_END, **kw)
+        r = p.simulate(b, T_END, **kw, **extra)
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         summary = p.device_loss_summary(b, r)
@@ -173,7 +173,10 @@ def test_bridge_peak_is_the_turn_on_right_limit(monkeypatch):
     Only the peak reads them: every other field equals the rows-only
     reading (the right limits start no step, step_start_limits)."""
     import pulsim.losses as losses
-    b, r, s, cur, _ = _run_bridge(0.7, "auto")
+    # interp_tol=0: the rows' miss is the contrast this test needs. TR-BDF2's
+    # stage-point interpolation test (3.2) resolves the rows themselves to
+    # 466.22 A, 0.44 A under the right limit (measured 2026-12-11).
+    b, r, s, cur, _ = _run_bridge(0.7, "auto", interp_tol=0.0)
     _, _, sx, _, _ = _run_bridge(0.7, "exact")
     for name in DIODES:
         assert abs(_entry(s, name)["i_peak"] - _entry(sx, name)["i_peak"]) <= 2.17
@@ -204,7 +207,7 @@ def test_bridge_peak_is_the_turn_on_right_limit(monkeypatch):
     b2 = _bridge(0.7)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        r2 = p.simulate(b2, T_END)
+        r2 = p.simulate(b2, T_END, interp_tol=0.0)   # as r above
         r2.right_limit_index = r2.right_limit_index
         r2._diode_state_cache = None
         assert r2.gate_edge_right_limits == -1
@@ -324,10 +327,13 @@ def test_the_v_th_0_engine_defect_is_reported_not_hidden():
     _, r, summary, _, msgs = _run_bridge(0.0, "auto")
     i_src_peak = float(np.abs(np.asarray(r.i("Vac"))).max())
     assert _entry(summary, "BR__D1")["i_peak"] <= i_src_peak * (1 + 1e-9)
-    if any(_diode_state.diode_state_traces(_bridge(0.0), r)[bid]
-           .n_rule_violations for bid in (2, 4)):
-        assert any("BR__D1" in m and "commutation rule forbids" in m
-                   for m in msgs), msgs
+    # which diode the sliding mode leaves in a forbidden state follows the round-off
+    # (D1 on 3 samples before 2026-12-17's probe-solve refinement, D3 on 2 after):
+    # every one that has a violation is named, and no other
+    traces = _diode_state.diode_state_traces(_bridge(0.0), r)
+    for bid, name in zip((2, 3, 4, 5), DIODES):
+        named = any(f"'{name}'" in m and "commutation rule forbids" in m for m in msgs)
+        assert named == (traces[bid].n_rule_violations > 0), (name, msgs)
 
 
 # ---------------------------------------------------------------------
@@ -830,3 +836,91 @@ def test_diode_traces_do_not_keep_their_result_alive():
     del r, traces, tr0
     gc.collect()
     assert ref() is None
+
+
+# ---------------------------------------------------------------------
+# A step counted by its start row alone is time-weighted
+# ---------------------------------------------------------------------
+
+class _Times:
+    def __init__(self, t):
+        self.times = t
+
+
+def _trace_with_times(t, i):
+    """A conductance-form trace (g_on = 1, V_f = 0, stamp ON throughout) whose
+    forward current is ``i`` at the sample times ``t``."""
+    i = np.asarray(i, dtype=float)
+    tr = _diode_state.DiodeStateTrace(branch_id=0, name="D", g_on=np.ones(i.size), g_off=1e-9,
+                                      V_th=0.0, v=i, closed=np.ones(i.size, bool))
+    res = _Times(np.asarray(t, dtype=float))
+    tr._ref = lambda: res
+    return tr
+
+
+def test_a_held_residual_does_not_count_the_step_after_it():
+    """boost_pfc_open_loop on pwl: the right-limit row after a turn-off holds the
+    residual a located current zero leaves (5e-5 A of 25 A, falling at 6e4 A/s:
+    gone in ~1 ns); the either-end rule counted the 2 us step after it."""
+    # 10 A falling 1 A/us down to a 2e-5 A residual at t = 10 us, then a 2 us step
+    t = [0.0, 1e-6, 10e-6, 12e-6, 14e-6]
+    tr = _trace_with_times(t, [10.0, 9.0, 2e-5, 1e-12, 1e-12])   # thr = 1e-5 A
+    np.testing.assert_array_equal(tr.conducting, [True, True, True, False, False])
+
+
+def test_a_current_ramping_to_zero_still_counts_its_last_step():
+    """The either-end rule's own case: the current falls at its incoming rate and
+    reaches zero at the end of the step (hold = the whole step)."""
+    t = [0.0, 1e-6, 2e-6, 3e-6]
+    tr = _trace_with_times(t, [3.0, 2.0, 0.4, 1e-12])   # 1.6 A/us: holds 0.25 of the step
+    np.testing.assert_array_equal(tr.conducting, [True, True, True, False])
+    tr = _trace_with_times(t, [2.0, 1.0, 0.6, 1e-12])   # 0.4 A/us: holds 1.5 steps, counted
+    np.testing.assert_array_equal(tr.conducting, [True, True, True, True])
+
+
+def test_a_turn_off_landing_counts_its_step_whole():
+    """voltage_doubler on pwl: the step ends ON the located zero (stamp ON there,
+    OFF after): the engine says the diode conducted to that end."""
+    t = [0.0, 50e-6, 100e-6, 100.166e-6, 150e-6]
+    i = [4.7e-2, 2.4e-2, 1.8e-5, 4.8e-10, -6e-9]
+    tr = _trace_with_times(t, i)
+    tr.closed = np.array([True, True, True, True, False])
+    tr.v = np.asarray(i)
+    np.testing.assert_array_equal(tr.conducting, [True, True, True, True, False])
+
+
+def _pfc_d1(engine):
+    import sys
+    from pathlib import Path
+    bench = Path(__file__).resolve().parents[2] / "benchmarks"
+    sys.path[:0] = [str(bench / "tools")]
+    import v1_reader
+    case = v1_reader.load(bench / "circuits/switching/boost/boost_pfc_open_loop.yaml")
+    b, sfn, _ = case.build()
+    kw = dict(engine=engine, t_start=case.t_start, switch_fn=sfn)
+    if engine == "pwl":
+        kw["dt"] = case.dt
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(b, case.t_end, **kw)
+        duty = next(e for e in p.device_loss_summary(b, r)
+                    if e["name"] == "D1")["duty_conducting"]
+    cond = np.asarray(_diode_state.diode_state_trace(
+        b, _views_solved(r), 1, warn=False).conducting)
+    return duty, int(np.sum(cond[:-1] & ~cond[1:])), case
+
+
+def _views_solved(r):
+    from pulsim import _result_views
+    return _result_views.solved_part(r)
+
+
+def test_pfc_bridge_diode_duty_matches_the_exact_engine_on_pwl():
+    """Measured: pwl 0.460007 before (0.0013 above), 0.458700 after; dsed 0.458759."""
+    d_pwl, n_off, case = _pfc_d1("pwl")
+    d_ex, _, _ = _pfc_d1("dsed")
+    T = case.t_end - case.t_start
+    # half a step per turn-off: the rule's bound when the incoming fall rate holds
+    assert abs(d_pwl - d_ex) <= n_off * 0.5 * case.dt / T
+    # each held residual counted a whole step before: 0.0013 above, 22x the gap now
+    assert abs(d_pwl - d_ex) <= 2e-4

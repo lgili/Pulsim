@@ -124,6 +124,33 @@ def test_bad_windows_raise(kw, msg):
         p.time_rms(t, t, **kw)
 
 
+def test_a_window_ending_an_ulp_past_the_last_sample_ends_at_it():
+    """pwl with t_end=0.1 stores its last sample at 0.09999999999999999 (1 ulp short): a
+    window ending at 0.1 is clamped to that sample (within 4 ulp), on arrays and on a
+    result; one ending clearly past the run is still refused (control)."""
+    t = np.linspace(0.0, 0.1, 101)
+    t[-1] = np.nextafter(0.1, 0.0)
+    y = np.sin(40.0 * t)
+    assert p.time_average(t, y, 0.05, 0.1) == p.time_average(t, y, 0.05, t[-1])
+    assert time_window(t, y, 0.05, 0.1)[0][-1] == t[-1]
+    with pytest.raises(ValueError, match="empty time window"):   # clamped to zero width
+        p.time_average(t, y, t[-1], 0.1)
+    for past in (t[-1] + 5 * np.spacing(t[-1]), 0.1 + 1e-9):
+        with pytest.raises(ValueError, match="outside the simulated span"):
+            p.time_average(t, y, 0.05, past)
+    b = p.CircuitBuilder()
+    b.add_voltage_source("V", "a", "gnd", 1.0)
+    b.add_resistor("R", "a", "o", 1.0)
+    b.add_capacitor("C", "o", "gnd", 1e-2)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        res = p.simulate(b, 0.1, engine="pwl", dt=1e-6)
+    assert res.times[-1] < 0.1
+    s = p.steady_state_stats(res, "o", t_from=0.05, t_to=0.1)
+    assert s.mean == pytest.approx(p.steady_state_stats(res, "o", t_from=0.05).mean,
+                                   rel=0, abs=1e-15)
+
+
 @pytest.mark.parametrize("t, y, msg", [
     ([0.0, 0.2, 0.1], [1.0, 2.0, 3.0], "non-decreasing"),
     ([0.0, 1.0], [1.0, 2.0, 3.0], "same shape"),
@@ -276,20 +303,53 @@ def test_steady_state_stats_of_a_name_reads_the_restart_rule_quadrature():
     assert arr.mean == p.time_average(t, r.i("BR__D1"))
 
 
-@pytest.mark.parametrize("engine", ["pwl", "trbdf2", "dsed"])
+@pytest.mark.parametrize("engine", ["pwl", "trbdf2"])
 def test_steady_state_stats_mean_of_a_name_is_the_array_mean_without_quadrature_starts(engine):
-    """Without the restart rule's quadrature starts (``pwl`` without the
-    rule, ``trbdf2``, ``dsed``) a named trace's mean is the line through the
-    ``with_event_limits`` samples, bit for bit the mean of that array."""
+    """Without the restart rule's quadrature starts and without stored
+    interval means (``pwl`` without the rule, plain ``trbdf2``) a named
+    trace's mean is the line through the ``with_event_limits`` samples, bit
+    for bit the mean of that array."""
     # release: pwl names the rule off (the default turns it on)
     kw = {"pwl": dict(dt=2e-7, discontinuity_restart=False),
-          "trbdf2": dict(dt=4e-6, rtol=1e-6, atol=1e-9),
-          "dsed": {}}[engine]
+          "trbdf2": dict(dt=4e-6, rtol=1e-6, atol=1e-9)}[engine]
     r = p.simulate(_rectifier(), t_end=3e-3, engine=engine, **kw)
     qs = getattr(r, "quadrature_starts", None)
     assert qs is None or len(qs["after"]) == 0
+    assert getattr(r, "interval_means", None) is None
     w = p.with_event_limits(r)
     for name, kind in (("Lc", "i"), ("o", "v")):
         y = w.i(name) if kind == "i" else w.v(name)
         assert p.steady_state_stats(r, name, t_from=2e-3, kind=kind).mean == \
             p.time_average(w.times, y, t_from=2e-3)
+
+
+def test_steady_state_stats_mean_of_a_name_reads_the_exact_interval_means():
+    """dsed stores each step's exact interval mean; the line through the
+    two-limit trace misses the curvature inside a step. On the 230 V bridge
+    of 63f4fc6e (80-100 ms) a diode's charge from the capacitor's balance,
+    (C dv + int v/R dt) / 2, is 0.003220526627 C (pwl at dt = 1e-7:
+    0.00322052665 C). steady_state_stats' mean x 0.02 s read it 2.65e-5 high
+    through the line; with the interval means (res.avg) 9.3e-9 (2026-12-18).
+    Bound 1e-7: the line's 2.65e-5 fails it. The balance takes int v/R from
+    res.avg too (the line through v(dc) is itself 2.4e-7 low), so it is
+    pinned to the independent pwl figure as well (rel 7e-9 measured)."""
+    b = p.CircuitBuilder()
+    b.add_sine_voltage_source("Vac", "ac", "n", 0.0, 230 * np.sqrt(2), 50.0)
+    b.add_resistor("Rline", "ac", "x", 0.1)
+    p.add_bridge_rectifier(b, "BR", ac_a="x", ac_b="n", dc_pos="dc",
+                           dc_neg="gnd", V_th=0.7)
+    b.add_capacitor("C", "dc", "gnd", 470e-6)
+    b.add_resistor("RL", "dc", "gnd", 1e3)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = p.simulate(b, 0.1, engine="dsed", output_rtol=1e-5)
+    assert r.interval_means is not None
+    w = p.with_event_limits(r)
+    t, v = np.asarray(w.times), np.asarray(w.v("dc"))
+    va, vb = np.interp([0.08, 0.1], t, v)
+    q_diode = 0.5 * (470e-6 * (vb - va) + r.avg("v(dc)", 0.08, 0.1) * 0.02 / 1e3)
+    assert q_diode == pytest.approx(0.00322052665, rel=1e-7)   # pwl, dt = 1e-7
+    for d in ("BR__D1", "BR__D2"):
+        st = p.steady_state_stats(r, d, t_from=0.08, kind="i")
+        assert st.mean == pytest.approx(r.avg(f"i({d})", 0.08, 0.1), rel=1e-12)
+        assert abs(st.mean * 0.02 / q_diode - 1.0) < 1e-7

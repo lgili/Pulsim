@@ -153,11 +153,10 @@ def test_a_non_finite_value_is_refused_at_emit_and_at_load():
     b = p.CircuitBuilder()
     b.add_voltage_source("V", "a", "gnd", 1.0)
     b.add_resistor("R1", "a", "gnd", float("nan"))     # add_resistor checks nothing
-    c = b.build()
-    with pytest.raises(ValueError, match=r'to_yaml: device "R1": "G" is \.nan'):
-        c.to_yaml()
-    with pytest.raises(ValueError):
-        pickle.dumps(c)
+    # wave 64a-7: build() refuses it, naming the device (to_yaml / pickle did, later)
+    with pytest.raises(p.NetlistError, match="device 'R1': R = nan") as e:
+        b.build()
+    assert e.value.device == "R1"
     head = 'pulsim_circuit: 1\nnodes: ["a"]\ndevices:\n  - '
     for tok in (".nan", ".inf", "-.inf", "nan", "inf"):
         with pytest.raises(ValueError, match=r'V: "V" must be a finite number|V: "V" is not a number'):

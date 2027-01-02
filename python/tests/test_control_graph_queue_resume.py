@@ -9,6 +9,7 @@ build continuing its own run.
 from __future__ import annotations
 
 import pickle
+import types
 import warnings
 
 import numpy as np
@@ -132,6 +133,9 @@ def test_a_pickled_snapshot_refuses_other_controllers_by_name():
     pi = p.PIController(Kp=0.05, Ki=200.0, output_min=0.0, output_max=1.0)
     other = p.bind_pi_to_switch(b, pi=pi, measured="out", setpoint=5.0,
                                 switch="SH", freq=1.0 / T)
+    # its controller only: a second gate on SH is refused on its own
+    other = types.SimpleNamespace(step_observer=other.step_observer,
+                                  period=other.period, switch_fn=None)
     with pytest.raises(p.UnsupportedError, match="other controllers"):
         p.simulate(b, T2, dt=5e-7, switch_fn=made[1].switch_fn,
                    closed_loops=[made[1], other], resume_from=snap)

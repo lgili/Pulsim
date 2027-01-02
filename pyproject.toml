@@ -168,6 +168,7 @@ addopts = "-v --tb=short"
 markers = [
     "doc_snippets: executes the python blocks of the user-facing docs (python/tests/test_doc_snippets.py)",
     "examples: runs every example script / audited notebook and checks its stated numbers; slow, needs PULSIM_RUN_EXAMPLES=1 (python/tests/test_examples_claims.py)",
+    "deprecated_surface: exercises on purpose a surface 4.0 removes (the six SolverSnapshot views, the Pulsim 2.0 snapshot pickle); deleted with it (openspec remove-2x-legacy-paths 4.4)",
     "reference: reference benchmark harness (analytic set, pwl goldens, counter gate); its own CI job",
 ]
 

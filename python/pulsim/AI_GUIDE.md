@@ -6,7 +6,7 @@
 Short version:
 
 - Build: `p.CircuitBuilder()`; run: `p.simulate(b, t_end, dt=None)`;
-  read: `res.v("node")`, `res.i("branch")`, `res.times`.
+  read: `res.v("node")`, `res.i("dev")`, `res.times`; unit: `res.unit("v(node)")`.
 - Pass `dt` for PWM converters (`pwl`), edges on the `dt` grid (3.2);
   without `dt`, `engine='auto'` usually picks variable-step TR-BDF2.
 - Never `.mean()` a waveform. A switched current's mean or charge:
@@ -39,8 +39,6 @@ print(p.CircuitBuilder.add_current_source.__doc__.splitlines()[0])
 ```text
 add_current_source(self: pulsim._pulsim.CircuitBuilder, name: str, n_pos: str, n_neg: str, I: typing.SupportsFloat | typing.SupportsIndex) -> pulsim._pulsim.CircuitBuilder
 ```
-
-That union is pybind11's `float`, as in the stub.
 
 ## 2. Mental model
 
@@ -402,7 +400,7 @@ b.switch_index_of(name)
 p.SwitchStateMask(num_switches=0)
 p.make_pwm_switch_fn(frequency, duty, switch_idx, num_switches, phase=0.0)
 p.make_dead_time_pwm_pair_fn(frequency, duty, hs_switch_idx, ls_switch_idx, num_switches, dead_time, phase=0.0)
-p.make_three_phase_spwm_fn(carrier_frequency, modulation_frequency, modulation_index, legs, num_switches, dead_time, modulation_phase=0.0, carrier_phase=0.0)
+p.make_three_phase_spwm_fn(carrier_frequency, modulation_frequency, modulation_index, legs, num_switches, dead_time, modulation_phase=0.0, carrier_phase=0.0, *, carrier='sawtooth')
 p.ThreePhaseLegIndices(hs_a, ls_a, hs_b, ls_b, hs_c, ls_c)
 p.simulate(builder, t_end=None, dt=None, *, engine='auto', rtol=None, atol=None, ...)
 res.v(name, t=None)

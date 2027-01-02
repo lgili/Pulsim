@@ -37,6 +37,7 @@ reference scenarios.
 from __future__ import annotations
 
 import bisect as _bisect
+import functools
 import re
 import sys
 
@@ -230,8 +231,8 @@ def _validate_engine_kwargs(
             # add-exact-propagator-strategy 12.1 (decided 2026-11-29)
             _emit("deprecated_option",
                   f"simulate(engine={engine!r}, integrator={integrator!r}) is "
-                  "deprecated and will be removed in the next release; leave "
-                  "`integrator` unset. Until then 'rk45' remains the way to "
+                  "deprecated and removed in 4.0; leave `integrator` unset "
+                  "(integrator='auto'). Until then 'rk45' remains the way to "
                   "select the event-driven integrator on a diode-free circuit "
                   "(a Monitor there needs it).", DeprecationWarning, stacklevel=4)
     if stiffness_threshold is not None and stiffness_threshold <= 0:
@@ -556,7 +557,486 @@ def warn_gate_undersampled(native_res, who: str, where: str, remedy: str,
         UserWarning, stacklevel=stacklevel + 1)
 
 
-def _result_from_native(native_res, t_start: float):
+def _fill_interval_means(compute, t_start: float, res) -> None:
+    """res.interval_means' first read (wave 28): the closed-form means the
+    binding's ``compute`` returns, relabelled by ``t_start``."""
+    im = compute()
+    if im is not None:
+        res._set_interval_means(im["t0"] + t_start, im["t1"] + t_start, im["states"])
+
+
+def _interval_sq(compute, t_start: float, forms, prods, cut=()):
+    """(t0, t1, (m, len(prods)) exact interval means of f_a(y) * f_b(y)) of the native
+    ``interval_sq``: ``forms`` lists linear forms [(full column, coefficient), ...],
+    ``prods`` tuples of form indices multiplied (column -1: the constant 1); or None.
+    ``cut``: (row, length) pairs, rows increasing: only those intervals, each over its
+    first ``length`` (t1 = t0 + length)."""
+    im = compute([[(int(c), float(w)) for c, w in f] for f in forms],
+                 [[int(j) for j in pq] for pq in prods],
+                 [(int(k), float(h)) for k, h in cut])
+    return None if im is None else (im["t0"] + t_start, im["t1"] + t_start, im["states"])
+
+
+# ---- res.avg / res.rms / res.integral on a grid run (_recorders._mean_pass) ----
+# wave 59: the stored-row pass of _recorders takes these for engine='dsed' results
+# that carry ``_interval_sq_fn`` (dt, dt_out, output_rtol=0) and nothing else.
+
+
+def _atom_forms(builder, res, atom: str, affine: bool):
+    """``(kind, V, L)`` of an atom on a dsed grid run: ``kind`` 'a' (affine reading
+    ``s * L(y) + o``) or 'p' (``V(y) * (s * L(y) + o)``), the forms as tuples of
+    (full column, coefficient); None where neither applies."""
+    from . import _recorders as _rec
+    def form(cols, coef, div=1.0):
+        return tuple((int(c), float(w) / float(div)) for c, w in zip(cols, coef))
+    sr = _rec._state_reading(builder, res, atom)
+    if sr is None:
+        return None
+    dev = len(sr) == 5 and isinstance(sr[0], str) and sr[0] == "dev"
+    if atom[0] == "p":
+        v_lin, i_lin = (sr[4], sr[4]) if dev else (sr if len(sr) == 2 else (None, None))
+        if v_lin is None or len(v_lin) != 3 or len(i_lin) != 3:
+            return None
+        return "p", form(*v_lin), form(*i_lin)
+    lf = sr[4] if dev else sr
+    if not affine or len(lf) != 3:
+        return None
+    return "a", form(*lf), form(*lf)
+
+
+def _products(af, sq=True):
+    """The form products an atom's exact moments need: ``L*L`` (affine); ``V*L``,
+    ``V*V*L*L``, ``V*V*L``, ``V*V`` (``p()``: its mean and mean square; ``sq`` False:
+    its mean only)."""
+    kind, fv, fl = af
+    if kind == "a":
+        return [(fl, fl)]
+    return [(fv, fl), (fv, fv, fl, fl), (fv, fv, fl), (fv, fv)] if sq else [(fv, fl)]
+
+
+# the reading cache's bound: products beyond the newest four are dropped once the cache
+# holds more than this many bytes (32 MiB: 10 products of 400 000 intervals); the first
+# pass also takes every standard reading's product (each node's and each device's square,
+# each device's power) while they fit in it: one native pass for every further probe
+_QUAD_CACHE_BYTES = 32 << 20   # wave 61c: 96 MiB held a 2e6-row run above the release's peak
+
+
+def _standard_products(res, sq=False):
+    """Each node's square, each device's current squared and its power (V*L) on this
+    circuit (wave 61: one native pass for them; a pass per new probe cost 4.5 s for 12
+    probes where the release took 0.11 s)."""
+    from . import _recorders as _rec
+    builder = res._builder
+    std = [f"v({builder.graph.node_name(k)})" for k in range(builder.graph.num_nodes)]
+    for c in builder.components():
+        if c.get("kind") in _rec._MEAN_KINDS:
+            std += [f"i({c['name']})", f"p({c['name']})"]
+    out = []
+    for a in std:
+        af = _atom_forms(builder, res, a, True)   # None for a reading it has not
+        if af is not None:
+            out += _products(af, False) if not sq else (
+                _products(af, True)[1:] if af[0] == "p" else [])
+    return out
+
+
+def _quad_cache(res, t, prods):
+    """Per stored row the exact interval mean of each product of forms in ``prods``
+    (native ``interval_sq``), or None. wave 60: only the products asked for are
+    computed (wave 59 computed every standard reading of the circuit on the first
+    call: 75 products, 240 MB on a 400 000-row run); the answers stay on the result,
+    bounded by ``_QUAD_CACHE_BYTES`` beyond the newest four products. The cache holds
+    plain arrays of the answer, never a view of the result."""
+    base = res
+    from ._result_views import _ResultView
+    while isinstance(base, _ResultView):
+        base = object.__getattribute__(base, "_result")
+    cache = getattr(base, "_dsed_quad_cache", None)
+    if cache is None:
+        cache = {}
+    todo = [pq for pq in dict.fromkeys(prods) if pq not in cache]
+    keep = cache.get("\0keep", frozenset())
+    if todo and "\0std" not in cache:
+        cache["\0std"] = None   # once per result
+        # wave 65: the standard products are kept (never evicted) up to 8x the cache's
+        # bound: at 599k rows the 32 MiB bound held 7 of llc's 27, and 7 of 12 probes
+        # paid a full native pass each (~6 s; 49 s for 12 probes)
+        room = 8 * _QUAD_CACHE_BYTES // (8 * max(int(t.size), 1)) - len(todo)
+        keep = frozenset([pq for pq in dict.fromkeys(_standard_products(res))
+                          if pq not in cache and pq not in todo][:max(room, 0)])
+        todo += [pq for pq in dict.fromkeys(_standard_products(res)) if pq in keep]
+    if todo and "\0stdsq" not in cache and any(len(pq) > 2 for pq in todo):
+        # wave 61b: the first rms of a p() takes every device's p() squares in the same
+        # pass (one pass per rms p() was 14 passes on llc)
+        cache["\0stdsq"] = None
+        room = _QUAD_CACHE_BYTES // (8 * max(int(t.size), 1)) - len(todo) - (len(cache) - 1)
+        todo += [pq for pq in dict.fromkeys(_standard_products(res, True))
+                 if pq not in cache and pq not in todo][:max(room, 0)]
+    if todo:
+        forms = list(dict.fromkeys(f for pq in todo for f in pq))
+        got = res._interval_sq_fn([list(f) for f in forms],
+                                  [[forms.index(f) for f in pq] for pq in todo])
+        if got is None:
+            return None
+        t0, t1 = cache.get("\0t", (None, None))
+        if t0 is None or t0.shape != got[0].shape:
+            t0, t1 = _np.array(got[0], dtype=float), _np.array(got[1], dtype=float)
+            # another interval set: the old answers go (the markers of this pass stay)
+            cache = {k: None for k in ("\0std", "\0stdsq") if k in cache} | {"\0t": (t0, t1)}
+            keep = keep & frozenset(todo)
+        if keep:
+            cache["\0keep"] = keep
+        vals = _np.asarray(got[2], dtype=float)
+        for j, pq in enumerate(todo):   # kept ones: views of one block (no second copy)
+            cache[pq] = vals[:, j] if pq in keep else vals[:, j].copy()
+        del vals, got
+        keys = [k for k in cache if k not in ("\0t", "\0std", "\0stdsq", "\0map", "\0keep")
+                and k not in keep]
+        size = sum(cache[k].nbytes for k in keys)
+        for k in keys[:-4]:
+            if size <= _QUAD_CACHE_BYTES:
+                break
+            if k not in prods:
+                size -= cache.pop(k).nbytes
+        try:
+            base._dsed_quad_cache = cache
+        except AttributeError:
+            pass
+    t0, t1 = cache["\0t"]
+    key = (int(t.size), float(t[0]), float(t[-1]))
+    if cache.get("\0map", (None,))[0] != key:   # the row of each interval, kept per grid
+        cache["\0map"] = (key, *_row_map(t, t0, t1))
+    rows, sel = cache["\0map"][1:]
+    out = _np.full((t.size, len(prods)), _np.nan)
+    out[rows] = _np.column_stack([cache[pq][sel] for pq in prods])
+    return out
+
+
+def exact_moments(res, atoms, affine, t, r, st, exact_affine=True, sq=True):
+    """engine='dsed' on a grid (dt, dt_out, output_rtol=0; ``res._interval_sq_fn``):
+    per interval ``r`` and atom the exact mean ``m`` and mean square ``S`` of the
+    reading from the flow (NaN where none). Within an interval the mode is fixed, so
+    an affine reading is ``s * L(y) + o`` (``L`` the linear form of ``_state_reading``,
+    ``s`` / ``o`` per interval read off the reading of an all-zero and a unit state)
+    and ``p()`` is ``V(y) * (s * L(y) + o)``: ``m`` and ``S`` take the exact interval
+    means of ``L``, ``V`` (``interval_means``) and of ``L*L``, ``V*L`` (native
+    ``interval_sq``). The row reading of a transient faster than the rows was a
+    parabola or a line: p(Vin) of a synchronous buck at dt_out 1e-7 read 20x.
+    ``exact_affine`` False: affine readings keep their row pass (only ``p()`` is read
+    here). An interval the native pass cannot read exactly (NaN) keeps the row reading,
+    with a RuntimeWarning naming the reading. ``sq`` False: ``S`` of ``p()`` stays NaN
+    (no rms asked: its products of three and four forms are not computed)."""
+    builder = getattr(res, "_builder", None)
+    if getattr(res, "_interval_sq_fn", None) is None or builder is None:
+        return None
+    import warnings
+    k = r.size
+
+    def law(atom, lf):
+        return _law(res, st.shape, atom, lf, r)
+
+    plan = {}
+    for a_i, a in enumerate(atoms):
+        af = _atom_forms(builder, res, a, bool(affine[a_i]))
+        if af is None or (af[0] == "a" and not exact_affine):
+            continue
+        so = law(f"i({a[2:-1]})" if af[0] == "p" else a, af[2])
+        if so is not None:
+            plan[a_i] = (af, so)
+    if not plan:
+        return None
+    want = list(dict.fromkeys(pq for af, _ in plan.values() for pq in _products(af, sq)))
+    quad = _quad_cache(res, t, want)
+    if quad is None:
+        return None
+    quad = quad[r]
+    bad = [a for a_i, a in enumerate(atoms) if a_i in plan and _np.isnan(
+        quad[:, [want.index(pq) for pq in _products(plan[a_i][0], sq)]]).any()]
+    if bad:
+        warnings.warn(
+            f"engine='dsed': {', '.join(bad)}: some row intervals hold an oscillation too fast "
+            "for the exact interval reading of a mode without an eigenbasis (or a power's "
+            "square); those intervals keep the reading between the stored rows, which can be "
+            "far off there. Pass dt with more rows per period, or use trbdf2.",
+            RuntimeWarning, stacklevel=6)
+    cols = sorted({c for af, _ in plan.values() for f in af[1:] for c, _ in f})
+    if cols:
+        im = res.interval_means
+        lin_c = _rows_of(t, im["t0"], im["t1"], _np.asarray(im["states"])[:, cols])[r]
+
+    def E(*pq):
+        return quad[:, want.index(pq)]
+    m = _np.full((k, len(atoms)), _np.nan)
+    S = _np.full((k, len(atoms)), _np.nan)
+
+    def mean(f):
+        return lin_c[:, [cols.index(c) for c, _ in f]] @ _np.array([w for _, w in f]) if f else _np.zeros(k)
+    for a_i, ((kind, fv, fl), (sl, o)) in plan.items():
+        if kind == "p":   # p = V (s L + o)
+            m[:, a_i] = sl * E(fv, fl) + o * mean(fv)
+            if sq:
+                S[:, a_i] = sl * sl * E(fv, fv, fl, fl) + 2.0 * sl * o * E(fv, fv, fl) + o * o * E(fv, fv)
+        else:
+            m[:, a_i] = sl * mean(fl) + o
+            S[:, a_i] = sl * sl * E(fl, fl) + 2.0 * sl * o * mean(fl) + o * o
+    return m, S
+
+
+def _law(res, n, atom, lf, r):
+    """(s, o) per row ``r`` of an affine reading ``s * L + o`` on the form ``lf`` (read off
+    the reading of an all-zero and a unit state; ``n`` the states' shape), or None."""
+    import warnings
+    from . import _recorders as _rec
+    from ._result_views import _ResultView
+    if not lf:
+        return None
+    zero, unit = _ResultView(res), _ResultView(res)
+    # every row is the same: zero-stride views (three full copies were 430 MB on 2e6 rows)
+    zero.states = _np.broadcast_to(_np.zeros(n[1:]), n)
+    e1 = _np.zeros(n[1:])
+    e1[lf[0][0]] = 1.0 / lf[0][1]
+    e = _np.broadcast_to(e1, n)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        o = _rec._reading(zero, atom)[r]
+        unit.states = e
+        s1 = _rec._reading(unit, atom)[r]
+        unit.states = _np.broadcast_to(2.0 * e1, n)
+        s2 = _rec._reading(unit, atom)[r]
+    if not _np.all(_np.abs(s2 - 2.0 * s1 + o) <= 1e-12 * (_np.abs(s1) + _np.abs(o) + 1e-300)):
+        return None   # not affine in that form: keep the row reading
+    return s1 - o, o
+
+
+def _cut_moments(res, af, law, k, t, hs, sq):
+    """(m, S): the exact mean and mean square of an atom (``af`` its forms, ``law`` its
+    (s, o) at row ``k``) over [t[k-1], t[k-1] + hs] from the flow, or None."""
+    kind, fv, fl = af
+    prods = _products(af, sq) + [(fl,)] + ([(fv,)] if kind == "p" else [])
+    forms = list(dict.fromkeys(f for pq in prods for f in pq))
+    got = res._interval_sq_fn([list(f) for f in forms],
+                              [[forms.index(f) for f in pq] for pq in prods], [(k, hs)])
+    if got is None or len(got[0]) != 1 or not _np.isclose(got[0][0], t[k - 1], rtol=0.0,
+                                                           atol=1e-12 * abs(t[k - 1]) + 1e-300):
+        return None
+    v = _np.asarray(got[2], dtype=float)[0]
+
+    def E(*pq):
+        return v[prods.index(pq)]
+    s, o = float(law[0][0]), float(law[1][0])
+    if kind == "p":
+        m = s * E(fv, fl) + o * E(fv)
+        S = s * s * E(fv, fv, fl, fl) + 2.0 * s * o * E(fv, fv, fl) + o * o * E(fv, fv) if sq else 0.0
+    else:
+        m = s * E(fl) + o
+        S = s * s * E(fl, fl) + 2.0 * s * o * E(fl) + o * o
+    return (m, S) if _np.isfinite(m) and _np.isfinite(S) else None
+
+
+def exact_window(res, probe: str, field: str, a: float, b: float):
+    """engine='dsed': ``integral`` / ``avg`` / ``rms`` of a one-reading probe over [a, b]
+    where a bound falls inside a stored row interval, from the exact flow (wave 61: the
+    row pieces' shape read a Q = 500 ring's window inside one row 11.9 V for 10 V); the
+    stored rows between the bounds keep the record pass. None where it does not apply
+    (no bound inside a row, a reading without the flow's forms, a row the flow does not
+    reach): the caller keeps its reading."""
+    from . import _pulsim
+    from . import _recorders as _rec
+    from ._result_views import states_as_array
+    builder = getattr(res, "_builder", None)
+    if getattr(res, "_interval_sq_fn", None) is None or builder is None or not (b > a):
+        return None
+    if field not in ("integral", "avg", "rms"):
+        return None   # min / max: the flow's moments are not an extremum (read 4.196 V for 5 V)
+    atoms = list(_pulsim._probe_atoms(probe))
+    if len(atoms) != 1 or atoms[0] != probe.replace(" ", "") or "," in atoms[0]:
+        # a sum of readings (v(a,r) = v(a) - v(r)): the sum of its terms' windows, so res.avg
+        # stays linear in its probes (the rows' cut pieces read v(a,r) 4.669 for 5.240 on an
+        # LLC at output_rtol=0); rms is not linear: it keeps the record pass.
+        # shortcut: rms of a sum keeps the rows' cut pieces; exact needs the combined form
+        lt = None if field == "rms" else _rec.linear_terms(probe)
+        if lt is None:
+            return None
+        parts = [exact_window(res, q, "integral", a, b) for q in lt[1]]
+        if any(x is None for x in parts):
+            return None
+        s = lt[0] * (b - a) + sum(c * x for c, x in zip(lt[1].values(), parts))
+        return s if field == "integral" else s / (b - a)
+    atom = atoms[0]
+    t = _np.asarray(res.times, dtype=float)
+    if not (t[0] <= a and b <= t[-1]):
+        return None
+    ka, kb = int(_np.searchsorted(t, a, "right")), int(_np.searchsorted(t, b, "left"))
+    in_a, in_b = t[ka - 1] != a if ka > 0 else False, t[kb] != b
+    if not (in_a or in_b):
+        return None
+    affine = atom[0] == "v" or (atom[0] == "i" and (
+        _rec._descriptor(builder, atom[2:-1]) or {}).get("kind") in _rec._MEAN_KINDS)
+    af = _atom_forms(builder, res, atom, affine)
+    if af is None:
+        return None
+    sq = field == "rms"
+    st_shape = states_as_array(res).shape
+    lin = {}
+
+    def part(k, hs):   # ∫ and ∫y² over [t[k-1], t[k-1] + hs]
+        if k not in lin:
+            lw = _law(res, st_shape, f"i({atom[2:-1]})" if af[0] == "p" else atom, af[2],
+                      _np.array([k]))
+            lin[k] = lw
+        if lin[k] is None:
+            return None
+        ms = _cut_moments(res, af, lin[k], k, t, hs, sq)
+        return None if ms is None else (ms[0] * hs, ms[1] * hs)
+    acc = [0.0, 0.0]
+
+    def add(x, sign=1.0):
+        if x is None:
+            return False
+        acc[0] += sign * x[0]
+        acc[1] += sign * x[1]
+        return True
+    if in_a and in_b and ka == kb:   # both bounds inside one row interval
+        if not (add(part(ka, b - t[ka - 1])) and add(part(ka, a - t[ka - 1]), -1.0)):
+            return None
+    else:
+        lo, hi = (t[ka] if in_a else a), (t[kb - 1] if in_b else b)
+        if in_a and not (add(part(ka, t[ka] - t[ka - 1])) and add(part(ka, a - t[ka - 1]), -1.0)):
+            return None
+        if in_b and not add(part(kb, b - t[kb - 1])):
+            return None
+        if hi > lo:
+            rec = _rec.Recorder("_measure", [probe], keep="none", windows=[(lo, hi)])
+            w = _rec.record_result(res, [rec], flips=True, sq="rms" if sq else False)[
+                "_measure"].windows[probe]
+            acc[0] += float(w["integral"][0])
+            acc[1] += float(w["rms"][0]) ** 2 * (hi - lo) if sq else 0.0
+    if field == "integral":
+        return acc[0]
+    if field == "avg":
+        return acc[0] / (b - a)
+    return float(_np.sqrt(max(acc[1], 0.0) / (b - a)))
+
+
+def exact_product_window(res, probe: str, field: str, a: float, b: float):
+    """engine='dsed' on a grid (dt, dt_out, output_rtol=0): ``integral`` / ``avg`` over
+    [a, b] of a product of two different affine readings, ``X*Y`` (``v(k)*i(L)``), from the
+    exact flow. Inside a row interval the mode is fixed and both factors are affine in the
+    state, so the mean of the product is ``sx sy E[Lx Ly] + sx oy E[Lx] + ox sy E[Ly] + ox oy``
+    with the forms' exact interval means (native ``interval_sq``, one pass over the rows
+    the window touches, cut at its bounds). The row pieces match each reading's own mean
+    and mean square, not their product: a series RLC (5 MHz, Q 10) read 5.80x its
+    capacitor's energy over 1.3 us at output_rtol=0 (two rows), silently. None where it
+    does not apply (another expression, a reading without the flow's forms, a row the
+    flow does not reach); a run without a grid option keeps its row pass (the output rule
+    places its rows)."""
+    from . import _pulsim
+    from . import _recorders as _rec
+    from ._result_views import states_as_array
+    builder = getattr(res, "_builder", None)
+    if (getattr(res, "_interval_sq_fn", None) is None or builder is None or not (b > a)
+            or field not in ("integral", "avg") or getattr(res, "_sq_nogrid", False)):
+        return None
+    atoms = list(_pulsim._probe_atoms(probe))
+    e = probe.replace(" ", "")
+    sign = -1.0 if e[:1] == "-" else 1.0   # one leading sign: -v(k)*i(L)
+    body = e[1:] if e[:1] in ("+", "-") else e
+    if len(atoms) != 2 or sorted(body.split("*")) != sorted(atoms) or any("," in x for x in atoms):
+        return None
+    t = _np.asarray(res.times, dtype=float)
+    if not (t[0] <= a and b <= t[-1]):
+        return None
+    forms = []
+    for x in atoms:
+        aff = x[0] == "v" or (x[0] == "i" and (
+            _rec._descriptor(builder, x[2:-1]) or {}).get("kind") in _rec._MEAN_KINDS)
+        af = _atom_forms(builder, res, x, aff)
+        if af is None or af[0] != "a":
+            return None
+        forms.append(af[2])
+    ka, kb = int(_np.searchsorted(t, a, "right")), int(_np.searchsorted(t, b, "left"))
+    k = _np.arange(max(ka, 1), kb + 1)
+    hs = _np.minimum(t[k], b) - t[k - 1]
+    k, hs = k[hs > 0], hs[hs > 0]
+    if not k.size:
+        return None
+    fl = list(dict.fromkeys(forms))
+    prods = [[fl.index(forms[0]), fl.index(forms[1])], [fl.index(forms[0])], [fl.index(forms[1])]]
+    shape = states_as_array(res).shape
+
+    def area(k, hs):   # the product's integral over the first hs of each interval k
+        laws = [_law(res, shape, x, f, k) for x, f in zip(atoms, forms)]
+        got = res._interval_sq_fn([list(f) for f in fl], prods,
+                                  [(int(i), float(h)) for i, h in zip(k, hs)])
+        if any(lw is None for lw in laws) or got is None or len(got[0]) != k.size:
+            return None
+        E = _np.asarray(got[2], dtype=float)
+        (sx, ox), (sy, oy) = laws
+        v = float(_np.sum(hs * (sx * sy * E[:, 0] + sx * oy * E[:, 1] + ox * sy * E[:, 2] + ox * oy)))
+        return v if _np.isfinite(v) else None
+    v = area(k, hs)
+    if v is not None and a > t[k[0] - 1]:   # less the part of the first interval before a
+        head = area(k[:1], _np.array([a - t[k[0] - 1]]))
+        v = None if head is None else v - head
+    if v is None:
+        return None
+    return sign * (v if field == "integral" else v / (b - a))
+
+
+def _row_map(t, t0, t1):
+    """(rows, sel): interval ``sel[j]`` of (t0, t1) is ``(t[rows[j]-1], t[rows[j]]]`` (a row
+    stored twice keeps its first)."""
+    t0, t1 = _np.asarray(t0, dtype=float), _np.asarray(t1, dtype=float)
+    r = _np.searchsorted(t, t1)
+    sel = _np.flatnonzero((r > 0) & (r < t.size))
+    r = r[sel]
+    ok = (t[r] == t1[sel]) & (t[r - 1] == t0[sel])
+    r, sel = r[ok], sel[ok]
+    r, first = _np.unique(r, return_index=True)
+    return r, sel[first]
+
+
+def _rows_of(t, t0, t1, vals):
+    """Per stored row ``k`` the row of ``vals`` whose interval is ``(t[k-1], t[k]]``
+    (NaN where none; a row stored twice keeps its first)."""
+    t0, t1 = _np.asarray(t0, dtype=float), _np.asarray(t1, dtype=float)
+    out = _np.full((t.size, vals.shape[1]), _np.nan)
+    r = _np.searchsorted(t, t1)
+    ok = (r > 0) & (r < t.size)
+    r, t0, t1, vals = r[ok], t0[ok], t1[ok], vals[ok]
+    ok = (t[r] == t1) & (t[r - 1] == t0)
+    r, vals = r[ok], vals[ok]
+    r, first = _np.unique(r, return_index=True)
+    out[r] = vals[first]
+    return out
+
+
+def exact_pieces(ex, q, line, affine, y0, y1):
+    """The three Gauss-Legendre piece values of every interval with exact moments
+    (:func:`exact_moments`): each reading keeps the shape of its row reading (an
+    affine one its quadratic, ``p()`` its line at the three points), shifted to the
+    exact mean and scaled to the exact mean square, so avg, integral and rms are exact
+    over a whole interval (the rms of ``p()`` too: its mean square is the exact mean of
+    ``V² (s L + o)²``)."""
+    from . import _recorders as _rec
+    m, S = ex
+    w = _np.array([5.0, 8.0, 5.0])[:, None, None] / 18.0
+    has = _np.isfinite(m)   # S NaN (warned): the row shape shifted to the exact mean
+    Lg = _np.stack([y0 + (y1 - y0) * s for s in _rec._GL_S])
+    Q = _np.where(affine, _np.stack(q), Lg)
+    with _np.errstate(invalid="ignore", divide="ignore"):
+        d = Q - (w * Q).sum(axis=0)
+        vq = (w * d * d).sum(axis=0)
+        vt = _np.maximum(S - m * m, 0.0)
+        alt = _np.array([1.0, 0.0, -1.0])[:, None, None] * _np.sqrt(1.8 * vt)
+        Y = _np.where(vq > 1e-24 * (m * m + vt), m + _np.sqrt(vt / vq) * d, m + alt)
+        Y = _np.where(_np.isfinite(S), Y, m + d)
+    out = [_np.where(has, Y[i], q[i]) for i in range(3)]
+    return out, line, affine | has
+
+
+def _result_from_native(native_res, t_start: float, grid_rows: bool = False,
+                        called_as: str = "simulate(engine='exact', output_rtol=...)"):
     """The result of a Bridge.11 run (``run_*_native_builder``). ``t_start``:
     the engine ran on its own clock from 0; every time it reports is
     relabelled here (the loss events in the binding, ``t_offset``)."""
@@ -602,10 +1082,25 @@ def _result_from_native(native_res, t_start: float):
     res.event_times = (None if et is None
                        else np.asarray(et) + float(t_start))
     res.event_types = native_res.get("event_types")
+    # the intervals' exact means, computed on the first read of res.interval_means
+    # (res.avg / res.integral); popped, since diagnostics['event_projections'] keeps
+    # native_res alive
+    lz = native_res.pop("interval_means", None)
+    if lz is not None:
+        res._interval_means_lazy = functools.partial(_fill_interval_means, lz, float(t_start))
+    # wave 58: the exact mean of a branch voltage's square per interval, for the loss
+    # summary and res.avg / res.rms (wave 60: runs without a grid option too)
+    sq = native_res.pop("interval_sq", None)
+    if sq is not None and grid_rows:
+        res._interval_sq_fn = functools.partial(_interval_sq, sq, float(t_start))
     res.diagnostics = {}
     for key in ("mode_shadow", "mode_selection", "mode_guard", "gauge_nodes"):
         if key in native_res:
             res.diagnostics[key] = native_res[key]
+    # a diode predicate that kept the mode: a sample break, not an event (res.event_times);
+    # res.n_events counts both: len(event_times) + len(event_breaks)
+    if "event_breaks" in native_res:
+        res.diagnostics["event_breaks"] = np.asarray(native_res["event_breaks"]) + float(t_start)
     ncol = res.states.shape[1] if getattr(res, "has_full_states", False) else 0
     if "projection_records" in native_res:
         res.diagnostics["event_projections"] = _EventProjections(native_res, t_start, ncol)
@@ -619,14 +1114,15 @@ def _result_from_native(native_res, t_start: float):
             native_res, ncol, float(t_start))
         if og["output_budget_t"] is not None:
             _emit("output_budget",
-                f"simulate(engine='exact', output_rtol=...): the run's output sample budget "
-                f"ran out at t = {og['output_budget_t']:.6g} s; from there the samples are the "
-                "default grid and linear interpolation between them is NOT within output_rtol "
-                "(diagnostics['output_grid']['output_budget_t']). Raise output_rtol, or pass dt.",
+                f"simulate(engine='dsed' without dt / dt_out): the run's stored-row budget "
+                f"({OUTPUT_BUDGET:,} rows) ran out at t = {og['output_budget_t']:.6g} s; from there "
+                "the rows are the default grid and linear interpolation between them is NOT "
+                "within output_rtol (diagnostics['output_grid']['output_budget_t']). Pass dt_out "
+                "for a fixed output step (same trajectory), or raise output_rtol, or shorten the run.",
                 RuntimeWarning, stacklevel=4)
         if og["n_output_inconsistent"]:
             _emit("output_inconsistent",
-                f"simulate(engine='exact', output_rtol=...): {og['n_output_inconsistent']} output "
+                f"{called_as}: {og['n_output_inconsistent']} output "
                 "rule call(s) met a fast mode whose content did not decay as its own closed form "
                 "says (the eigenbasis's or the propagator's error, not a transient); the step was "
                 "bounded without that part, and the bound with it is those rows' floor there "
@@ -635,13 +1131,14 @@ def _result_from_native(native_res, t_start: float):
                 RuntimeWarning, stacklevel=4)
         if og["n_output_capped"] or og["n_output_unbounded"]:
             _emit("output_cap",
-                f"simulate(engine='exact', output_rtol=...): the output grid's sample cap "
+                f"{called_as}: the output grid's sample cap "
                 f"bit in {og['n_output_capped']} interval(s) and {og['n_output_unbounded']} "
                 "step(s) had no diagonalising basis to bound: linear interpolation between "
                 "those samples is NOT within output_rtol (diagnostics['output_grid']), and "
-                "integrals taken from the stored record there (res.avg / res.integral / "
-                "with_event_limits) are chords over those gaps; in-loop recorders integrate "
-                "the exact trajectory. Pass dt for a fixed output step.",
+                "integrals taken from the stored record there (with_event_limits, rms, the "
+                "loss summary) are chords over those gaps (res.avg / res.integral of affine "
+                "readings take the exact interval means); in-loop recorders integrate the "
+                "exact trajectory. Pass dt for a fixed output step.",
                 RuntimeWarning, stacklevel=4)
     # dependent states: the impulsive re-initialisations at mode entry
     # are the result's own `reinit_records` (filled by _exact_result)
@@ -891,6 +1388,30 @@ SETTLE_ROUND_CAP = 64
 # Relative threshold of the kernel's diode-law check (0 turns it off: tests that
 # isolate another refusal).
 DIODE_LAW_REL = 1e-3
+# The chatter guard's no-advance floor in seconds, a finite time > 0 and at most the run's
+# length (None: two locator resolutions): a test knob; other values are refused (OptionsError,
+# option 'chatter_floor').
+CHATTER_FLOOR = None
+
+
+def _chatter_floor(t_run: float):
+    """CHATTER_FLOOR checked: a real number (not a bool, which Python reads as 1 s; not a
+    string, which the binding answered with a raw TypeError), finite, > 0, and at most the
+    run's length -- a floor above it refuses every ring of the run as chatter, the harm
+    infinity is refused for."""
+    import math
+    f = CHATTER_FLOOR
+    if f is None:
+        return None
+    ok = isinstance(f, (int, float)) and not isinstance(f, bool) and math.isfinite(f) and f > 0
+    if not ok or f > t_run:
+        raise _options_error(
+            "chatter_floor",
+            f"chatter_floor must be a finite time > 0 in seconds (or None: two locator "
+            f"resolutions); got {f!r}"
+            + (f", which is longer than the run ({t_run:g} s): every ring of it would be "
+               f"refused as chatter" if ok else ""))
+    return float(f)
 # The output rule's sample budget per run (cut steps; output_rtol): past it the rule stops
 # cutting, with diagnostics['output_grid']['output_budget_t'] and one RuntimeWarning.
 OUTPUT_BUDGET = 2_000_000
@@ -1227,7 +1748,9 @@ def run_dsed_from_builder(
             f"pulsim.simulate(engine='dsed'): required Pulsim bindings "
             f"not available ({e}). Either the install is broken or "
             f"the Pulsim Python package was built without the dsed "
-            f"sub-package. See docs/dsed.md for installation notes."
+            f"sub-package. See docs/getting-started.md (Install) for a "
+            f"wheel, docs/build-system.md (Editable Python install) for a "
+            f"source build."
         ) from e
 
     cache = _PwlCache(builder.graph, builder.pool)
@@ -1287,6 +1810,8 @@ def run_dsed_from_builder(
     # Eagerly resolve the initial mask so any extractor failure
     # (floating cap, nonlinear device, etc.) surfaces NOW rather than
     # mid-simulation.
+    # shortcut: called from Python, so a graph get() inside is a monitoring read here (the
+    # engine's own calls are gate reads); route it through the kernel if a t = 0 value matters
     initial_mask = sf(0.0)   # the engine's clock (simulate() shifts the gate)
     if resume_from is not None:
         initial_mask = SwitchStateMask(builder.graph.num_switches)
@@ -1486,6 +2011,7 @@ def run_dsed_from_builder(
             store_every=opts.store_every, event_log=False,
             trust_no_edge=_trust_no_edge(dt, _rec, feed_slot, _n_diodes),
             settle_round_cap=SETTLE_ROUND_CAP, diode_law_rel=DIODE_LAW_REL,
+            chatter_floor=_chatter_floor(t_window),
             loop_feed=feed_slot.feed,
             t_offset=float(opts.t_start or 0.0) if resume_from is None else 0.0,
             **({"fixed_step": True} if fixed_step else {}),
@@ -1525,7 +2051,13 @@ def run_dsed_from_builder(
         if "recorder_closed_form" in native_res:
             _rec.exact_closed_form(native_res["recorder_closed_form"])
     res = _result_from_native(
-        native_res, 0.0 if resume_from is not None else opts.t_start)
+        native_res, 0.0 if resume_from is not None else opts.t_start,
+        grid_rows=opts.integrator != "bdf2",
+        # name what the user passed: the default rule runs without either option
+        called_as=("simulate(engine='dsed', output_rtol=...)" if output_rtol_explicit
+                   else "simulate(engine='dsed' without dt / dt_out)"))
+    if output_rtol and getattr(res, "_interval_sq_fn", None) is not None:
+        res._sq_nogrid = True   # wave 60: averages of i() / v() keep their pass (record_result)
     if "final_snapshot" in native_res and (
             resume_from is not None or not opts.t_start):
         # a fresh run with t_start runs on the engine's own clock from

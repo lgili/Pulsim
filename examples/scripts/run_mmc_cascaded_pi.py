@@ -222,7 +222,7 @@ def main() -> None:
             log_setpoint[i] = sp
         counter[0] += 1
 
-    print(f"Closed-loop MMC buck:")
+    print("Closed-loop MMC buck:")
     print(f"  V_dc           = {V_DC:.0f} V")
     print(f"  N_SM           = {N_SM}, f_switch = {N_SM*F_CARRIER:.0f} Hz")
     print(f"  L_filt, C_out  = {L_FILT*1e3:.2f} mH, {C_OUT*1e6:.0f} µF "
@@ -262,7 +262,7 @@ def main() -> None:
     pre_v_out = p.time_average(log_t, log_v_out, 40e-3, T_STEP)
     # Post-step steady state (90-100 ms).
     post_v_out = p.time_average(log_t, log_v_out, t_from=90e-3)
-    print(f"\nKPIs:")
+    print("\nKPIs:")
     print(f"  V_out  pre-step  (40-60 ms): mean={pre_v_out:.2f} V "
           f"(target {V_OUT_REF_PRE} V, error "
           f"{pre_v_out-V_OUT_REF_PRE:+.2f} V)")
@@ -296,7 +296,7 @@ def main() -> None:
     axes[0].axvline(T_STEP*1e3, color="k", linestyle=":", alpha=0.4)
     axes[0].set_ylabel("V_out [V]")
     axes[0].set_title(
-        f"Closed-loop MMC buck — cascaded PI feeding L1 PS-PWM"
+        "Closed-loop MMC buck — cascaded PI feeding L1 PS-PWM"
     )
     axes[0].legend(fontsize=9, loc="lower right")
     axes[0].grid(True, alpha=0.3)

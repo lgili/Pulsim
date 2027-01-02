@@ -98,7 +98,8 @@ ENGINES = {"pwl": "runner default", "trbdf2": "runner variable",
 V_TOL = {"dsed": 1e-9, "trbdf2": 1e-4, "pwl": 1e-3, "pwl_restart": 1e-3, "pwl_release": 1e-3}
 E_TOL = {"dsed": 3e-5, "trbdf2": 1e-3, "pwl_restart": 1e-2, "pwl_release": 1e-2, "pwl": 1e-2, "pwl_plain": 1e-2}
 TRAP9 = ("known: trap 9 -- the plain fixed engine books each commutation one step early and rings on "
-         "the switch node; measured: {}")
+         "the switch node; measured: {}. docs/known-limitations.md, 'Non-default configurations: open marks', row 'Restart rule off (trap 9): ZVS and "
+         "switching-energy KPIs'")
 KNOWN_PWL = {   # (ZVS / turn-on voltage, switching energy): the first assertion each fails
     "llc_half_bridge_zvs": (TRAP9.format("v_DS at S_lo's 4 us turn-on 0.918 V vs the truth's -0.0011 V"),
                             TRAP9.format("S_hi energy 9.250e-11 J vs exact 7.022e-11 J (+32 %; S_lo +62 %)")),
@@ -450,8 +451,8 @@ def test_exact_lcp_branch_form_psfb_turn_on_voltage(monkeypatch):
 
 def test_exact_lcp_without_the_rounding_floor_brings_f_z_9_back():
     """The floor is the fix: with it off (a test hook, fresh process: it is read once) the
-    selector decides D7 OFF on its rounding gap again at each commutation (3 leak pins) and
-    D6 carries the pair's current (measured |I6 - I7| / I6 ~ 1)."""
+    selector decides on its rounding gap again at each commutation (leak pins; D6 carried
+    the pair's current, |I6 - I7| / I6 ~ 1, until wave 70)."""
     import json
     import os
     import subprocess
@@ -476,7 +477,12 @@ def test_exact_lcp_without_the_rounding_floor_brings_f_z_9_back():
     d = json.loads(p.stdout.strip().splitlines()[-1])
     assert d["rounding_ties"] == 0, d                # the floor is off ...
     assert d["leak_pins"] >= 1, d                    # ... the pre-fix selection is back
-    assert d["rel"] > 0.5, d                         # D7 OFF: D6 carries the pair's current
+    # Its symptom (D7 OFF, D6 carrying the pair's current: rel 1.0) is no longer asserted:
+    # since the reduction's solves are refined on a rank-deficient algebraic block (wave 70,
+    # these branch-form modes) the pair shares with the floor off too (rel 5.3e-11 on macOS,
+    # 6 leak pins). Equal sharing is the right answer; which one a floor-less selection
+    # gives is decided at round-off, so neither is pinned here.
+    assert np.isfinite(d["rel"]), d
 
 
 @pytest.mark.parametrize("form", ["conductance", "branch"])

@@ -122,7 +122,9 @@ nav:
       - 'Using Pulsim with AI Assistants': ai-guide.md
       - Mental Model: mental-model.md
       - 'Parameters and Value Updates': parameters.md
+      - 'Parameter Sweeps and Monte Carlo': sweeps.md
       - 'Node Domains': domains.md
+      - 'Scaling and Units': scaling-and-units.md
       - 'Tutorial 01 — RC Charging': tutorials/01-rc-charging.md
       - 'Tutorial 02 — Buck Converter': tutorials/02-buck-converter.md
       - 'Tutorial 03 — Isolated Flyback': tutorials/03-flyback-isolated.md
@@ -146,6 +148,7 @@ nav:
       - 'Transmission Line (Bergeron)': transmission-line.md
       - 'Custom Code Blocks (C / C++ / Python)': c-block.md
       - 'Numerical Solvers (Phase 2)': solvers.md
+      - 'Choosing an integrator': integrators.md
       - API Reference: api-reference.md
       - 'Result Reference': result-reference.md
       - 'Probes': probes.md
@@ -191,6 +194,7 @@ nav:
       - 'Adding Textbook Benchmarks': TEXTBOOK_BENCHES.md
       - Troubleshooting: troubleshooting.md
       - 'Release Notes 3.0': release-3.0-notes.md
+      - 'Upgrading from 3.1': migration-3.2.md
       - 'Migration Guide (2.x → 3.0)': migration-3.0.md
       - Migration Guide (2.0 → 2.1, legacy → 1.0): migration-guide.md
       - Docs Versioning and Release: versioning-and-release.md

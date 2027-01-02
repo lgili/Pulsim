@@ -11,6 +11,23 @@ offset that controls power transfer.
 This script just smoke-tests the topology — true ZVS analysis needs
 the leakage current waveform overlaid with the gate signals, which
 is beyond the scope of a one-page runner.
+
+The script adds an RC snubber across the transformer secondary (100 ohm,
+1 nF). Over the last 30 % of 1 ms it dissipates 0.47 W, 1.9 % of the 24.5 W
+in R_load (by hand, 4 x 1/2 C V^2 f = 0.46 W). The script prints no
+efficiency, so no printed number includes it. Without it the four rectifier diodes all open while the
+leakage still carries current, and the run cuts that current (4 cuts,
+2.5e-7 J, warned); V_out moves 15.1145 V -> 15.1154 V.
+
+One warning remains, and it is an engine defect, not this circuit. The
+fixed engine's edge split stores the right limit of a body-diode turn-off
+(at zero current, its switch still on) with v(pri_pos) = 3.1e10 V. That
+node is joined only by the leakage inductance and the winding. Here every
+inductor current is continuous across that row, and only the voltage
+spikes. The stored samples are continuous (max 108 V), and V_out does not
+read those rows (15.1145 V at dt 20 ns and 10 ns). The warning's advice to
+add a snubber does not apply: this circuit has one. It is tracked in task
+13.13 of openspec/changes/update-3.0-follow-ups.
 """
 
 from __future__ import annotations
@@ -78,6 +95,9 @@ def main() -> None:
         builder, t_start, t_end, dt = load_from_yaml()
     else:
         builder, t_start, t_end, dt = build_from_python()
+    # rectifier junction capacitance (see the docstring)
+    p.add_rc_snubber(builder, R=100.0, C=1e-9, from_node="sec_pos", to_node="sec_neg",
+                     name_prefix="SN_rect")
     print(f"  authoring mode: {'YAML' if USE_YAML else 'Python builder'}")
     print(f"  num_branches:   {builder.num_branches}")
     print(f"  num_switches:   {builder.graph.num_switches}")

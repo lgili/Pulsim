@@ -34,7 +34,9 @@
 #include <format>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <span>
+#include <tuple>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -122,18 +124,23 @@ public:
     /// The domain of every node (index = unknown), as `nodes()` reports
     /// it, and the across unit of each. Throws `std::invalid_argument`
     /// naming the device, the pin and the node of a connection across
-    /// domains.
+    /// domains. `with_units`: also the units no domain implies (a DC
+    /// machine's shaft, an induction machine's rotor flux, a stated unit
+    /// spread along its group); they never change a domain, so the
+    /// simulation path (from_builder) skips them.
     struct Domains {
         std::vector<Domain> domain;
         std::vector<std::string_view> unit;
     };
-    [[nodiscard]] static Domains resolve_domains_(const builder::CircuitBuilder& b) {
+    [[nodiscard]] static Domains resolve_domains_(const builder::CircuitBuilder& b,
+                                                  bool with_units = false) {
         const auto& g = b.graph();
         const auto& pool = b.pool();
         const auto n = static_cast<std::size_t>(g.num_nodes());
         std::vector<int> dom(n, -1);           // -1: not decided yet
         std::vector<std::string_view> unit(n, std::string_view{});
         std::vector<std::string> why(n);       // what decided it
+        std::vector<char> spread(n, 0);        // its stated unit spreads to its group
         for (const auto& [i, d] : b.declared_domains()) {
             dom[static_cast<std::size_t>(i)] = static_cast<int>(d);
             why[static_cast<std::size_t>(i)] = "declared";
@@ -156,7 +163,10 @@ public:
             }
             dom[k] = static_cast<int>(d);
             if (why[k].empty()) why[k] = std::format("pin {} of \"{}\"", pin, dev);
-            if (!u.empty()) unit[k] = u;
+            if (!u.empty()) {
+                unit[k] = u;
+                spread[k] = d != Domain::Electrical;   // an internal electrical node keeps its own
+            }
         };
         // Magnetic nodes (winding / permeance pins, add-permeance-magnetic-
         // domain): MMF in A. A winding joins an electrical and a magnetic
@@ -172,6 +182,27 @@ public:
         for (const auto& m : pool.induction_machines()) {   // add-mna-native-machines
             typed(g.branch_name(m.branch_id[0]), "omega", m.omega_node,
                   Domain::Mechanical, "rad/s");
+        }
+        // A dc_machine's shaft (machines.py add_dc_machine): `{name}.j` sits
+        // on the speed node, `{name}.ct` on the angle node. Unit only: the
+        // node keeps the domain the circuit gives it (no new refusal).
+        std::vector<std::pair<Index, std::string_view>> shaft;
+        for (const auto& c : b.composites()) {
+            if (!with_units || c.kind != "dc_machine") continue;
+            for (const auto& mem : c.members) {
+                const std::string_view u = mem == c.name + ".j" ? "rad/s"
+                                         : mem == c.name + ".ct" ? "rad" : "";
+                const Index bi = u.empty() ? -1 : b.branch_id_of(mem);
+                if (bi >= 0 && g.branch(bi).from >= 0) shaft.emplace_back(g.branch(bi).from, u);
+            }
+        }
+        for (const auto& [nd, u] : shaft) {
+            const auto k = static_cast<std::size_t>(nd);
+            if (unit[k].empty() && (dom[k] < 0 || dom[k] == static_cast<int>(Domain::Electrical)
+                                    || dom[k] == static_cast<int>(Domain::Mechanical))) {
+                unit[k] = u;
+                spread[k] = 1;
+            }
         }
         std::vector<Index> pins;
         for (Index bi = 0; bi < g.num_branches(); ++bi) {
@@ -189,6 +220,8 @@ public:
         // from a thermal junction to a new case node makes the case thermal).
         // Two decided domains meeting in one pair are refused; a group no
         // declaration or typed pin reaches is electrical.
+        std::vector<char> decided(with_units ? n : 0, 0);   // declared or typed before the spread
+        for (std::size_t k = 0; k < decided.size(); ++k) decided[k] = why[k].empty() ? 0 : 1;
         std::vector<std::size_t> up(n);
         for (std::size_t k = 0; k < n; ++k) up[k] = k;
         auto root = [&](std::size_t k) {
@@ -222,6 +255,35 @@ public:
         for (std::size_t k = 0; k < n; ++k) {
             const int d = dom[root(k)];
             dom[k] = d < 0 ? 0 : d;
+        }
+        // An induction machine's rotor flux nodes: their voltages ARE
+        // lambda_r [Wb = V*s] (unit only, on the electrical node they are).
+        for (const auto& m : pool.induction_machines()) {
+            for (const Index rn : m.rotor_node) {
+                const auto k = static_cast<std::size_t>(rn);
+                if (with_units && rn >= 0 && dom[k] == static_cast<int>(Domain::Electrical)
+                    && unit[k].empty()) {
+                    unit[k] = "V*s";
+                }
+            }
+        }
+        // A stated unit (typed pin, shaft) spreads along generic devices to the
+        // nodes nothing decided, as the domain does; a group holding two
+        // stated units gives those nodes the unknown marker "?".
+        if (with_units) {
+            std::vector<std::string_view> gu(n);
+            std::vector<char> clash(n, 0);
+            for (std::size_t k = 0; k < n; ++k) {
+                if (!spread[k]) continue;
+                const auto r = root(k);
+                if (gu[r].empty()) gu[r] = unit[k];
+                else if (gu[r] != unit[k]) clash[r] = 1;
+            }
+            for (std::size_t k = 0; k < n; ++k) {
+                const auto r = root(k);
+                if (!unit[k].empty() || decided[k] || gu[r].empty()) continue;
+                unit[k] = clash[r] ? std::string_view{"?"} : gu[r];
+            }
         }
         Domains out;
         out.domain.reserve(n);
@@ -286,6 +348,21 @@ public:
     /// Structure plus every value: fields, couplings, tables, initial
     /// conditions and aliases.
     [[nodiscard]] std::uint64_t value_hash() const { return tables_().value_hash; }
+
+    /// add-variable-nominal-and-units 2.2: the nominal of each unknown and
+    /// of each residual row (`CircuitBuilder::nominal_tables`), both empty
+    /// when nothing is declared. No engine consumes them yet.
+    [[nodiscard]] std::span<const Real> nominal() const { return tables_().nominal; }
+    [[nodiscard]] std::span<const Real> row_nominal() const { return tables_().row_nominal; }
+    /// With nominals: each unknown's kind id and unit (Tables::nominal_kind / nominal_unit).
+    [[nodiscard]] std::span<const std::uint8_t> nominal_kind() const { return tables_().nominal_kind; }
+    [[nodiscard]] std::span<const std::string_view> nominal_unit() const { return tables_().nominal_unit; }
+    /// Any nominal declared, without filling the lazy tables (a run reads the tables only then).
+    [[nodiscard]] bool has_nominals() const noexcept { return !d_->lowered.nominals().empty(); }
+    /// The declared nominal of a node / device (`"v(out)"`, `"i(L1)"` too), or none.
+    [[nodiscard]] std::optional<Real> nominal_of(std::string_view name) const {
+        return d_->lowered.nominal_of(name);
+    }
 
     /// The lowered form: today's `Graph` + `DevicePool`, read-only.
     [[nodiscard]] const builder::CircuitBuilder& lowered() const noexcept { return d_->lowered; }
@@ -382,6 +459,11 @@ private:
         std::vector<Alias> aliases;
         std::uint64_t structure_hash = 0;
         std::uint64_t value_hash = 0;
+        std::vector<Real> nominal, row_nominal;   // empty when undeclared
+        // per unknown, with the nominals: its kind (one id per node domain + unit, per
+        // branch domain; the pwl step test's cap compares like with like) and unit ("" unknown)
+        std::vector<std::uint8_t> nominal_kind;
+        std::vector<std::string_view> nominal_unit;
     };
     struct Data {
         Data(builder::CircuitBuilder&& b, std::shared_ptr<pwl::SymbolicPlan> p)
@@ -495,11 +577,52 @@ private:
         return d;
     }
 
+    /// Tables::nominal_kind / nominal_unit: a node's kind is its (domain, unit); a branch
+    /// current's the domain of its first non-ground pin ("A" when electrical); a column no
+    /// branch claims gets a kind of its own.
+    static void nominal_kinds_(const topology::Graph& g, const pwl::DevicePool& pool,
+                               const Domains& doms, Tables& t) {
+        const auto n = t.nominal.size();
+        const auto n_nodes = static_cast<std::size_t>(g.num_nodes());
+        std::vector<std::tuple<bool, int, std::string_view>> keys;
+        const auto id = [&](bool br, int dom, std::string_view u) {
+            const auto key = std::tuple{br, dom, u};
+            const auto it = std::ranges::find(keys, key);
+            if (it != keys.end()) return static_cast<std::uint8_t>(it - keys.begin());
+            keys.push_back(key);
+            return static_cast<std::uint8_t>(std::min<std::size_t>(keys.size() - 1, 255));
+        };
+        t.nominal_kind.assign(n, 0);
+        t.nominal_unit.assign(n, std::string_view{});
+        std::vector<char> claimed(n, 0);
+        for (std::size_t k = 0; k < std::min(n, n_nodes); ++k) {
+            t.nominal_kind[k] = id(false, static_cast<int>(doms.domain[k]), doms.unit[k]);
+            t.nominal_unit[k] = doms.unit[k] == "?" ? std::string_view{} : doms.unit[k];
+            claimed[k] = 1;
+        }
+        for (Index b = 0; b < g.num_branches(); ++b) {
+            Index col = pool.is_inductor(b) ? pool.branch_var_id_for_inductor(b, g)
+                      : pool.is_voltage_source(b) ? pool.branch_var_id_for_source(b, g)
+                      : pool.branch_var_id_for_switch(b, g);
+            if (col < 0 || static_cast<std::size_t>(col) >= n) continue;
+            const auto& br = g.branch(b);
+            const Index pin = br.from != topology::Graph::ground() ? br.from : br.to;
+            const Domain dom = pin >= 0 ? doms.domain[static_cast<std::size_t>(pin)] : Domain::Electrical;
+            const auto k = static_cast<std::size_t>(col);
+            t.nominal_kind[k] = id(true, static_cast<int>(dom), "");
+            t.nominal_unit[k] = dom == Domain::Electrical ? std::string_view{"A"} : std::string_view{};
+            claimed[k] = 1;
+        }
+        for (std::size_t k = 0; k < n; ++k) {
+            if (!claimed[k]) t.nominal_kind[k] = id(true, -1, "");
+        }
+    }
+
     static void fill_tables_(const Data& dd, Tables& out) {
         auto* d = &out;
         const auto& g = dd.lowered.graph();
         const auto& pool = dd.lowered.pool();
-        const auto doms = resolve_domains_(dd.lowered);
+        const auto doms = resolve_domains_(dd.lowered, true);
 
         Hash s;  // structure
         s.idx(g.num_nodes());
@@ -782,6 +905,19 @@ private:
         if (const auto& pr = dd.lowered.probes(); !pr.empty()) {
             v.word(pr.size());
             for (const auto& name : pr) v.str(name);
+        }
+        // add-variable-nominal-and-units 2.1 / 2.2: declared nominals are
+        // values, hashed only when present so every other hash stays
+        if (const auto& nm = dd.lowered.nominals(); !nm.empty()) {
+            auto sorted = nm;
+            std::ranges::sort(sorted, {}, [](const auto& x) { return std::pair{x.name, x.node}; });
+            v.word(0x6e6f6d696e616cULL);  // "nominal", then the count
+            v.word(sorted.size());
+            for (const auto& x : sorted) { v.str(x.name); v.word(x.node); v.real(x.value); v.real(x.through); }
+            auto tabs = dd.lowered.nominal_tables(doms.unit);
+            d->nominal = std::move(tabs.nu);
+            d->row_nominal = std::move(tabs.rho);
+            nominal_kinds_(g, pool, doms, *d);
         }
 
         d->structure_hash = s.h;

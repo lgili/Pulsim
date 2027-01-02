@@ -108,8 +108,15 @@ def test_gapped_core_energy_splits_between_core_and_gap():
     assert E_gap[k] / E_core[k] == pytest.approx(P_CORE / P_GAP, rel=1e-9)
     # Total = L·i²/2, and the source supplied it (discrete identity).
     assert E_core[k] + E_gap[k] == pytest.approx(0.5 * L_GAPPED * i[k] ** 2, rel=1e-9)
-    E_in = np.sum(np.diff(res.times) * mid(res.v("e")) * mid(i))
-    assert E_in == pytest.approx(E_core[k] + E_gap[k], rel=1e-9)
+    # the t = 0 row is the zero state before the source steps on (v = 0 V there, 1 V
+    # on (0, h]): the first step's source voltage is its right limit v[1]. With v[0]
+    # it read h·i[1]/4 = 2.24e-13 J (3.1e-6) low at dt = 1e-8, h^2 smaller at 1e-9
+    # (measured 3.1e-8); with the right limit the ramp's trapezoid is exact
+    v = np.asarray(res.v("e"), float)
+    E_in = np.sum(np.diff(res.times) * mid(np.r_[v[1], v[1:]]) * mid(i))
+    assert E_in == pytest.approx(E_core[k] + E_gap[k], rel=1e-9, abs=0)
+    E_left = np.sum(np.diff(res.times) * mid(v) * mid(i))   # control: the left limit misses
+    assert E_left != pytest.approx(E_core[k] + E_gap[k], rel=1e-9, abs=0)
     # B and H from geometry.
     assert res.b_field("G")[k] == pytest.approx(phi_g[k] / A_G, rel=1e-12)
     F_gap = res.v("m2")[k]
@@ -800,7 +807,7 @@ def test_energy_balance_of_the_multi_leg_cases_is_exact_on_the_grid(case):
 N_H, A_H, L_H = 100, 1e-4, 0.05
 
 
-def _ja_run(perm, engine="pwl", t_end=0.08):
+def _ja_run(perm, engine="pwl", t_end=0.08, **kw):
     ja = p.reference_material("ferrite_n87")
     b = p.CircuitBuilder()
     b.add_sine_voltage_source("Vs", "a", "gnd", 0.0, 1.0, 50.0, math.pi / 2)
@@ -813,15 +820,21 @@ def _ja_run(perm, engine="pwl", t_end=0.08):
         b.add_hysteretic_core_inductor("Core", "n1", "gnd", float(N_H), A_H,
                                        L_H, 0.0, ja.Ms, ja.a, ja.alpha, ja.c,
                                        ja.k)
-    r = p.simulate(b, t_end=t_end, engine=engine, dt=5e-6)
+    r = p.simulate(b, t_end=t_end, engine=engine, dt=5e-6, **kw)
     i = r.i("W", port=1) if perm else r.i("Core")
     return np.asarray(r.times), np.asarray(i), r
 
 
 @pytest.mark.parametrize("engine", ["pwl", "trbdf2"])
 def test_hysteretic_permeance_equals_the_ja_inductor(engine):
-    t_ref, i_ref, _ = _ja_run(False, engine)
-    t, i, _ = _ja_run(True, engine)
+    # The two formulations are one equation on the same grid. On trbdf2 the
+    # stage-point test's growth bound (3.2) reads every unknown, and the
+    # segment adds magnetic ones, so the grids part by a row (16011 / 16012)
+    # and the comparison would read the 5 us grid's interpolation (1.6e-5)
+    # instead of the formulation (1.3e-9 with the test off): compared off.
+    kw = {"interp_tol": 0.0} if engine == "trbdf2" else {}
+    t_ref, i_ref, _ = _ja_run(False, engine, **kw)
+    t, i, _ = _ja_run(True, engine, **kw)
     assert np.max(np.abs(i_ref)) > 0.05           # the core is driven
     assert rel(np.interp(t_ref, t, i), i_ref) < 1e-6
 

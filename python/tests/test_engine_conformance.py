@@ -674,6 +674,41 @@ def test_multimask_window_is_grid_exact_on_pwl(f, d, dt):
     assert set(np.argmax(per, axis=1).tolist()) == {round(d / (f * dt))}
 
 
+def test_multimask_narrow_window_is_taken_by_the_pwl_edge_split():
+    # event-queue 1.3: with enable_substep_state_correction the fixed engine
+    # splits its step at next_edge, so a 1 us window between grid points
+    # (dt = T/7) is taken every period: i_L(20 T) is the exact solution with
+    # the windows (loop 10.001 Ohm: the switch's 1 mOhm; measured +1.1e-7, the
+    # run without the split +1.5e-7 from its own solution, fuzz spread < 2e-14),
+    # 1e-3 away from the one without. Without the split the window is not seen.
+    T = 1e-3
+
+    def i_end(window):
+        i, t = 0.0, 0.0
+        for j in range(20):
+            for t1, v in (((j + 0.5) * T, 10.0), ((j + 0.501) * T, 0.0 if window else 10.0),
+                          ((j + 1) * T, 10.0)):
+                i, t = v / 10.001 + (i - v / 10.001) * math.exp(-10.001 * (t1 - t)), t1
+        return i
+
+    hi = p.SwitchStateMask(2)
+    hi.set(0, True)
+    lo = p.SwitchStateMask(2)
+    lo.set(1, True)
+    got = {}
+    for split in (True, False):
+        fn = p.NativeMultiMaskPwm(T, [0.5, 0.501, 1.0], [hi, lo, hi])
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            r = p.simulate(_half_bridge(1.0), 20 * T, engine="pwl", dt=T / 7, switch_fn=fn,
+                           enable_substep_state_correction=split)
+        got[split] = float(np.asarray(r.i("L"))[-1])
+        if split:
+            assert r.n_restart_steps >= 40                # every edge restarts
+    assert got[True] == pytest.approx(i_end(True), rel=2e-6)
+    assert got[False] == pytest.approx(i_end(False), rel=2e-6)
+
+
 def test_pwm2_on_trbdf2_unchanged_by_the_adapter():
     T, D = 1e-4, 0.37
     b = _half_bridge(1e-3)
@@ -692,7 +727,10 @@ def test_pwm2_on_trbdf2_unchanged_by_the_adapter():
     assert st["n_gate_events"] == 20
     # Exact again (as every earlier pin of this cell, held on all CI platforms):
     # the step / solve counts are integer decisions, not measured floats.
-    assert len(r.times) == 1025 and st["n_solves"] == 2033
+    # update-trbdf2-commutation-resolution: (1025, 2033) -> (1026, 2035); no
+    # interpolation reject, its ratio bounded one step's growth (interp_tol=0
+    # reads 1025 / 2033 still).
+    assert len(r.times) == 1026 and st["n_solves"] == 2035
 
 
 # ---------------------------------------------------------------------
@@ -1796,7 +1834,8 @@ def test_reinit_records_on_every_engine(engine):
     # engine's D4 records (feat/core-a-ideal-switch): two 1.5 uF capacitors at 8 V and 0 V tied
     # by a 0 V source share 6 uC at t = 0. The exact engine records that start, the same on both
     # names; so does pwl since the release (the restart rule's consistent start: it recorded
-    # none before); trbdf2 records none at t = 0 (its records are at switching events)
+    # none before); trbdf2 since [Unreleased] (it recorded none at t = 0, and its start row
+    # carried the impulse: test_trbdf2_source_across_capacitor_start.py)
     b = p.CircuitBuilder()
     b.add_capacitor("C1", "a", "gnd", 1.5e-6, 8.0)
     b.add_capacitor("C2", "b", "gnd", 1.5e-6, 0.0)
@@ -1807,9 +1846,17 @@ def test_reinit_records_on_every_engine(engine):
         r = p.simulate(b, 1e-4, engine=engine, dt=1e-6)
     recs = getattr(r, "reinit_records", None)
     if engine == "trbdf2":
-        # the result has the field (the branch-form ideal switch's records,
-        # add-branch-form-ideal-switch D4); nothing is recorded at a start
-        assert not recs
+        # as the exact engine: the start is the charge-shared row. Charge balance at a (C1, R
+        # and V0 meet; R takes none in zero time): C1 * (8 - 4) = 6e-6 C passes a -> b through
+        # V0, booked to it (impulse 3.1; listed at 0 C before). Measured 5.99999998e-6: the
+        # share's projection is solved to its tolerance, 3e-9 relative; band 1e-6
+        (rec,) = recs
+        assert (rec.kind, rec.states, rec.t, rec.sample) == ("capacitor_loop", ["C1", "C2"], 0.0, 0)
+        assert list(rec.devices) == ["V0"]
+        assert list(rec.charges) == [pytest.approx(1.5e-6 * (8.0 - 4.0), rel=1e-6)]
+        assert abs(rec.lambda_) == pytest.approx(6e-6, rel=1e-9)
+        assert rec.dW == pytest.approx(24e-6, rel=1e-9)
+        np.testing.assert_allclose(np.asarray(r.v("a"))[:1], 4.0, rtol=1e-9)
         return
     if engine == "pwl":
         # truth: 6 uC moves, (1/4) C V^2 = 24 uJ goes (measured 6.0000000572e-6 C:
@@ -2294,15 +2341,28 @@ def test_f_y_7_the_start_record_points_at_each_engines_first_post_pulse_row():
             assert (k, t[k]) == (0, rec.t)
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "OPEN, release finding F-Y-7 (re-measured 2026-12-02, release defaults explicit): pwl's "
-    "start record names no device (it names only switches / Newton devices at the dominant "
-    "state's terminals; the exact engine names the loop's constraint devices, ['V0']) and its "
-    "lambda has the opposite sign (pwl: the charge moved INTO the dominant state, -6e-6 C, as "
-    "the exact engine's own event-projection records; the exact engine's constraint record "
-    "signs it along the constraint, +6e-6 C)"))
-def test_f_y_7_the_start_record_names_the_source_and_agrees_on_the_sign():
-    """Release finding F-Y-7, the devices and the sign (see the sample test above)."""
-    (_, a), (_, e) = _f_y_7_runs()
-    assert a.devices == ["V0"] == e.devices
-    assert np.sign(a.lambda_) == np.sign(e.lambda_)
+def test_f_y_7_the_start_record_names_the_source_and_agrees_on_the_signed_charge():
+    """Release finding F-Y-7, the devices and the sign (see the sample test above).
+
+    Measured 2026-12-18: both engines name ['V0'] and book `charges` +6e-6 C through V0
+    from a to b (C1 -> C2, the physical direction). `lambda_` alone is NOT comparable:
+    its sign is fixed only together with the dependency row K of the documented
+    projection (solver/result.hpp: x+ = x- - M^-1 K^T lambda, dW = lambda (K x- - d)/2),
+    and the record does not expose K. The exact engine orients K along V0 (K x- = +8 V,
+    lambda +6e-6); pwl orients it +1 on its dominant state C2 (K x- = -8 V, lambda
+    -6e-6). Both satisfy the formula. What is fixed is K^T lambda = (q, -q) on (C1, C2),
+    q the signed charge through V0: x+ and dW are checked through it (d = 0, x- = the
+    given 8 V / 0 V), so a flipped q reads x+ = (12, -4) V and dW < 0. lambda's own sign
+    cannot be checked without K (|lambda| is, in the sample test above)."""
+    # bands: rel 1e-6 = 100x the worst measured deviation (pwl charges 6.00000006e-6, 1e-8)
+    for _, rec in _f_y_7_runs():
+        assert list(rec.devices) == ["V0"]
+        # the signed, documented field: charge through V0 from a to b (closed form 6e-6 C)
+        (q,) = rec.charges
+        assert q == pytest.approx(6e-6, rel=1e-6)
+        kt_lambda = q * np.array([1.0, -1.0])   # K^T lambda: C1 gives q, C2 takes it
+        x_minus, c = np.array([8.0, 0.0]), 1.5e-6
+        x_plus = x_minus - kt_lambda / c
+        # closed form: the shared charge, 4 V on both (pwl's stored sample is a step later)
+        assert x_plus == pytest.approx([4.0, 4.0], abs=1e-6 * 8.0)
+        assert kt_lambda @ x_minus / 2 == pytest.approx(rec.dW, rel=1e-6)

@@ -64,10 +64,39 @@ def test_no_event_row_is_dropped(full_and_decimated):
 
 
 def test_in_loop_statistics_see_every_step(full_and_decimated):
-    """The recorder is fed every accepted step: its averages are unchanged."""
+    """The recorder is fed every accepted step. A decimated plain trbdf2 run stores
+    interval means (a full-store run has none), so its window takes the stored pass
+    with the merged means and the full run's the line: over the whole run the two
+    agree to 1.16e-10 rel on i(L) (measured), not to round-off. The averages are
+    NOT unchanged in general: a window that ends mid-run reads 3e-7..3e-6 apart
+    (test_mid_run_window_within_engine_error); an aliased line is off by percent."""
     f, d = full_and_decimated
     for pr in ("v(out)", "i(L)"):
-        assert f.recorded["ev"].windows[pr]["avg"][0] == d.recorded["ev"].windows[pr]["avg"][0]
+        assert f.recorded["ev"].windows[pr]["avg"][0] == pytest.approx(
+            d.recorded["ev"].windows[pr]["avg"][0], rel=1e-6)
+
+
+def test_mid_run_window_within_engine_error():
+    """A window ending mid-run, decimated, against pwl at dt = 2 ns (converged: 4 ns
+    and 1 ns agree to 1e-9 rel). Measured (window 0.1234-0.6789 ms, i(L)): the full
+    plain trbdf2 run is itself 7.13e-6 off pwl; decimated vs full 3.3e-7, 3.3e-7,
+    2.9e-6, 9.8e-7 (plain, store_every 2/3/7/10) and 6.0e-6 (esdirk43, 10); vs pwl
+    at most 7.5e-6 (plain) and 6.4e-6 (esdirk43). Band: engine error 7.13e-6 plus
+    the largest decimation spread 2.9e-6, doubled: 2e-5. The defect this guards
+    (a window left on the straight line) read percent."""
+    w = (1.234e-4, 6.789e-4)
+
+    def avg(**kw):
+        b, pwm, _ = _boost(0.7, 500.0)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            r = p.simulate(b, _T_END, switch_fn=pwm, recorders=[
+                p.Recorder("ev", ["i(L)", "v(out)"], keep="none", windows=[w])], **kw)
+        return [r.recorded["ev"].windows[q]["avg"][0] for q in ("i(L)", "v(out)")]
+
+    ref = avg(engine="pwl", dt=2e-9)
+    for kw in (dict(store_every=7), dict(integrator="esdirk43", store_every=10)):
+        assert avg(engine="trbdf2", **kw) == pytest.approx(ref, rel=2e-5), kw
 
 
 def test_stored_row_average_within_the_quadrature_bound(full_and_decimated):

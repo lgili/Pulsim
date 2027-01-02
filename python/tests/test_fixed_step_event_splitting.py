@@ -528,10 +528,11 @@ def test_b_extra_fn_is_called_once_per_solve_time_through_a_split():
 
 
 @pytest.mark.filterwarnings("ignore::UserWarning")
-def test_dt_retry_of_a_step_that_holds_an_edge():
+def test_dt_retry_of_a_step_that_holds_an_edge(monkeypatch):
     """The mains rectifier of test_hostile_circuits (a Newton diode) at
-    dt = 1 ms needs the dt-retry ladder on the steps ending at 21, 22 and
-    23 ms, with the rule as without it. A load switched in at 22.4 ms
+    dt = 1 ms with max_newton_iterations=6 needs the dt-retry ladder on the
+    steps ending at 6, 21, 22 and 23 ms (at the default 50 it needs none
+    since the 32-halving backtrack; before it, 21, 22 and 23 ms). A load switched in at 22.4 ms
     puts a gate edge inside a retried step: the ladder rolls back to the
     step snapshot and re-takes it WITHOUT the split (shortcut: interior
     events are ignored by a retry), the next step sees the new mask and
@@ -547,16 +548,32 @@ def test_dt_retry_of_a_step_that_holds_an_edge():
     b.add_switch("S", "vout", "x", GON, GOFF)
     b.add_resistor("R2", "x", "gnd", 5000.0)
     fn = _closing_at(b, "S", 22.4 * dt)
-    r = p.simulate(b, t_end=3.4e-2, dt=dt, switch_fn=fn, engine="pwl", **SPLIT)
-    assert [round(d.t / dt, 6) for d in r.dt_retries] == [21.0, 22.0, 23.0]
+    monkeypatch.setenv("PULSIM_INRUSH_SUBSTEP", "0")   # the restart count without the judge
+    r = p.simulate(b, t_end=3.4e-2, dt=dt, switch_fn=fn, engine="pwl", max_newton_iterations=6,
+                   **SPLIT)
+    assert [round(d.t / dt, 6) for d in r.dt_retries] == [6.0, 21.0, 22.0, 23.0]
     assert r.n_split_steps == 0              # the edge's step was retried
     assert r.n_restart_steps == 3 + 3        # start window; the edge at 23 ms
     t = np.asarray(r.times)
     np.testing.assert_allclose(t, np.arange(len(t)) * dt, rtol=0, atol=1e-12)
     assert np.isfinite(np.asarray(r.states)).all()
-    # Moved off the retried steps (20.4 ms) the same edge is split.
-    r = p.simulate(b, t_end=3.4e-2, dt=dt, switch_fn=_closing_at(b, "S", 20.4 * dt),
-                   engine="pwl", **SPLIT)
+    # The inrush judge (on by default since 64a-10) sub-steps restart steps there too: measured
+    # 10 restart steps and 24 sub-steps, the same retries and grid, and v(vout) at 34 ms
+    # 98.62936 V against 98.62912 V without it; the converged run (50 iterations: no retry)
+    # reads 98.63001 V, so the judge moves toward it. Bounds: a count settled by a 1e-4
+    # threshold is not pinned exactly; the direction is (the gap shrinks by 2.4e-4 of 8.9e-4).
+    monkeypatch.delenv("PULSIM_INRUSH_SUBSTEP")
+    r_on = p.simulate(b, t_end=3.4e-2, dt=dt, switch_fn=fn, engine="pwl", max_newton_iterations=6,
+                      **SPLIT)
+    assert [round(d.t / dt, 6) for d in r_on.dt_retries] == [6.0, 21.0, 22.0, 23.0]
+    assert r_on.n_restart_steps >= 6 and r_on.counters["restart_substeps"] > 0
+    np.testing.assert_allclose(np.asarray(r_on.times), t, rtol=0, atol=1e-12)
+    ref = p.simulate(b, t_end=3.4e-2, dt=dt, switch_fn=fn, engine="pwl", **SPLIT)
+    v_ref, v_off, v_on = (float(np.asarray(x.v("vout"))[-1]) for x in (ref, r, r_on))
+    assert abs(v_on - v_ref) < abs(v_off - v_ref)
+    # Moved off the retried steps (19.4 ms) the same edge is split.
+    r = p.simulate(b, t_end=3.4e-2, dt=dt, switch_fn=_closing_at(b, "S", 19.4 * dt),
+                   engine="pwl", max_newton_iterations=6, **SPLIT)
     assert r.n_split_steps == 1
 
 
@@ -698,15 +715,23 @@ def _split_devices():
     return mod
 
 
-# engine, last two orders by successive differences (T/100..T/800):
-# mlcc 1.98 1.99, dc_machine 1.94 1.98, controlled 1.97 1.99,
-# pulse I 1.94 1.95, sine I 1.88 1.95, table I 1.93 1.97, V_f diode 1.98 1.99
+# engine, the two orders by successive differences on T/200..T/1600 (round 64a-10):
+# mlcc 1.99 1.995, dc_machine 1.98 1.99, controlled 1.99 1.99, pulse I 1.95 1.99,
+# sine I 1.95 1.98, table I 1.97 1.99, V_f diode 1.985 1.99, the same with the inrush
+# sub-step judge on (PULSIM_INRUSH_SUBSTEP=1) and off. Why not from T/50: the judge
+# sub-steps a restart step whose fastest mode is coarse on the step. Sine / table I: S closes
+# 10 nF onto 100 || 50 Ohm, tau = 0.333 us; at T/50, T/100 (h/tau 0.6, 0.3) it sub-steps
+# (restart_substeps 451 / 445 sine, 144 / 32 table), at T/200 (h/tau 0.15) and finer on no
+# step. A ratio of differences that straddles the two regimes is no order: on T/50..T/400
+# the sine read 1.09 / 1.16 with the judge on while its errors were SMALLER at every N
+# (d -1.44e-5 / -6.78e-6 against -3.53e-5 / -1.12e-5 off); from T/200 one regime: 1.953 /
+# 1.979 both ways.
 @pytest.mark.parametrize("case", ["mlcc", "dc_machine", "controlled_sources",
                                   "pulse_current", "sine_current",
                                   "table_current", "diode_with_drop"])
 def test_split_is_second_order_on_each_integrated_device(case):
     mod = _split_devices()
-    _, orders, splits = mod.run(getattr(mod, case))
+    _, orders, splits = mod.run(getattr(mod, case), N=(200, 400, 800, 1600))
     assert splits >= 8
     assert orders[-1] >= 1.9 and orders[-2] >= 1.85, orders
 

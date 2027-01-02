@@ -320,15 +320,16 @@ _BRIDGE_TRUTH = (3.7193567186268455e-4, 1.4902582186689645e-3,
                  5.0000002509129349e-3, 5.0013509430908255e-3)
 
 
-@pytest.mark.parametrize("selector", SELECTORS)
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason=(
-    "release finding F5 (c): at D2's turn-on (5.000000250913 ms) the settle keeps D6 ON, "
-    "then the mode guard's judge_ looks 1e2 and 1e4 h_e ahead, reads D6's own turn-off "
-    "1.35 us later (truth 5.001350943091 ms) as a violation (0.12 V) and its LCP repair turns "
-    "D6 OFF at once; lcp/auto: the LCP solve itself returns D6 OFF (no ties; D6 carries "
-    "leakage-level current only). A 'later event' excuse in judge_ (consistent past "
-    "exact_settle_length, then moving into its admissible side) fixed legacy but broke the "
-    "forward converter's guard case and ten paralleled bridges: not merged"))
+@pytest.mark.parametrize("selector", [
+    # legacy: the judge reads D6's own turn-off 1.35 us later only at its second horizon,
+    # and a law that holds clearly at the first is no longer judged there (scheduler.hpp
+    # judge_, the short-conduction fix): the overlap is kept
+    "legacy",
+    *(pytest.param(s, marks=pytest.mark.xfail(strict=True, raises=AssertionError, reason=(
+        "release finding F5 (c): at D2's turn-on (5.000000250913 ms) the LCP solve itself "
+        "returns D6 OFF (no ties; D6 carries leakage-level current only)")))
+      for s in ("lcp", "auto")),
+])
 def test_the_overlap_of_d2_and_d6_is_kept(selector):
     res = p.simulate(_bridge_3ph(), 6e-3, engine="exact", mode_selection=selector)
     ev = np.asarray(res.event_times)

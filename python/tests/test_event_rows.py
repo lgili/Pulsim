@@ -19,6 +19,16 @@ import pulsim as p
 
 from .test_recorders import _buck, _rectifier
 
+from tests._esdirk43_param import generate, trbdf2_integrator  # noqa: E402,F401
+
+# the variable-step event tests also run on integrator='esdirk43'
+# (add-high-order-stiff-integrator 4.3; see tests/_esdirk43_param.py)
+pytestmark = pytest.mark.usefixtures("trbdf2_integrator")
+
+
+def pytest_generate_tests(metafunc):
+    generate(metafunc)
+
 RUNS = {"pwl": dict(engine="pwl", dt=1e-6),
         "pwl-rule": dict(engine="pwl", dt=1e-6, discontinuity_restart=True),
         "trbdf2": dict(engine="trbdf2", rtol=1e-7, atol=1e-10),
@@ -52,27 +62,41 @@ def test_rectifier_right_states_obey_the_post_event_mode(eng):
     def v(x, n):
         return 0.0 if n == "gnd" else x[col[f"V({n})"]]
 
+    def kcl(x, on):
+        """KCL residuals at dp (D1, D2 in; RL out) and dn (RL, D3/D4 out, Rtie), and the
+        scale of the dp currents, with each diode read in the mode ``on[d]``."""
+        i = {d: (_G_ON if on[d] else _G_OFF) * (v(x, a) - v(x, c))
+             for d, (a, c) in diodes.items()}
+        i_rl = (v(x, "dp") - v(x, "dn")) / 100.0
+        i_tie = v(x, "dn") / 1e6
+        return (i["D1"] + i["D2"] - i_rl, i_rl - i["D3"] - i["D4"] - i_tie,
+                max(abs(i["D1"]) + abs(i["D2"]) + abs(i_rl), 1e-12))
+
+    def bound(scale):
+        # floor 1e-15 A (1e-3 of the 1e-12 A current floor): at the 10 ms zero crossing every
+        # current is <= 1.2e-16 A and trbdf2's stored right limit, now the row's right state,
+        # leaves 1.3e-19 A at dn (measured; its D3 drop off by 1.3e-22 V); 7.7e3x margin
+        return max(1e-9 * scale, 1e-15)
+
     for k in range(len(ev)):
         x, m = ev.right_states[k], ev.right_masks[k]
-        i = {}
+        on = {d: bool(m[bit[d]]) for d in diodes}
         for d, (a, c) in diodes.items():
-            on = m[bit[d]]
             vd = v(x, a) - v(x, c)
-            i[d] = (_G_ON if on else _G_OFF) * vd
             # an OFF diode carries g_off * v (<= 1e-7 A here) and is not
             # forward-biased; an ON one conducts forward (bound: module doc)
-            if on:
+            if on[d]:
                 assert vd >= -0.05, (eng, k, d, vd)
             else:
                 assert vd <= 0.05, (eng, k, d, vd)
-        i_rl = (v(x, "dp") - v(x, "dn")) / 100.0
-        i_tie = v(x, "dn") / 1e6
-        # KCL at dp (D1, D2 in; RL out) and dn (RL, D3/D4 out, Rtie)
-        kcl_dp = i["D1"] + i["D2"] - i_rl
-        kcl_dn = i_rl - i["D3"] - i["D4"] - i_tie
-        scale = max(abs(i["D1"]) + abs(i["D2"]) + abs(i_rl), 1e-12)
-        assert abs(kcl_dp) <= 1e-9 * scale, (eng, k, kcl_dp)
-        assert abs(kcl_dn) <= 1e-9 * scale, (eng, k, kcl_dn)
+        kcl_dp, kcl_dn, scale = kcl(x, on)
+        assert abs(kcl_dp) <= bound(scale), (eng, k, kcl_dp)
+        assert abs(kcl_dn) <= bound(scale), (eng, k, kcl_dn)
+        # control: the check can fail on this row, even where every current is ~1e-16 A
+        # (the zero-crossing rows): one diode read in the wrong mode breaks KCL past the
+        # bound (measured >= 1.2e-11 A at the 10 ms row of trbdf2, 1.4e-10 on exact)
+        wrong = [kcl(x, {**on, d: not on[d]}) for d in diodes]
+        assert any(max(abs(w[0]), abs(w[1])) > bound(w[2]) for w in wrong), (eng, k)
     assert set(ev.resolution.tolist()) <= {"exact", "settled", "within_dt"}
     assert np.all(ev.t_right >= ev.t)
     at_t = ev.resolution != "within_dt"

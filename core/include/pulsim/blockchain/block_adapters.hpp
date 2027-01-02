@@ -155,6 +155,10 @@ inline StepResetPair make_pi_controller_step(BlockChain& chain,
     auto step = [blk, setpoint = sr, measured = mr, dt_ref = dr, out_channel = o]
                    (ChainContext& ctx) {
         ctx.put(out_channel, blk->update( resolve(setpoint, ctx), resolve(measured, ctx), resolve(dt_ref, ctx)));
+        // the clamp reads a NaN integrator as its upper limit: refused at the tick it happens
+        if (!std::isfinite(blk->integral)) [[unlikely]] {
+            throw events::NonFiniteControlError("", "", ctx.t, blk->integral, "integrator state");
+        }
     };
     // pulsim.control.PIController's names (integrator_state, prev_error)
     auto ad = [blk, sr, mr, dr, o](AdTick& c) {
@@ -199,6 +203,10 @@ inline StepResetPair make_pid_controller_step(BlockChain& chain,
     auto step = [blk, setpoint = sr, measured = mr, dt_ref = dr, out_channel = o]
                    (ChainContext& ctx) {
         ctx.put(out_channel, blk->update( resolve(setpoint, ctx), resolve(measured, ctx), resolve(dt_ref, ctx)));
+        // the clamp reads a NaN integrator as its upper limit: refused at the tick it happens
+        if (!std::isfinite(blk->integral)) [[unlikely]] {
+            throw events::NonFiniteControlError("", "", ctx.t, blk->integral, "integrator state");
+        }
     };
     chain.capture(blk);
     ContinuousBlockDesc cd;

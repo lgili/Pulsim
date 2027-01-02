@@ -172,6 +172,11 @@ private:
         if (n_full_ < 0) n_full_ = ad_.recover_full(t, x).size();
         Vector f(n_full_);
         ad_.recover_full_into(t, x, f, left_by);
+        // a refined mode's row, rounded once as the stored rows are (the recorders read
+        // the same values in the loop and over the stored arrays)
+        if constexpr (requires { ad_.refine_full_into(t, x, f, left_by); }) {
+            ad_.refine_full_into(t, x, f, left_by);
+        }
         if (!same) ad_.set_mask(keep);
         return f;
     }

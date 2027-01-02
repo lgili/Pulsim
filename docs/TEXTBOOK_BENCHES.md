@@ -86,7 +86,7 @@ python3 -m pytest python/tests/test_textbook_reference_cases.py -q
    - `benchmarks/manifests/benchmarks.yaml` (the runner's manifest);
    - `benchmarks/manifests/v2_triage.yaml` (its status, e.g. `{status: runs}`);
    - the circuit record of `python/tests/test_circuit_ir.py`: re-run
-     `openspec/changes/add-immutable-circuit-ir/probes/sweep_probe.py components`
+     `openspec/changes/archive/2026-12-11-add-immutable-circuit-ir/probes/sweep_probe.py components`
      and raise the loadable-circuit count in `test_every_circuit_is_recorded`
      by one, with a comment naming the file.
 3. Run it; each value's measurement and error land in `results.json` as

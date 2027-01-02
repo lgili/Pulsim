@@ -18,6 +18,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -72,6 +73,22 @@ struct LteController {
     /// rejects in one chatter window). Saved in the parity slot's bit 1, so a
     /// snapshot without it is unchanged and every older one loads.
     bool floor_reject_off = false;
+    /// The window floor rejects are counted in (run state: not saved).
+    Real floor_window_t = -std::numeric_limits<Real>::infinity();
+    Size floor_window_n = 0;
+
+    /// One floor-step reject at `t` (TR-BDF2's forced-accept guard), counted in a
+    /// window of `width` opened by a reject past the last window: the
+    /// (limit + 1)-th within one window sets floor_reject_off, kept for the rest of
+    /// the run and written by `save`. Returns whether this reject stands.
+    bool take_floor_reject(Real t, Real width, Size limit) noexcept {
+        if (t - floor_window_t > width) {
+            floor_window_t = t;
+            floor_window_n = 0;
+        }
+        floor_reject_off = ++floor_window_n > limit;
+        return !floor_reject_off;
+    }
 
     /// Factor on a rejected step: elementary controller with the
     /// integrator's exponent (`err_exponent`: −1/3 for TR-BDF2, order 2;

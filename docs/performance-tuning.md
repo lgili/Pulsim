@@ -27,11 +27,10 @@ import pulsim as p
 
 opts = p.SimulationOptions(t_start=0.0, t_end=1e-3, dt=1e-6)
 
-# Nonlinear-device refresh — Newton iteration on top of the cached
-# LU when a smooth-blend diode / MOSFET / IGBT / saturable inductor
-# is in the circuit. ``p.simulate(...)`` auto-detects this; pass
-# explicitly to override.
-opts.enable_nonlinear_refresh = True
+# Nonlinear-device refresh (Newton iteration on top of the cached LU
+# when a smooth-blend diode / MOSFET / IGBT / saturable inductor is in
+# the circuit) is automatic; ``enable_nonlinear_refresh`` is deprecated
+# and removed in 4.0, so do not set it.
 
 # Newton solver tolerances + iteration cap.
 opts.max_newton_iterations = 50
@@ -47,7 +46,8 @@ opts.enable_newton_lm = True            # Levenberg-Marquardt trust region
 
 # Event splitting — a gate edge (schedules with next_edge_after), a
 # source jump or a diode crossing inside a fixed-dt step splits it
-# there (needs the restart rule). Buck at T/100: +7..10 % per step,
+# there (needs the restart rule). Buck at T/100 (3.1.0, 30 ms,
+# median of 7): same rows, +15 % wall time over the restart rule alone;
 # second order for edges off the grid. Both are on by default in
 # p.simulate(...) since 3.0; a bare SimulationOptions keeps them off.
 opts.discontinuity_restart = True
@@ -227,7 +227,7 @@ memory check). The long cases sit behind the `examples` marker:
 PULSIM_RUN_EXAMPLES=1 pytest python/tests/test_long_simulation_stress.py -m examples
 ```
 
-Expected wall time on an Apple M-series laptop (2026-11): about 13 s for the
+Expected wall time on an Apple M-series laptop (3.1.0, 2026-12): about 19 s for the
 16 long cases (the 1e7-step pwl runs take ~2.5 s each); the default run of
 the same file takes about 3 s. These are indications, not checks: the suite
 asserts no timing.

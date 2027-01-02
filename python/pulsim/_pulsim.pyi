@@ -10,7 +10,7 @@ import collections.abc
 import numpy
 import numpy.typing
 import typing
-__all__: list[str] = ['BranchKind', 'BuilderScope', 'CacheMetrics', 'ChannelTable', 'ChargeLaw', 'ChargeTable', 'Circuit', 'CircuitBuilder', 'CommutationEvent', 'ConductionTable', 'ControlGraphBuildError', 'ConvergenceError', 'CxxBlockChain', 'CxxBlockChainState', 'CxxChainBExtra', 'CxxChainPwmGate', 'CxxChainSignalGate', 'CxxChainTick', 'CxxClarkeTransform', 'CxxFirstOrderLowPass', 'CxxGain', 'CxxInputRef', 'CxxIntegrator', 'CxxInverseParkTransform', 'CxxLimiter', 'CxxPIController', 'CxxPIDController', 'CxxPLL', 'CxxParkTransform', 'CxxPwmGenerator', 'CxxSpaceVectorModulator', 'CxxSubtract', 'DCOperatingPoint', 'DCSolveReport', 'DCStrategy', 'DeviceInfo', 'DeviceLossRecord', 'DevicePath', 'DevicePool', 'DiodeModeInconsistentError', 'DtRetry', 'DutyRegister', 'EventIterationBreach', 'FluxMapDQ', 'Graph', 'GridKind', 'IdealDiodeParams', 'ImplausibleVoltage', 'InductorGuardAction', 'InternalError', 'LiveRingHandle', 'LoadedCircuit', 'LossEvent', 'LossTable3D', 'MnaSweepKernelResult', 'NativeMultiMaskPwm', 'NativePwm2Switch', 'NetlistError', 'NewtonCounters', 'NewtonRoundoffBudgetExceeded', 'OptionsError', 'Parameter', 'ParametricRefactorMode', 'ParametricRefactorResult', 'PreflightFinding', 'PreflightIssue', 'PreflightOptions', 'PreflightReport', 'ProbeSet', 'PulsimError', 'PwlStateSpaceCache', 'ReinitRecord', 'ResolutionRecord', 'RingingRecord', 'RunOptions', 'RunStats', 'Simulation', 'SimulationAborted', 'SimulationOptions', 'SimulationResult', 'SingularError', 'SolverSnapshot', 'StoredKind', 'SwitchSchedule', 'SwitchStateMask', 'ThevArm', 'ThevArmParams', 'ThreePhaseLegIndices', 'UnsupportedError', 'block_laws_source', 'compose_chain_observers', 'compute_dc_op', 'compute_dc_op_with_strategy', 'compute_dc_operating_point', 'describe_implausible_voltage', 'device_field_table', 'dopri5_solve', 'dsed_period_map', 'dsed_periodic_orbit', 'engine_capabilities', 'find_implausible_voltage', 'full_bridge', 'half_bridge', 'ja_evaluate', 'ja_replay', 'linear_branch_currents', 'load_yaml_file', 'load_yaml_string', 'make_carrier_pwm_fn', 'make_chain_switch_fn', 'make_combined_switch_fn', 'make_constant_switch_fn', 'make_dead_time_pwm_pair_fn', 'make_edge_list_fn', 'make_phase_control_fn', 'make_phase_shift_full_bridge_fn', 'make_pwm_switch_fn', 'make_spwm_pair_fn', 'make_three_phase_spwm_fn', 'probe_compile', 'probe_current', 'radau_iia3_solve', 'run_auto_native', 'run_auto_native_builder', 'run_bdf2_native', 'run_bdf2_native_builder', 'run_mna_sweep_kernel', 'run_option_defaults', 'run_option_table', 'run_ped_native', 'run_ped_native_builder', 'run_transient', 'run_transient_bdf1', 'run_transient_trbdf2', 'run_transient_with_chain', 'shockley_saturation_current_at', 'shockley_voltage_for_current', 'static_device_readings', 'thermal_voltage']
+__all__: list[str] = ['BranchKind', 'BuilderScope', 'CacheMetrics', 'ChannelTable', 'ChargeLaw', 'ChargeTable', 'Circuit', 'CircuitBuilder', 'CommutationEvent', 'ConductionTable', 'ControlGraphBuildError', 'ConvergenceError', 'CxxBlockChain', 'CxxBlockChainState', 'CxxChainBExtra', 'CxxChainPwmGate', 'CxxChainSignalGate', 'CxxChainTick', 'CxxClarkeTransform', 'CxxFirstOrderLowPass', 'CxxGain', 'CxxInputRef', 'CxxIntegrator', 'CxxInverseParkTransform', 'CxxLimiter', 'CxxPIController', 'CxxPIDController', 'CxxPLL', 'CxxParkTransform', 'CxxPwmGenerator', 'CxxSpaceVectorModulator', 'CxxSubtract', 'DCOperatingPoint', 'DCSolveReport', 'DCStrategy', 'DeviceInfo', 'DeviceLossRecord', 'DevicePath', 'DevicePool', 'DiodeModeInconsistentError', 'DtRetry', 'DutyRegister', 'EventIterationBreach', 'FluxMapDQ', 'Graph', 'GridKind', 'IdealDiodeParams', 'ImplausibleVoltage', 'InductorGuardAction', 'InternalError', 'LiveRingHandle', 'LoadedCircuit', 'LossEvent', 'LossTable3D', 'MnaSweepKernelResult', 'NativeMultiMaskPwm', 'NativePwm2Switch', 'NetlistError', 'NewtonCounters', 'NewtonRoundoffBudgetExceeded', 'NonFiniteControlError', 'OptionsError', 'Parameter', 'ParametricRefactorMode', 'ParametricRefactorResult', 'PreflightFinding', 'PreflightIssue', 'PreflightOptions', 'PreflightReport', 'ProbeSet', 'PulsimError', 'PwlStateSpaceCache', 'ReinitRecord', 'ResolutionRecord', 'RingingRecord', 'RunOptions', 'RunStats', 'Simulation', 'SimulationAborted', 'SimulationOptions', 'SimulationResult', 'SingularError', 'SolverSnapshot', 'StoredKind', 'SwitchSchedule', 'SwitchStateMask', 'ThevArm', 'ThevArmParams', 'ThreePhaseLegIndices', 'UnsupportedError', 'block_laws_source', 'compose_chain_observers', 'compute_dc_op', 'compute_dc_op_with_strategy', 'compute_dc_operating_point', 'describe_implausible_voltage', 'device_field_table', 'dopri5_solve', 'dsed_period_map', 'dsed_periodic_orbit', 'engine_capabilities', 'find_implausible_voltage', 'full_bridge', 'half_bridge', 'ja_evaluate', 'ja_replay', 'linear_branch_currents', 'load_yaml_file', 'load_yaml_string', 'make_carrier_pwm_fn', 'make_chain_switch_fn', 'make_combined_switch_fn', 'make_constant_switch_fn', 'make_dead_time_pwm_pair_fn', 'make_edge_list_fn', 'make_phase_control_fn', 'make_phase_shift_full_bridge_fn', 'make_pwm_switch_fn', 'make_spwm_pair_fn', 'make_three_phase_spwm_fn', 'probe_compile', 'probe_current', 'radau_iia3_solve', 'run_auto_native', 'run_auto_native_builder', 'run_bdf2_native', 'run_bdf2_native_builder', 'run_mna_sweep_kernel', 'run_option_defaults', 'run_option_table', 'run_ped_native', 'run_ped_native_builder', 'run_transient', 'run_transient_bdf1', 'run_transient_trbdf2', 'run_transient_with_chain', 'shockley_saturation_current_at', 'shockley_voltage_for_current', 'static_device_readings', 'thermal_voltage']
 class Graph:
     """
     Pulsim topology graph. Build via CircuitBuilder; access via builder.graph.
@@ -241,6 +241,10 @@ class SimulationResult:
         """
         Adapter use only: fill an empty result from arrays (times, states, the per-sample mask, re-initialisation dicts).
         """
+    def _set_interval_means(self, t0: typing.Annotated[numpy.typing.ArrayLike, numpy.float64], t1: typing.Annotated[numpy.typing.ArrayLike, numpy.float64], states: typing.Annotated[numpy.typing.ArrayLike, numpy.float64]) -> None:
+        """
+        Adapter use only: the interval means (see interval_means).
+        """
     def _set_device_losses(self, records: collections.abc.Sequence[DeviceLossRecord], heat_injected: float, heat_pending: float) -> None:
         """
         The exact engine's loss records (dsed loss port).
@@ -355,6 +359,11 @@ class SimulationResult:
         trbdf2: how many of the right limits a gate edge stored (the others are diode landings'). -1: not known (another engine, or right_limit_index was set from Python).
         """
     @property
+    def probe_rows(self) -> numpy.ndarray[typing.Any, numpy.dtype[numpy.bool_]]:
+        """
+        Per-sample bool: True where states[k] is no step's end, a probe row stored just after an event (trbdf2 / esdirk43: the post-edge and post-event rows, a probe's state a femtosecond-to-nanosecond probe after the event row). The step after it starts from the event's row at its right limit (right_limit_index), not from this row. False on every row of the pwl and dsed engines. pulsim.with_event_limits(res) carries it, with False on the rows it inserts.
+        """
+    @property
     def gate_states(self) -> typing.Any:
         """
         Per-sample record of the COMMANDED gate bit each gated PWL device (IGBT, GTO, thyristor, TRIAC) was decided under, in the layout of switch_states (column j = builder.switch_index_of(name); False for every other column). switch_states holds the stamped conduction state. None in a circuit without a gated device.
@@ -383,6 +392,11 @@ class SimulationResult:
     def inner_events(self) -> typing.Any:
         """
         Events INSIDE a stored step (the fixed engine's event split under the restart rule): dict of arrays, per event the sample it follows ('after'), its time, its left limit (state and mask of the sub-step that ended there) and its right limit (a NaN row: none). None: no record. pulsim.with_event_limits(res) inserts them as rows.
+        """
+    @property
+    def interval_means(self) -> typing.Any:
+        """
+        Time means of the trajectory between two stored rows where the engine knows more than their chord: dict of arrays 't0', 't1' (two adjacent sample times) and 'states' (the mean state row over [t0, t1]). esdirk43: its stage quadrature; engine='exact': its closed form, computed on this first read. res.avg / res.integral take them. None: the run stores none.
         """
     @property
     def kernel_tick_counts(self) -> list[int]:
@@ -429,6 +443,9 @@ class SimulationResult:
         """
         Factorisations made for the restart stages: one per mask at 2*gamma*dt (more only if the segment byte budget evicts), plus every refactor for a restart stage of another size (event-split sub-intervals, the stage-2 re-try). 0 with the rule off.
         """
+    @property
+    def store_every(self) -> int:
+        """engine='pwl': the run's store_every (1: every step stored)."""
     @property
     def n_restart_steps(self) -> int:
         """
@@ -936,6 +953,44 @@ class SimulationResult:
         The pulsim.Circuit this run simulated (with any regularising ties); the caller's builder is never changed.
         """
         ...
+    def unit(self, probe: str) -> str:
+        """
+        Unit of a reading of this result: ``"v(tj)"`` -> ``"degC"``,
+        ``"v(w)"`` of a machine's speed node -> ``"rad/s"``, ``"i(R1)"`` -> ``"A"``
+        (the through unit that goes with the node's: ``"W"`` thermal, ``"N·m"``
+        on a speed node, ``"V"`` (flux rate) magnetic), ``"p(D1)"`` -> ``"W"``
+        (a thermal element's ``"degC*W"``: not a power), ``"S1.on"`` -> ``"1"``;
+        a bare node name gives its across unit, a device name its current's
+        unit, a state name (``builder.state_var_names()``: ``"V(out)"``) its
+        column's. ``"?"`` where the circuit does not establish the unit (never a
+        default). The same on every engine. ``ValueError`` for ``v(a,b)`` across
+        two domains, an expression (``"v(a)*i(L1)"``, ``"v(a)/2"``), a bare name
+        that is both a node and a device, or ``dev.power`` on a device without a
+        power trace; :class:`NetlistError` (a ``ValueError``) for an unknown
+        name. An integral's unit is this unit times ``s``.
+        """
+        ...
+    def record_units(self, rec: ReinitRecord) -> dict[str, str]:
+        """
+        Units of a re-initialisation record of this run (``res.reinit_records``),
+        from the domains of its devices and nodes: a capacitor loop's
+        ``charges`` / ``lambda_`` are its devices' through unit times s (C;
+        N·m·s on a machine shaft), a cut set's ``lambda_`` and ``areas`` the
+        across unit times s (V*s; rad on a speed node); ``dW`` / ``energies``
+        are J (``degC*J`` in a thermal network, whose "power" is degC*W).
+        ``"?"`` where the circuit does not establish one unit (devices of two
+        domains, a clutch whose far side reads electrical).
+        :class:`NetlistError` for a record whose devices or nodes this run's
+        circuit does not hold (another run's record).
+        """
+        ...
+    @property
+    def state_units(self) -> list[str]:
+        """
+        One unit per column of ``res.states`` (node across units, then the
+        source / inductor / branch-switch currents' through units).
+        """
+        ...
 class SolverSnapshot:
     """
     The COMPLETE state of a run at one instant.
@@ -951,6 +1006,14 @@ class SolverSnapshot:
         ...
     def __setstate__(self, arg0: tuple[typing.Any, ...]) -> None:
         ...
+    def _legacy_view(self, name: str) -> list[float]:
+        """
+        Internal: a 2.0 view's values without its DeprecationWarning.
+        """
+    def _set_legacy_view(self, name: str, values: collections.abc.Sequence[typing.SupportsFloat]) -> None:
+        """
+        Internal: write a 2.0 view without its DeprecationWarning.
+        """
     @property
     def _control_state(self) -> typing.Any:
         """
@@ -1204,6 +1267,11 @@ class InternalError(RuntimeError, PulsimError):
 class NetlistError(ValueError, PulsimError):
     device: typing.ClassVar[str] = ''
     node: typing.ClassVar[str] = ''
+class NonFiniteControlError(ValueError, PulsimError):
+    block: typing.ClassVar[str] = ''
+    channel: typing.ClassVar[str] = ''
+    detail: typing.ClassVar[str] = ''
+    drives: typing.ClassVar[str] = ''
 class SwitchStateMask:
     """
     Bit-vector identifying the on/off state of every switching branch. Construct with the total number of switches the cache enumerates (use `graph.num_switches`); then call `.set(i, True)` to flip individual bits.
@@ -2137,6 +2205,10 @@ class CircuitBuilder:
         """
         Role hint for `node_id`. Returns 'ground' for the ground node and 'internal' for all others.
         """
+    def nominal_of(self, name: str) -> float | None:
+        """
+        The nominal declared with set_nominal for `name` (same spellings), or None.
+        """
     def open_scope(self, path: str, kind: str = '') -> str:
         """
         Open scope `path` (relative to the open scope; returns its full path). Parameters declared until close_scope() belong to it and expressions look names up from it outward. Prefer `with builder.scope(path):`.
@@ -2195,6 +2267,10 @@ class CircuitBuilder:
         capacitor (volts), inductor or voltage source (amps). Raises
         out_of_range if the name doesn't match a registered
         branch, ValueError for any other kind of device.
+        """
+    def set_nominal(self, name: str, value: float, *, through: float | None = None) -> None:
+        """
+        Declare the magnitude of one unknown: a node's across value ("out" or "v(out)": V, degC, rad/s, A on a magnetic node) or a device's state ("L1" or "i(L1)": an inductor or source current; an add_winding winding carries no state: set its nodes). through= sets a node's KCL-row scale (default: the largest declared current nominal incident on it, else value x 1 S). engine='pwl' reads it in its transient Newton step test (tol_newton_dx x max(1, value) per unknown); other engines do not; nothing declared, nothing changes. OptionsError (a ValueError) for a value outside 1e-30 .. 1e30 (non-finite, zero, negative, subnormal) or through= on a device; NetlistError for ground, a name that is both a node and a device, an unknown name or a device without a state (set it on its nodes). A second call on the same name replaces the first. pulsim.suggest_nominals(builder) proposes values.
         """
     def set_param(self, name: str, value: float) -> None:
         """
@@ -2920,8 +2996,18 @@ class EventIterationBreach:
         ...
 class ReinitRecord:
     """
-    One impulsive re-initialisation (add-branch-form-ideal-switch D4): kind 'cut_set' (lambda = flux, V*s) or 'capacitor_loop' (lambda = charge, C), or on the exact engine 'start_projection' (a given initial state the start mode cannot keep, moved at t0; projection_gap the largest move); dW the energy removed [J]; sample the stored sample of the step that carried the pulse (-1: not stored).
+    One impulsive re-initialisation (add-branch-form-ideal-switch D4): kind 'cut_set' (lambda = flux) or 'capacitor_loop' (lambda = charge), or on the exact engine 'start_projection' (a given initial state the start mode cannot keep, moved at t0; projection_gap the largest move; devices / charges / energies as a capacitor_loop when only capacitor voltages moved through an ON switch); dW the energy removed [J]; lambda_, charges and areas take their devices' domain (V*s / C electrical, N·m·s / rad on a machine shaft): res.record_units(rec) names them; sample the stored sample of the step that carried the pulse (-1: not stored).
     """
+    @property
+    def area_nodes(self) -> list[str]:
+        """
+        The nodes an inductor cut's impulse puts volt-seconds on (see areas); a node left out holds none.
+        """
+    @property
+    def areas(self) -> list[float]:
+        """
+        The impulse's volt-seconds (V*s electrical) at each of area_nodes (NaN where the instant's network does not decide it). res.avg / res.integral add it to v(node).
+        """
     @property
     def cause(self) -> str:
         """
@@ -2930,7 +3016,7 @@ class ReinitRecord:
     @property
     def charges(self) -> list[float]:
         """
-        A capacitor loop's impulse charge [C] through each of devices, from -> to (the sign of i(device)); NaN where KCL at its terminals does not decide it; empty when the engine attributes none. res.avg / res.integral and device_loss_summary add it to i(device).
+        A capacitor loop's impulse charge (C electrical) through each of devices, from -> to (the sign of i(device)); NaN where KCL at its terminals does not decide it; empty when the engine attributes none. res.avg / res.integral and device_loss_summary add it to i(device).
         """
     @property
     def dW(self) -> float:
@@ -2938,6 +3024,16 @@ class ReinitRecord:
     @property
     def devices(self) -> list[str]:
         ...
+    @property
+    def energies(self) -> list[float]:
+        """
+        engine='dsed': each of energy_devices' share of dW [J], from its law over the collapsed transient (closed form); dW minus their sum is booked to the cause. Empty: dW is the cause's alone (pulsim.losses.impulse_losses); empty with energy_devices set: a diode's law breaks inside the collapse, the split is not exact and dW is booked whole to the cause.
+        """
+    @property
+    def energy_devices(self) -> list[str]:
+        """
+        The switches / diodes that took a share of dW (see energies).
+        """
     @property
     def kind(self) -> str:
         ...
@@ -2956,6 +3052,21 @@ class ReinitRecord:
     @property
     def t(self) -> float:
         ...
+    # --- members attached by the pulsim Python layer (scripts/stubs_overlay.pyi) ---
+    @property
+    def units(self) -> dict[str, str]:
+        """
+        Units of the members that hold a physical value: ``t`` s, ``dW`` and
+        ``energies`` J (electrical, magnetic and mechanical impulses; in a
+        thermal network the product reads degC*J, which
+        ``res.record_units(rec)`` names). The record does not see its circuit,
+        so ``charges``, ``areas`` and ``lambda_`` (a flux on a cut set, a charge
+        on a capacitor loop) read ``"?"`` here: their unit is their devices'
+        domain (C / V*s electrical, N·m·s / rad on a machine shaft);
+        ``res.record_units(rec)`` names them from the circuit's domains
+        (``projection_gap`` mixes constraint rows: no one unit).
+        """
+        ...
 class CommutationEvent:
     """
     Sub-step commutation timing event (V2.2 + V3).
@@ -2968,6 +3079,13 @@ class CommutationEvent:
         ...
     @property
     def t_estimated(self) -> float:
+        ...
+    # --- members attached by the pulsim Python layer (scripts/stubs_overlay.pyi) ---
+    @property
+    def units(self) -> dict[str, str]:
+        """
+        Units of the members that hold a physical value.
+        """
         ...
 class NewtonCounters:
     """
@@ -2988,8 +3106,33 @@ class NewtonCounters:
         Iterations of each Newton call, in call order (uint16).
         """
     @property
+    def factor_skips(self) -> int:
+        """
+        Newton factorisations skipped because the Jacobian was bit for bit the last factorised one (its factor is reused; results unchanged).
+        """
+    @property
     def lm_attempts(self) -> int:
         ...
+    @property
+    def lm_floor_accepts(self) -> int:
+        """
+        LM solves accepted with the residual under tol_newton_res but the last step not under tol_newton_dx (no improving step, or a stalled run of plain finishing steps) whose retake as a plain Newton solve from the solve's start also failed. simulate() warns when > 0. No known circuit reaches it since the retake was added (0 on the 113 pwl references with LM); kept so such a solve is never accepted silently.
+        """
+    @property
+    def lm_plain_retakes(self) -> int:
+        """
+        Requested-LM (enable_newton_lm) solves that spent their iteration budget damped and that a plain Newton retake from the solve's start finished instead (ll16_ac_dc_flyback: the damped solve left 5.5e5 A at the drain). 0: LM finished every solve it was asked for.
+        """
+    @property
+    def nominal_cap_note(self) -> str:
+        """
+        engine='pwl' with declared nominals: the warning simulate() gave when a nominal exceeded 10x the largest value its kind reached in the run's converged Newton solves (the step test's cap replaced it); empty otherwise.
+        """
+    @property
+    def nominal_island_accepts(self) -> int:
+        """
+        engine='pwl' with declared nominals: Newton step tests passed on a weak island's common mode (nodes held to the rest only below 1e-6 x rho / nu: their common step was at the round-off of the island's summed KCL). 0 when nothing is declared.
+        """
     @property
     def partial_refactors(self) -> int:
         ...
@@ -3130,6 +3273,9 @@ class RunStats:
         ...
     @property
     def n_newton_retries(self) -> int:
+        ...
+    @property
+    def n_newton_start_retries(self) -> int:
         ...
     @property
     def n_reject(self) -> int:
@@ -4393,6 +4539,14 @@ class Circuit:
         """
         As CircuitBuilder.node_id_of().
         """
+    def nominal_of(self, name: str) -> float | None:
+        """
+        The nominal declared for node / device `name` (CircuitBuilder.set_nominal; "v(out)" / "i(L1)" too), or None.
+        """
+    def nominal_tables(self) -> tuple[list[float], list[float]]:
+        """
+        (nominal, row_nominal): one nominal per unknown (state layout, CircuitBuilder.state_var_names()) and one per residual row, both empty when nothing is declared. Read by engine='pwl' (its Newton step test) only.
+        """
     def parameters(self) -> list[Parameter]:
         """
         The named parameters, in declaration order.
@@ -4535,6 +4689,18 @@ class RunOptions:
     def inductor_freeze_di_max(self, arg0: float | None) -> None:
         ...
     @property
+    def interp_tol(self) -> float | None:
+        ...
+    @interp_tol.setter
+    def interp_tol(self, arg0: float | None) -> None:
+        ...
+    @property
+    def edge_limits(self) -> bool | None:
+        ...
+    @edge_limits.setter
+    def edge_limits(self, arg0: bool | None) -> None:
+        ...
+    @property
     def max_dt_halvings(self) -> int | None:
         ...
     @max_dt_halvings.setter
@@ -4617,6 +4783,16 @@ class RunOptions:
         ...
     @voltage_sanity_factor.setter
     def voltage_sanity_factor(self, arg0: float | None) -> None:
+        ...
+class _TablePass:
+    """
+    Chunked _record_pass (internal).
+    """
+    def __init__(self, probes: collections.abc.Sequence[str], keep: str, every_n: int, windows: collections.abc.Sequence[tuple[float, float]], period: float, offset: float, reading_names: collections.abc.Sequence[str], n_rows: int, t_last: float) -> None:
+        ...
+    def feed(self, t: typing.Annotated[numpy.typing.ArrayLike, numpy.float64], readings: typing.Annotated[numpy.typing.ArrayLike, numpy.float64], event_rows: typing.Annotated[numpy.typing.ArrayLike, numpy.int64], right: typing.Annotated[numpy.typing.ArrayLike, numpy.float64]) -> None:
+        ...
+    def finish(self) -> dict[typing.Any, typing.Any]:
         ...
 class _XdevTrace:
     @staticmethod
@@ -4911,6 +5087,10 @@ def block_laws_source() -> str:
     """
     The C99 law table (block_laws.h) the kernel graph calls; pulsim.export_c copies it into the C it generates.
     """
+def branch_units(builder: CircuitBuilder) -> list[tuple[str, str]]:
+    """
+    (across, through) unit of every branch, by branch id; "?" where the circuit does not establish it.
+    """
 def compose_chain_observers(parts: collections.abc.Sequence[tuple[CxxBlockChain, float]]) -> CxxChainTick:
     """
     One CxxChainTick that runs each (chain, dt)'s step observer in order; run_transient calls it in C++.
@@ -5019,13 +5199,13 @@ def make_pwm_switch_fn(frequency: float, duty: float, switch_idx: int, num_switc
     """
     Build a SwitchSchedule that toggles `switch_idx` ON during the first `duty · T` fraction of each period (T = 1 / frequency) and OFF for the rest; `phase` is a time offset in seconds. All other switch bits stay OFF. Edges on a dt grid point take effect at that point, so an on-time of a whole number of steps is exactly that many steps in every period. Usable as `switch_fn=` in simulate / run_transient.
     """
-def make_spwm_pair_fn(carrier_frequency: float, modulation_frequency: float, modulation_index: float, hs_switch_idx: int, ls_switch_idx: int, num_switches: int, dead_time: float, carrier_phase: float = 0.0, modulation_phase: float = 0.0) -> SwitchSchedule:
+def make_spwm_pair_fn(carrier_frequency: float, modulation_frequency: float, modulation_index: float, hs_switch_idx: int, ls_switch_idx: int, num_switches: int, dead_time: float, carrier_phase: float = 0.0, modulation_phase: float = 0.0, *, carrier: str = 'sawtooth') -> SwitchSchedule:
     """
-    Build a SwitchSchedule driving a HS/LS half-bridge with naturally-sampled SPWM: instantaneous duty = 0.5 + 0.5·M·sin(2π·f_mod·t + φ_mod). Symmetric `dead_time` is inserted at each commutation; shoot-through is impossible by construction.
+    Build a SwitchSchedule driving a HS/LS half-bridge with naturally-sampled SPWM: instantaneous duty = 0.5 + 0.5·M·sin(2π·f_mod·t + φ_mod). carrier='sawtooth' (default): trailing-edge modulation, the outgoing switch turns off `dead_time` early (HS on for u < duty - d, LS on for duty <= u < 1 - d). carrier='triangle': centre-aligned, HS nominally on for |u - 1/2| < duty/2, `dead_time` carved half each side of both edges. Shoot-through is impossible by construction.
     """
-def make_three_phase_spwm_fn(carrier_frequency: float, modulation_frequency: float, modulation_index: float, legs: ThreePhaseLegIndices, num_switches: int, dead_time: float, modulation_phase: float = 0.0, carrier_phase: float = 0.0) -> SwitchSchedule:
+def make_three_phase_spwm_fn(carrier_frequency: float, modulation_frequency: float, modulation_index: float, legs: ThreePhaseLegIndices, num_switches: int, dead_time: float, modulation_phase: float = 0.0, carrier_phase: float = 0.0, *, carrier: str = 'sawtooth') -> SwitchSchedule:
     """
-    Build a SwitchSchedule driving a 3-phase 2-level VSI with SPWM: common carrier, sine modulation references at 0°/-120°/-240° on legs A/B/C, symmetric dead-time. Shoot-through prevented on every leg by construction.
+    Build a SwitchSchedule driving a 3-phase 2-level VSI with SPWM: common carrier, sine modulation references at 0°/-120°/-240° on legs A/B/C, dead time on every commutation. carrier as in make_spwm_pair_fn: 'sawtooth' (default, trailing-edge; its low/high freewheel-diode split is about 1.08 on an R-L load) or 'triangle' (centre-aligned, split about 1.00). Shoot-through prevented on every leg by construction.
     """
 def probe_compile(builder: CircuitBuilder, names: collections.abc.Sequence[str]) -> ProbeSet:
     """
@@ -5034,6 +5214,10 @@ def probe_compile(builder: CircuitBuilder, names: collections.abc.Sequence[str])
 def probe_current(builder: CircuitBuilder, device: str) -> ProbeSet:
     """
     The probe i(device) with the device name taken whole (no grammar): what res.i(device) reads.
+    """
+def probe_unit(builder: CircuitBuilder, probe: str) -> str:
+    """
+    Unit of a probe on this circuit (v(n), v(a,b), i(dev), p(dev), sw.on, or a node / device name). ValueError: a difference across domains or an expression of several readings; LookupError((probe, part, token, valid, message)): an unknown name.
     """
 def radau_iia3_solve(f: collections.abc.Callable, t0: float, t_end: float, x0: typing.Annotated[numpy.typing.ArrayLike, numpy.float64, "[m, 1]"], rtol: float = 1e-05, atol: float = 1e-08, dt_min: float = 1e-12, dt_max: float = 0.0, safety: float = 0.9, growth_max: float = 5.0, shrink_min: float = 0.2, newton_max_iter: int = 8, newton_tol: float = 1e-08, dt_init: float = -1.0) -> dict[typing.Any, typing.Any]:
     """
@@ -5073,7 +5257,7 @@ def run_ped_native(system: typing.Any, switch_fn: typing.Any, x0: typing.Annotat
     """
     Native PEDSimulator (DOPRI5 + adaptive PI + event scan) running the C++ scheduler inner loop. `system` and `switch_fn` are still invoked via Python callbacks per step (GIL overhead), but the scheduler control flow runs natively. Returns a dict with times, states, n_accept, n_reject, n_events, cpu_time_seconds, event_log.
     """
-def run_ped_native_builder(adapter: _NativeCircuitBuilderAdapter, switch_fn: typing.Any, x0: typing.Annotated[numpy.typing.ArrayLike, numpy.float64, "[m, 1]"], t_end: float, rtol: float = 1e-06, atol: float = 1e-09, dt_init: float = 1e-09, dt_max: float = 1e-05, store_every: int = 1, enable_event_projection: bool = True, event_log: bool = True, mode_shadow_h_e: float = 0.0, mode_lcp_h_e: float = 0.0, mode_lcp_gauge_settle: bool = False, mode_guard_h_e: float = 0.0, mode_guard_refuse: bool = False, settle_round_cap: int = 64, diode_law_rel: float = 0.001, tick_periods: collections.abc.Sequence[float] = [], tick_offsets: collections.abc.Sequence[float] = [], tick_fns: collections.abc.Sequence[typing.Any] = [], tick_monitors: collections.abc.Sequence[bool] = [], output_rtol: float = 0.0, output_cap: int = 4096, resume: SolverSnapshot | None = None, tick_origins: collections.abc.Sequence[float] = [], tick_next_k: collections.abc.Sequence[int] = [], loop_feed: typing.Any = None, t_offset: float = 0.0, output_budget: int = 2000000, fixed_step: bool = False, trust_no_edge: bool = False, dt_out: float = 0.0) -> dict[typing.Any, typing.Any]:
+def run_ped_native_builder(adapter: _NativeCircuitBuilderAdapter, switch_fn: typing.Any, x0: typing.Annotated[numpy.typing.ArrayLike, numpy.float64, "[m, 1]"], t_end: float, rtol: float = 1e-06, atol: float = 1e-09, dt_init: float = 1e-09, dt_max: float = 1e-05, store_every: int = 1, enable_event_projection: bool = True, event_log: bool = True, mode_shadow_h_e: float = 0.0, mode_lcp_h_e: float = 0.0, mode_lcp_gauge_settle: bool = False, mode_guard_h_e: float = 0.0, mode_guard_refuse: bool = False, settle_round_cap: int = 64, diode_law_rel: float = 0.001, chatter_floor: float | None = None, tick_periods: collections.abc.Sequence[float] = [], tick_offsets: collections.abc.Sequence[float] = [], tick_fns: collections.abc.Sequence[typing.Any] = [], tick_monitors: collections.abc.Sequence[bool] = [], output_rtol: float = 0.0, output_cap: int = 4096, resume: SolverSnapshot | None = None, tick_origins: collections.abc.Sequence[float] = [], tick_next_k: collections.abc.Sequence[int] = [], loop_feed: typing.Any = None, t_offset: float = 0.0, output_budget: int = 2000000, fixed_step: bool = False, trust_no_edge: bool = False, dt_out: float = 0.0) -> dict[typing.Any, typing.Any]:
     """
     Bridge.11 — native PEDSimulator (DOPRI5) over a NativeCircuitBuilderAdapter. RHS / b_vector / A_matrix all execute in C++ without GIL roundtrips; the only Python callback is `switch_fn` at gate edges (rare). v2.0 Phase 3: PWL diodes are commutated by auto-derived event predicates on the reconstructed branch voltage, and every event projects the state onto the new mode's slow manifold (consistent reinitialization; pass enable_event_projection=False for the raw pre-projection behaviour).
     """
@@ -5085,7 +5269,7 @@ def run_transient_bdf1(builder: CircuitBuilder, opts: SimulationOptions, switch_
     """
     BDF1 (implicit Euler) transient simulation. Use when the trapezoidal path rings on stiff problems — BDF1 is L-stable (adds artificial damping that kills numerical oscillation). Slower than trap because it assembles + factors per step; intended for ROBUSTNESS over speed.
     """
-def run_transient_trbdf2(cache: PwlStateSpaceCache, graph: Graph, pool: DevicePool, t_start: float, t_end: float, rtol: float, atol: float, h_init: float, h_max: float, switch_fn: typing.Any, b_extra_fn: typing.Any = None, initial_state: typing.Any = None, max_event_iterations: int | None = None, should_continue: collections.abc.Callable[[], bool] | None = None, observer_period: float = 0.0, step_observer: typing.Any = None, enable_nonlinear_refresh: bool | None = None, max_newton_iterations: int | None = None, tol_newton_dx: float = -1.0, tol_newton_res: float = -1.0, enable_newton_line_search: bool = False, enable_newton_lm: bool = False, resume_from: typing.Any = None, observer_periods: collections.abc.Sequence[float] = [], observers: collections.abc.Sequence[typing.Any] = [], newton_roundoff_budget: int | None = None, on_impulse_error: bool = False, observer_offsets: collections.abc.Sequence[float] = [], observer_origin: float = ..., observer_monitors: collections.abc.Sequence[bool] = [], observer_origins: collections.abc.Sequence[float] = [], observer_next_k: collections.abc.Sequence[int] = [], device_path: DevicePath = DevicePath.Legacy, mode_selection: int = 0, integrator: int = 0, roundoff_floor: int = 0, trace_forced: bool = False, refine_probe_solves: bool = False, cont_chain: CxxBlockChain | None = None) -> tuple[SimulationResult, dict[typing.Any, typing.Any]]:
+def run_transient_trbdf2(cache: PwlStateSpaceCache, graph: Graph, pool: DevicePool, t_start: float, t_end: float, rtol: float, atol: float, h_init: float, h_max: float, switch_fn: typing.Any, b_extra_fn: typing.Any = None, initial_state: typing.Any = None, max_event_iterations: int | None = None, should_continue: collections.abc.Callable[[], bool] | None = None, observer_period: float = 0.0, step_observer: typing.Any = None, enable_nonlinear_refresh: bool | None = None, max_newton_iterations: int | None = None, tol_newton_dx: float = -1.0, tol_newton_res: float = -1.0, enable_newton_line_search: bool = False, enable_newton_lm: bool = False, resume_from: typing.Any = None, observer_periods: collections.abc.Sequence[float] = [], observers: collections.abc.Sequence[typing.Any] = [], newton_roundoff_budget: int | None = None, on_impulse_error: bool = False, observer_offsets: collections.abc.Sequence[float] = [], observer_origin: float = ..., observer_monitors: collections.abc.Sequence[bool] = [], observer_origins: collections.abc.Sequence[float] = [], observer_next_k: collections.abc.Sequence[int] = [], device_path: DevicePath = DevicePath.Legacy, mode_selection: int = 0, integrator: int = 0, roundoff_floor: int = 0, trace_forced: bool = False, refine_probe_solves: bool = False, interp_tol: float = 0.001, cont_chain: CxxBlockChain | None = None, edge_limits: bool = False) -> tuple[SimulationResult, dict[typing.Any, typing.Any]]:
     """
     Variable-step TR-BDF2 transient (engine='auto'): L-stable, 2nd order, LTE-controlled step, gate edges landed by bisection, diode crossings localized by Illinois. Returns (SimulationResult, stats dict). `observers[j]` ticks at t_start + observer_offsets[j] + k*observer_periods[j] (ceil((span - offset_j)/T_j) times, index order when coincident; offsets default to 0); observer_origin (NaN = t_start) moves the grid's origin, so a resumed run ticks where the uninterrupted one would; stats['control_tick_counts'] counts each.
     """
@@ -5100,6 +5284,10 @@ def shockley_saturation_current_at(I_S_ref: float, T_kelvin: float, T_ref_kelvin
 def shockley_voltage_for_current(i: float, I_S: float = 1e-12, n: float = 1.0, V_T: float = 0.025852) -> float:
     """
     Closed-form inverse of the Shockley law: the forward voltage that carries `i` amps. Useful for sizing and for checking a simulation against the model.
+    """
+def state_units(builder: CircuitBuilder) -> list[str]:
+    """
+    One unit per state column: node across units, then the through unit of each source, inductor and branch-form switch current.
     """
 def static_device_readings(graph: Graph, pool: DevicePool, states: typing.Annotated[numpy.typing.ArrayLike, numpy.float64], branch_id: int) -> typing.Any:
     """

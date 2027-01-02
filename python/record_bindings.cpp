@@ -150,6 +150,59 @@ void init_module(py::module_& m) {
           "Kernel recorder pass over stored arrays (add-probes-and-recorders); "
           "use pulsim.simulate(..., recorders=[...]).");
 
+    // The same pass fed in consecutive chunks (a product reading's expanded rows, built a
+    // chunk at a time): one Recorder, the calls feed_table makes in the same order, so the
+    // fields are those of one _record_pass over the concatenated arrays, bit for bit.
+    struct TablePass {
+        rec::Recorder r;
+        Size m;
+    };
+    py::class_<TablePass>(m, "_TablePass", "Chunked _record_pass (internal).")
+        .def(py::init([](const std::vector<std::string>& probe_texts, const std::string& keep,
+                         Size every_n, const std::vector<std::pair<Real, Real>>& windows,
+                         Real period, Real offset, const std::vector<std::string>& names,
+                         Size n_rows, Real t_last) {
+                 auto p = std::unique_ptr<TablePass>(new TablePass{
+                     make_recorder(probe_texts, keep, every_n, windows, period, offset, {}),
+                     names.size()});
+                 p->r.bind(names);
+                 p->r.reserve(n_rows, t_last);
+                 return p;
+             }),
+             py::arg("probes"), py::arg("keep"), py::arg("every_n"), py::arg("windows"),
+             py::arg("period"), py::arg("offset"), py::arg("reading_names"), py::arg("n_rows"),
+             py::arg("t_last"))
+        .def("feed",
+             [](TablePass& p, const F64& t, const F64& readings,
+                const py::array_t<std::int64_t, py::array::c_style | py::array::forcecast>& ev,
+                const F64& right) {
+                 const Size n = static_cast<Size>(t.size()), m_r = p.m;
+                 const Size ne = static_cast<Size>(ev.size());
+                 if (static_cast<Size>(readings.size()) != n * m_r ||
+                     static_cast<Size>(right.size()) != ne * m_r) {
+                     throw std::invalid_argument("_TablePass.feed: row counts differ");
+                 }
+                 const Real* tt = t.data();
+                 const Real* rd = readings.data();
+                 const Real* rr = right.data();
+                 const std::int64_t* e = ev.data();
+                 py::gil_scoped_release nogil;
+                 Size j = 0;
+                 for (Size k = 0; k < n; ++k) {
+                     p.r.sample(tt[k], std::span<const Real>(rd + k * m_r, m_r));
+                     if (j < ne && e[j] == static_cast<std::int64_t>(k)) {
+                         p.r.event(std::span<const Real>(rr + j * m_r, m_r));
+                         ++j;
+                     }
+                 }
+                 if (j != ne) throw std::invalid_argument("_TablePass.feed: event rows must increase");
+             },
+             py::arg("t"), py::arg("readings"), py::arg("event_rows"), py::arg("right"))
+        .def("finish", [](TablePass& p) {
+            p.r.flush();
+            return recording_dict(p.r);
+        });
+
     // (a cols, a coef, a div, product, b cols, b coef, b div, device branch
     // or -1, device power, constant source current, switch bit of a mask
     // reading or -1)

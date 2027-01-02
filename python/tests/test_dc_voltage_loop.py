@@ -3,8 +3,8 @@
 ``compute_dc_op`` returned 2.4e13 A for a 48 V source across two series
 inductors (the inductors' 1e-12 ohm DC regularisation), and
 ``ll16_flyback_closed_loop`` started its transient from that state on
-every engine (openspec/changes/add-newton-roundoff-acceptance/probes/
-ll16_dc_op.py). The loop is found structurally and refused by name.
+every engine (openspec/changes/archive/2026-12-11-add-newton-roundoff-acceptance/
+probes/ll16_dc_op.py). The loop is found structurally and refused by name.
 """
 
 import numpy as np

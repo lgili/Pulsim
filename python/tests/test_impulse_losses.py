@@ -113,8 +113,18 @@ def test_capacitor_loop_jump_and_conduction_partition_the_pulse_step_at_any_dt(h
     # b9e46778 ledger (half the pulse step's pre-jump power on top of the impulse)
     # was 3.2e-16 J off at h = 1e-8 and 3.2e-13 J at 1e-5
     assert s["S"]["E_impulse_total"] + s["S"]["E_total"] == pytest.approx(dW, rel=1e-13, abs=0)
-    # the regular part: g_off x (10 V - 2 V)^2 over the ten steps (h, 11h] before the edge is seen
-    assert s["S"]["E_total"] == pytest.approx(10 * 1e-9 * 64 * h, rel=1e-6)
+    # the regular part: the g_off leak from the window start h to the gate edge,
+    # which the engine locates at t_c = 10.5 h (rec.t), not at the step end 11 h.
+    # Closed form for the open switch (tau = C1 C2 / (C1 + C2) / g_off = 750 s):
+    # E = g (V1 - V2)^2 tau/2 (e^{-2h/tau} - e^{-2 t_c/tau}); measured within 3.1e-15
+    # of it at h = 1e-8 .. 1e-5 (trapezoid error (h/tau)^2/12 < 1e-15); the band
+    # is the cross-platform floor. Control: the ten-step leak (h, 11h] the test
+    # used to expect is 5.26 % above it
+    g, tau = 1e-9, C1 * C2 / (C1 + C2) / 1e-9
+    E = -g * 64 * tau / 2 * np.exp(-2 * h / tau) * np.expm1(-2 * (rec.t - h) / tau)
+    assert rec.t == pytest.approx(10.5 * h, rel=1e-12, abs=0)
+    assert s["S"]["E_total"] == pytest.approx(E, rel=1e-6, abs=0)
+    assert s["S"]["E_total"] != pytest.approx(10 * g * 64 * h, rel=1e-6, abs=0)
 
 
 @pytest.mark.parametrize("split", [False, True])

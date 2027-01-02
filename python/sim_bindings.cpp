@@ -16,8 +16,11 @@
 #include "pulsim/record/loop_feed.hpp"
 #include "pulsim/sim/simulation.hpp"
 #include "pulsim/xdev/output_trace.hpp"
+#include "nominal_warning.hpp"
 #include "switch_fn_adapter.hpp"
 
+#include <cmath>
+#include <format>
 #include <limits>
 #include <optional>
 #include <string_view>
@@ -100,7 +103,17 @@ py::dict trbdf2_dict(const solver::TrBdf2Options& o) {
     d["on_impulse_error"] = o.on_impulse_error;
     d["mode_selection"] = o.mode_selection;
     d["integrator"] = o.integrator;
+    d["interp_tol"] = o.interp_tol;
+    d["edge_limits"] = o.edge_limits;
     return d;
+}
+
+// add-variable-nominal-and-units 5.2 / 3.1: a declared nominal the run's cap overrode (the
+// pwl step test's, the variable-step tolerance floor's; SimulationResult::newton
+// .nominal_cap_note) is said once, as a pulsim.NominalWarning, with the GIL held.
+solver::SimulationResult warn_nominal_cap(solver::SimulationResult r) {
+    if (!r.newton.nominal_cap_note.empty()) pulsim_py::warn_nominal(r.newton.nominal_cap_note);
+    return r;
 }
 
 }  // namespace
@@ -196,6 +209,8 @@ void init_module(py::module_& m) {
                        &RunOptions::enable_newton_line_search)
         .def_readwrite("enable_newton_lm", &RunOptions::enable_newton_lm)
         .def_readwrite("newton_roundoff_budget", &RunOptions::newton_roundoff_budget)
+        .def_readwrite("interp_tol", &RunOptions::interp_tol)
+        .def_readwrite("edge_limits", &RunOptions::edge_limits)
         .def_readwrite("max_event_iterations", &RunOptions::max_event_iterations)
         .def_readwrite("strict_event_iterations",
                        &RunOptions::strict_event_iterations)
@@ -359,8 +374,10 @@ void init_module(py::module_& m) {
             else if (key == "inductor_freeze_di_max") o.inductor_freeze_di_max = real(key, v);
             else if (key == "inductor_abs_clamp") o.inductor_abs_clamp = real(key, v);
             else if (key == "split_snap") o.split_snap = real(key, v);
+            else if (key == "interp_tol") o.interp_tol = real(key, v);
             else if (key == "voltage_sanity_factor") o.voltage_sanity_factor = real(key, v);
             else if (key == "enable_nonlinear_refresh") o.enable_nonlinear_refresh = flag(key, v);
+            else if (key == "edge_limits") o.edge_limits = flag(key, v);
             else if (key == "enable_newton_line_search") o.enable_newton_line_search = flag(key, v);
             else if (key == "enable_newton_lm") o.enable_newton_lm = flag(key, v);
             else if (key == "enable_substep_state_correction") o.enable_substep_state_correction = flag(key, v);
@@ -417,22 +434,52 @@ void init_module(py::module_& m) {
           },
           py::arg("t_end"), py::arg("dt"), py::arg("engine"),
           py::arg("t_start"));
-    m.def("_run_options_kw", from_kwargs, py::arg("t_end"), py::arg("dt"),
-          py::arg("engine"), py::arg("t_start"));
+    m.def("_run_options_kw",
+          [from_kwargs](Real t_end, std::optional<Real> dt, const std::string& engine,
+                        Real t_start, const py::kwargs& kw) {
+              RunOptions o = from_kwargs(t_end, dt, engine, t_start, kw);
+              // pwl stops at the last grid point (expected_step_count's floor, same 1e-9 pad):
+              // say so once, here, at no cost to simulate()'s Python overhead. A t_end past it
+              // by at most 1e-6*dt is on the grid: the engine's own band for an instant at a
+              // grid point (split_snap*dt, default 1e-6*dt; an event that close is taken at the
+              // point), and res.avg's window takes the last sample within it. A t_end summed
+              // from dt is off by 2.5e-9*dt at N = 12345 steps (1e-9 warned) and 1.5e-7*dt at 1e5;
+              // past ~1e6 terms a sum drifts by 1e-5..1e-3*dt and is told.
+              // shortcut: reads the grid from t_start; a resume anchored elsewhere is not checked
+              if (engine == "pwl" && dt && *dt > Real{0} && t_end > t_start) {
+                  const Real d = *dt;
+                  // (from t = 0 only: a resume / a later t_start shorter than one step keeps
+                  // returning its start row, the idiom that reads a snapshot's state)
+                  if (t_start == Real{0} &&
+                      d > (t_end - t_start) * (Real{1} + Real{1e-9})) {   // a 1-row result before
+                      throw sim::OptionsError("dt", std::format(
+                          "simulate(engine='pwl'): dt = {:.9g} s is longer than the run "
+                          "(t_end - t_start = {:.9g} s): no step fits. Give a dt of at most "
+                          "the run's length (dt is the fixed step).", d, t_end - t_start));
+                  }
+                  const Real t_last = t_start + std::floor((t_end - t_start) / d + Real{1e-9}) * d;
+                  if (t_end - t_last > Real{1e-6} * d) {
+                      const std::string msg = std::format(
+                          "simulate(engine='pwl'): t_end - t_start = {:.9g} s is not a multiple of "
+                          "dt = {:.9g} s; the run stops at the last grid point t = {:.12g} s "
+                          "({:.3g} s before t_end). res.avg / res.rms / res.integral and "
+                          "device_loss_summary read the span simulated; a window that reaches "
+                          "past t = {:.12g} s is read to it (warned) or, a step past, refused. Put "
+                          "t_end on the dt grid to silence this.",
+                          t_end - t_start, d, t_last, t_end - t_last, t_last);
+                      if (PyErr_WarnEx(PyExc_UserWarning, msg.c_str(), 1) != 0) {
+                          throw py::error_already_set();
+                      }
+                  }
+              }
+              return o;
+          },
+          py::arg("t_end"), py::arg("dt"), py::arg("engine"), py::arg("t_start"));
 
     m.def("_to_simulation_options", &sim::to_simulation_options,
           py::arg("options"),
           "The fixed-step driver's SimulationOptions resolved from a "
           "RunOptions (sim::to_simulation_options).");
-    // A module function (not a method) so profilers see the kernel run as
-    // one C call, as they see run_transient.
-    m.def("_run_simulation",
-          [](sim::Simulation& s) {
-              py::gil_scoped_release rel;
-              return s.run();
-          },
-          py::arg("simulation"),
-          "Simulation.run() without the result handles: simulate()'s call.");
     m.def("_to_trbdf2_options",
           [](const RunOptions& o) { return trbdf2_dict(sim::to_trbdf2_options(o)); },
           py::arg("options"),
@@ -519,8 +566,7 @@ void init_module(py::module_& m) {
                 // native edges only (as run_transient_trbdf2 does).
                 if (!edge && s.plan().engine == sim::Engine::FixedTrap
                     && py::hasattr(fn, "next_edge_after")) {
-                    edge = fn.attr("next_edge_after")
-                               .cast<std::function<Real(Real)>>();
+                    edge = pulsim_bindings_common::py_next_edge(fn);
                 }
                 s.set_switch_fn(std::move(a.fn), std::move(edge));
             },
@@ -660,11 +706,11 @@ void init_module(py::module_& m) {
              py::arg("x"))
         .def("run",
             [](sim::Simulation& s) {
-                py::gil_scoped_release rel;
-                return s.run();
+                return warn_nominal_cap([&] { py::gil_scoped_release rel; return s.run(); }());
             })
         .def("run_until",
             [](sim::Simulation& s, Real t) {
+                // no nominal-cap warning: a segment's peaks are not the run's (the note stays)
                 py::gil_scoped_release rel;
                 return s.run_until(t);
             },
@@ -707,6 +753,15 @@ void init_module(py::module_& m) {
         .def_property_readonly("trbdf2_stats", [](const sim::Simulation& s) {
                 return pulsim_bindings_common::trbdf2_stats_dict(s.trbdf2_stats());
             });
+    // Bound after Simulation so its signature names the class.
+    // A module function (not a method) so profilers see the kernel run as
+    // one C call, as they see run_transient.
+    m.def("_run_simulation",
+          [](sim::Simulation& s) {
+              return warn_nominal_cap([&] { py::gil_scoped_release rel; return s.run(); }());
+          },
+          py::arg("simulation"),
+          "Simulation.run() without the result handles: simulate()'s call.");
 }
 
 }  // namespace pulsim_sim_bindings

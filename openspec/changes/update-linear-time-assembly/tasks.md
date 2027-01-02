@@ -54,6 +54,7 @@ with the new time split; it is not waived.
 - [x] 8.1 Standalone solve microbenchmark at n = 152 / 1502 / 15,002 (divide vs stored reciprocal); stop here unless the reciprocal gives ≥ 1.15× at n = 1502 — measured 1.19–1.29× at n = 1502 (DECISIONS.md 14); 8.2–8.4 not landed: TR-BDF2 cases exceed the 1e-9 gate
 - [ ] 8.2 Store `1/U[k,k]` at `factorize` and `partial_refactor`; multiply in back substitution
 - [ ] 8.3 Gate: states within 1e-9 relative on every golden; LU residual tests at their existing tolerances; regenerate the goldens (decided 2026-11-29, DECISIONS 15: they may be regenerated for the reciprocal-pivot rounding change in the release re-baseline)
+  - decided 2026-12-10 by the maintainer under the owner's delegation of 2026-12-10: the gate compares the two runs at common instants, not at each run's own (shifted) step times; implementing that comparison belongs with tier 3. Left open
 - [ ] 8.4 Measure 1.4. Accept when ns/step at n = 1502 is ≤ 0.85 × the tier 1 figure
 
 ## 9. Docs

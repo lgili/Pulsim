@@ -1174,19 +1174,21 @@ def simulate_mmc_arm_multilevel(
 #    switches off) for ``t_dead`` seconds. During that window the
 #    arm current is routed through one of the SM's body diodes:
 #
-#       * i_b > 0 ⇒ S2's body diode conducts ⇒ SM is *bypassed*
+#       * i_b > 0 (into the + terminal) ⇒ S1's body diode conducts ⇒
+#         SM is *inserted* (effective v_SM = v_C_SM, the capacitor charges).
+#       * i_b < 0 ⇒ S2's body diode conducts ⇒ SM is *bypassed*
 #         (effective v_SM = 0).
-#       * i_b < 0 ⇒ S1's body diode conducts ⇒ SM is *inserted*
-#         (effective v_SM = v_C_SM).
+#       * full-bridge: the diode bridge always charges, v_SM = +sign(i_b)·v_C_SM.
 #
-#    The L0 dynamics then take the form
+#    The L0 dynamics then take the form (half-bridge)
 #
-#       m_b_eff(t) = (s_w(t) + s_u(t) · 1[i_b(t) < 0]) / N
+#       m_b_eff(t) = (s_w(t) + s_d(t) · 1[i_b(t) > 0]) / N
 #       v_b(t)     = m_b_eff(t) · v_C(t)
 #       dv_C/dt    = m_b_eff(t) · i_b(t) / C_arm                 (3.99 simplified)
 #
 #    where ``s_w`` is the count of fully-inserted SMs (S1 closed) and
-#    ``s_u`` is the count of free-wheeling SMs (both switches open).
+#    ``s_d`` the count of SMs in dead time (``s_u``, both switches open,
+#    also counts settled full-bridge bypass SMs, which take no diode term).
 #
 # 2. **Minimum pulse width** ``t_min`` (the IGBT spec). Optional —
 #    suppresses any per-SM toggle that would occur within ``t_min``
@@ -1473,11 +1475,12 @@ def simulate_mmc_arm_equivalent(
             s_u = int(
                 ((state.bit_s1 == 0) & (state.bit_s2 == 0)).sum()
             )
+            # dead-time SMs only (a settled FB bypass is (0,0) too); same routing as the kernel
+            s_d = int((state.in_dead_time_until > 0).sum())
             if is_fb:
-                dt_contrib = -s_u if i_k > 0 else (+s_u if i_k < 0 else 0)
-                s_eff = s_w - s_n + dt_contrib
+                s_eff = s_w - s_n + int(np.sign(i_k)) * s_d
             else:
-                s_eff = s_w + (s_u if i_k < 0 else 0)
+                s_eff = s_w + (s_d if i_k > 0 else 0)
             v_b_arr[k] = (s_eff / n) * state.v_C
             s_w_arr[k] = s_w
             s_u_arr[k] = s_u

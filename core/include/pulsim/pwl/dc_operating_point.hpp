@@ -249,7 +249,13 @@ struct DCOperatingPoint {
             }
         }
 
-        flipped = has_diodes && diodes->update_from_state(out.x);
+        // A diode exactly at its tie (OFF at v = V_on, or ON at i = 0)
+        // satisfies its own state's condition with equality and is kept:
+        // the plain rule turns OFF ON at v >= V_on but keeps ON only at
+        // i > 0, so a bridge at 0 V flipped all-off <-> all-on forever
+        // (update-3.0-follow-ups 13.14). A zero noise floor is that rule.
+        flipped = has_diodes && diodes->update_from_state(
+            out.x, std::vector<Real>(diodes->num_diodes(), Real{0}));
         ++iters;
         return flipped ? events::Round::Flipped : events::Round::Settled;
     });

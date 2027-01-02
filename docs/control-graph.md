@@ -105,6 +105,20 @@ Without a `Rate` anywhere, a chain runs on every solver step with the
 `dt` given to `make_step_observer(builder, dt=...)` (fixed-step `pwl`
 only).
 
+**Which state an unrated chain reads.** The call for step $n$ (from
+$t_{n-1}$ to $t_n$) runs the blocks at time $t_n$ (the `time` input, a
+`PwmGenerator`'s carrier) with the state $x_{n-1}$, drives step $n$ with
+its outputs, and records at $t_n$: a recorded value at $t_k$ was computed
+from the state at $t_{k-1}$ (a `Gain(1)` copy of a node voltage reads
+$v(t_{k-1})$ to 1e-16), and the run records one row more than it has
+steps (its first two calls both read $x_0$, at $t_0$ and $t_1$). A rated
+group, `Rate(dt)` included, runs at $t_k$ with $x(t_k)$ and records there.
+Reading an unrated recording against `res.times`, shift it by one step,
+or give the chain `rate=p.Rate(dt)`. Making the unrated chain read
+$x(t_k)$ moves the shipped closed-loop examples' printed results by up to
+1.5 % (an induction-machine torque rise time, 3.30 to 3.35 ms), so it is
+kept as it is (`update-3.0-follow-ups` 13.30).
+
 With `p.Rate(period, offset=0.0, compute_delay=0.0)`, each discrete block
 belongs to a rate group that fires at exact integer-counted instants:
 
@@ -204,7 +218,7 @@ at the next grid step).
 
 | Engine | Tick & continuous delivery | Notes and limits |
 |---|---|---|
-| `pwl` | Ordinary `Rate` chains run in **state time** (tick at `t_k` reads `x(t_k)` on the step grid; off-grid ticks fire at the next grid step). `bind_pi_to_switch` and `add_c_block` default to **label time** unless `control_tick="state"` is passed. `Continuous` groups solve implicitly per step/stage. | With `control_tick="state"`, every discrete rate group ticks from the kernel event queue. With `discontinuity_restart=True`, driven sources and continuous coupling are second order. Refuses continuous `Comparator` gates by name. |
+| `pwl` | Ordinary `Rate` chains run in **state time** (tick at `t_k` reads `x(t_k)` on the step grid; off-grid ticks fire at the next grid step). `bind_pi_to_switch` and `add_c_block` run in state time too (`control_tick="state"`, the default); `control_tick="label"` (deprecated) gives 2.x's label time. `Continuous` groups solve implicitly per step/stage. | With `control_tick="state"`, every discrete rate group ticks from the kernel event queue. With `discontinuity_restart=True`, driven sources and continuous coupling are second order. Refuses continuous `Comparator` gates by name. |
 | `trbdf2` | Unified event queue lands a step at every `t_start + offset + k*period`. `Continuous` groups integrate implicitly via exact AD Schur Jacobian, with continuous `Comparator` and PWA breakpoint events located to queue tolerances. | Supports `offset`, `compute_delay=0` or `"one_sample"`, `drive_source`, `gate`, `bind_pi_to_switch`, `add_c_block` (`engine="trbdf2"`), and all continuous blocks (linear, PWA, or nonlinear). Refuses fixed-time `compute_delay`. |
 | `dsed` / `exact` | Unified event queue lands ticks like gate edges; at a shared instant ticks run before gate edges so the gate sees updated duty immediately. Linear and PWA `Continuous` groups augment the per-mask LTI state vector `[x_circuit; x_c]` in the exact matrix exponential, locating `Comparator` and PWA breakpoints as `ControlThreshold` state events. | Supports `bind_pi_to_switch`, `controller_period` observers, `drive_source`, and linear/PWA continuous graphs (including continuous `Comparator` gates). Refuses non-PWA nonlinear continuous blocks (`feature="continuous_control"`), `add_c_block` (`feature="c_blocks"`), and `b_extra_fn` (`feature="source"`). |
 
@@ -375,8 +389,19 @@ $k \ge 1$ samples $x(kT - \Delta t)$ and holds from $kT - \Delta t$ (one
 solver step early, matching pre-2.1 closed-loop numbers). On `trbdf2`
 and `dsed`, both modes tick on the exact instants $kT$.
 
-**`simulate(..., control_tick="state")`** (default `"label"`) switches
-those label-time graphs to **state time** for that run:
+Such a graph's observer called from a function of your own (for example
+`step_observer=lambda t, x: loop.step_observer(t, x)`) is not seen by
+`simulate()`, but it still takes that run's `control_tick`: state time
+under the default, label time up to `t_end` under `"label"` (the same
+ticks and bit-identical duty as passing `loop.step_observer` itself, in
+both modes). Before 3.2 it ran in label time under both and also served a
+tick at `t_end`: 201 ticks against 200 over 2 ms at 100 kHz. A graph your
+own code ticks outside any run (calling `loop.step_observer(t, x)` in a
+loop) keeps label time, the last call included, as in 3.1.0.
+
+**`simulate(..., control_tick="state")`** (the default; `"label"` is
+deprecated) switches those label-time graphs to **state time** for that
+run:
 
 - every rate group becomes a kernel event-queue tick source on `pwl`,
   sampling $x(kT)$ and holding from $kT$;

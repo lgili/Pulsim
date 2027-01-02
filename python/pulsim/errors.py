@@ -19,6 +19,8 @@ class                      bases
 ``Cancelled``              ``PulsimError``, ``RuntimeError``
 ``NameNotFoundError``      ``PulsimError``, ``KeyError``
 ``InternalError``          ``PulsimError``, ``RuntimeError`` (a pulsim bug)
+``NonFiniteControlError``  ``PulsimError``, ``ValueError`` (``.channel``, ``.block``,
+                           ``.t``, ``.value``, ``.detail``: a NaN / inf control value)
 =========================  ==================================================
 
 The kernel's classes are created by the extension (its exception
@@ -37,6 +39,7 @@ from ._pulsim import (  # type: ignore[import-not-found]
     InternalError,
     NetlistError,
     NewtonRoundoffBudgetExceeded,
+    NonFiniteControlError,
     OptionsError,
     PulsimError,
     SimulationAborted,
@@ -48,7 +51,7 @@ __all__ = [
     "PulsimError", "NetlistError", "OptionsError", "UnsupportedError",
     "ConvergenceError", "SimulationAborted", "SingularError",
     "NewtonRoundoffBudgetExceeded", "Cancelled", "NameNotFoundError",
-    "InternalError", "options_error", "netlist_error",
+    "InternalError", "NonFiniteControlError", "options_error", "netlist_error",
 ]
 
 
@@ -86,6 +89,39 @@ class NameNotFoundError(KeyError, PulsimError):
 
 
 NameNotFoundError.__module__ = "pulsim"   # its public name, as before
+
+
+class _SwitchNotFound(NameNotFoundError, IndexError):
+    """switch_index_of raised a bare IndexError: callers catching it keep working."""
+
+    __slots__ = ()
+
+    def __reduce__(self):   # (the class carries NameNotFoundError's public name)
+        return _switch_not_found_from, (self.name, self.kind, self.suggestions, self.args)
+
+
+def _switch_not_found_from(name, kind, suggestions, args):
+    err = _SwitchNotFound(name, kind, suggestions)
+    err.args = args
+    return err
+
+
+_SwitchNotFound.__name__ = _SwitchNotFound.__qualname__ = "NameNotFoundError"
+_SwitchNotFound.__module__ = "pulsim"
+
+
+def switch_not_found(builder, name: str, detail: str) -> NameNotFoundError:
+    """Build (not raise) the error of ``builder.switch_index_of(name)``: the name is
+    not registered, or is no switching device (``detail`` is the kernel's sentence)."""
+    import difflib
+    devs = list(builder.devices())
+    names = [d.name for d in devs]
+    switches = [d.name for d in devs if str(d.kind).lower() == "switch"]
+    err = _SwitchNotFound(name, "switch", difflib.get_close_matches(name, switches, n=3, cutoff=0.6))
+    if name in names:
+        err.args = (f"{detail}; switch_index_of takes a switch, diode or transistor name. "
+                    f"Switching devices: {switches}",)
+    return err
 
 
 def options_error(option: str, message: str) -> OptionsError:

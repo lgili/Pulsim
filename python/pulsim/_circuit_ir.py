@@ -182,7 +182,7 @@ def _deprecated_update(native, method: str, field: str):
     def update(self, *args, **kwargs):
         name = args[0] if args else kwargs.get("name", "<device>")
         warnings.warn(
-            f"CircuitBuilder.{method} is deprecated: use "
+            f"CircuitBuilder.{method} is deprecated and removed in 4.0: use "
             f"circuit.with_value(\"{name}.{field}\", value) on an immutable "
             f"pulsim.Circuit, or builder.set_value(\"{name}.{field}\", "
             "value) to edit a builder in place (every field of every "

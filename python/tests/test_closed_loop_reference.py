@@ -9,8 +9,8 @@ Reference: benchmarks cl_buck_pi (10 V, R_dcr + R_esr = 0.25 ohm, 10 uH,
 [0, 1]; 100 kHz) integrated outside pulsim: each linear mode's flow by
 scipy.linalg.expm, the diode crossings by bisection on that flow, the PI
 law re-typed, ticks at kT on x(kT) (state time), duty held from kT
-(script: openspec/changes/add-compiled-control-graph/probes/
-closed_loop_reference.py). Values of v(out) and the duty at tick k.
+(script: openspec/changes/archive/2026-12-10-add-compiled-control-graph/
+probes/closed_loop_reference.py). Values of v(out) and the duty at tick k.
 """
 
 from __future__ import annotations

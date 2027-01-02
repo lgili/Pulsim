@@ -144,8 +144,10 @@ res = p.simulate(b, t_end=2e-3, dt=1e-7,
                    switch_fn=switch_fn, step_observer=observer)
 ```
 
-Runs in ~90 ms wall-clock for 2 ms of simulated time; v_out
-converges to the 12 V setpoint. The full runnable script is
+Runs in ~50 ms wall-clock for 2 ms of simulated time (3.1.0, Apple
+silicon). At 2 ms v_out is still ringing around the 12 V setpoint
+(0.1 ms averages between 11.6 V and 13.8 V); the full runnable script
+runs 15 ms, where it settles to 11.997 V (0.016 V pp, duty 0.250). The full runnable script is
 [`examples/scripts/run_fast_block_pi_buck.py`](https://github.com/lgili/Pulsim/blob/main/examples/scripts/run_fast_block_pi_buck.py).
 
 ## When to use what
@@ -165,7 +167,7 @@ converges to the 12 V setpoint. The full runnable script is
 - **First-call JIT cost.** ~0.3–1 s. Use `warm_up()` if predictable
   latency matters.
 - **Python → Numba boundary.** Each call from the step observer pays
-  ~1 µs crossing the FFI boundary. Fine for kHz control loops; not
+  ~0.2 µs crossing the FFI boundary (measured, 3.1.0). Fine for kHz control loops; not
   the right tool for MHz inner hot paths.
 - **Module-name caveat.** `pulsim.fast_block` resolves to the
   decorator (re-exported at top level), not the submodule. For

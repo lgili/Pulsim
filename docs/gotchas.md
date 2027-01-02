@@ -57,6 +57,9 @@ Both homotopies bisect when a step is too wide, and each rung warm-starts from t
 You can drive the same cascade directly:
 
 ```python
+import pulsim as p
+b = p.CircuitBuilder(); b.add_voltage_source("V", "in", "gnd", 5.0)
+b.add_resistor("R1", "in", "out", 1e3); b.add_resistor("R2", "out", "gnd", 1e3)
 report = []
 x = p.compute_dc_op(b, report=report)     # strategy="auto" by default
 print(report[0].summary())                # which rung answered

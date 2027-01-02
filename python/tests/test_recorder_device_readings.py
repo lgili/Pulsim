@@ -130,6 +130,30 @@ def test_capacitor_charge_over_mid_step_windows(circ, eng, request):
         print(f"{circ} {eng} window {k}: rel {(q - dq) / dq:.2e}", file=sys.stderr)
 
 
+@pytest.mark.parametrize("circ", ["rc", "buck", "rectifier"])
+def test_capacitor_charge_per_step_on_the_trapezoidal_fixed_step(circ):
+    """6.2 (narrowed to pwl, DECISIONS 33): on a trapezoidal step the
+    trapezoid of the recorded i_C equals C·Δv to the round-off of Δv
+    (measured: at most 13.4·ε·C·|v|). Run restart-less: the restart
+    rule's SDIRK steps are not trapezoidal, and on the default run 3 / 123
+    / 58 steps miss it (n_restart_steps 3 / 122 / 49). The first row holds
+    no committed current (a RC from rest reads 0 there)."""
+    b, fn, t_end, _, caps = _CIRCUITS[circ]()
+    (cap, (nodes, c)), = caps.items()
+    extra = {} if fn is None else {"switch_fn": fn}
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        res = p.simulate(b, t_end, engine="pwl", dt=1e-6, record_currents=[cap],
+                         discontinuity_restart=False, **extra)
+    t, i, v = res.times, np.asarray(res.i(cap)), np.asarray(res[f"v({nodes})"])
+    q = 0.5 * (i[1:] + i[:-1]) * np.diff(t)
+    # band 200 eps*C*|v|: measured at most 13.4 (rectifier, every fuzz seed 1-20),
+    # so 15x over round-off; the current read one row late (1e12+) and i*(1+1e-12)
+    # (2750+) both sit far above it (review 2026-12-11a, cap_mut.py)
+    off = np.abs(q - c * np.diff(v)) > 200 * EPS * c * np.maximum(np.abs(v[1:]), np.abs(v[:-1]))
+    assert res.n_restart_steps == 0 and not off[1:].any(), t[1:][off[1:]][:5]
+
+
 _BUCK_P = ["p(V)", "p(S1)", "p(D1)", "p(R)", "p(L)", "p(C)"]
 
 
@@ -301,8 +325,12 @@ def test_diode_right_side_is_exactly_zero_after_turn_off():
         n_off += int(np.count_nonzero(off))
         assert np.all(right[off] == 0.0), (q, a.event_t[settled][off], right[off])
         # no row reads reverse current on the right: a conducting diode
-        # carries forward current, an off one exactly none
-        assert np.all(right >= 0.0), (q, right[right < 0])
+        # carries forward current, an off one exactly none. A diode that is ON
+        # at its own commutation carries ~0 A there, read as g_on * (v_a - v_k)
+        # from node voltages that hold to a few ulp of the 100 V peak: 16 ulp
+        # gives 16 * 2.2e-16 * 100 V * 1e3 S = 3.6e-10 A (one ulp-level draw read
+        # -1.16e-10 A on D4, 4 of 31 fuzz seeds on 3.2's base did the same)
+        assert np.all(right >= -16 * np.finfo(float).eps * 100.0 * 1e3), (q, right[right < 0])
     assert n_off >= 4
 
 
@@ -499,3 +527,42 @@ def test_simultaneous_turn_offs_in_two_inductive_branches_stay_in_the_source_spa
 # the turn-off landed on the step end is moved to its crossing (the committed states)
 def test_a_turn_off_on_the_step_end_with_a_second_inside_the_snap_stays_in_the_span():
     assert _twin_half_wave_rl_peak(1.01) <= 10.0 * (1 + 1e-6)
+
+
+def _rectifier_crossings(draw):
+    # the rectifier at dt = 1 us with every resistor / capacitor moved by up to 8 eps relative
+    # (a function of the draw, as fuzzplug's)
+    rng = np.random.default_rng(draw)
+    t_end = _rectifier()[2]
+    nb = p.CircuitBuilder()
+    nb.add_sine_voltage_source("Vac", "s", "gnd", 0.0, 100.0, 50.0)
+    for nm, a, c in (("D1", "s", "dp"), ("D2", "gnd", "dp"),
+                     ("D3", "dn", "s"), ("D4", "dn", "gnd")):
+        nb.add_diode(nm, a, c, 1e3, 1e-9)
+    k = rng.integers(-8, 9, size=3) * EPS
+    nb.add_capacitor("Cf", "dp", "dn", 100e-6 * (1 + k[0]))
+    nb.add_resistor("RL", "dp", "dn", 100.0 * (1 + k[1]))
+    nb.add_resistor("Rtie", "dn", "gnd", 1e6 * (1 + k[2]))
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        res = p.simulate(nb, t_end, engine="pwl", dt=1e-6)
+    return len(res.commutation_events)
+
+
+@pytest.mark.xfail(strict=False, reason="open: the return diode's turn-on is decided at round-off")
+def test_rectifier_crossings_do_not_depend_on_the_last_bit():
+    # 14 crossings in truth: two per diode and cycle less the start (D1/D4 off near 5.98 ms,
+    # D3 on, D2 on, ...). Measured on f0306e32: 14 on 4 of 25 draws, 15-23 on the rest. After
+    # D1 turns off, the DC side {dp, dn} is held to ground only by the 1 MOhm tie beside
+    # 2C/h = 200 S at 95 V, so the solve resolves its common mode to ulp(1.9e4 A) / 1 uS =
+    # 3.6e-6 V steps; v(dn) reads 0 / -3.6e-6 / -7.2e-6 V (truth ~ -1e-6 V and falling). D4
+    # (dn -> gnd) reads a positive step at a settle solve (the stored samples show only the
+    # retaken ones) as a turn-on, undone by the next solve (its current
+    # under the ON mode is the island's leakage). The event record also books sign changes of
+    # an OFF diode's noisy voltage, and misses a flip whose end reads exactly 0 V. Two fixes
+    # tried (wave 54b, patch kept in the line's scratch): a resolution band
+    # eps·J^-1(|J||x|+|b|) on turn-ons fixes this circuit (61/61) but holds the reference
+    # bridge's real turn-ons (AC side floating on 4 nS: band 0.07 V) late; trying the turn-on
+    # and holding it only when the solve undoes it leaves 32 of 61 draws wrong.
+    counts = [_rectifier_crossings(d) for d in range(25)]
+    assert counts == [14] * 25, counts

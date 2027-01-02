@@ -20,8 +20,20 @@ tested the class name; see the CHANGELOG).
 Row 0 of a `pwl` or `trbdf2` run is the start solved at `t_start`: the capacitor voltages and
 inductor currents of the start vector (builder ICs, the zero start or an explicit
 `initial_state=`) are kept, the other node voltages and the source currents are solved under the
-mode row 0 records, as the exact engine's row 0 (in-loop recorders, the live stream and a loss
-port's tracker take it as their start). The integration still starts from the vector as given, and controllers primed
+mode row 0 records (in-loop recorders, the live stream and a loss
+port's tracker take it as their start). The exact engine stores the same row with one exception: a
+declared capacitor voltage or inductor current that sits on a mode faster than its parasitic cut
+(`dt_max / 100`; a capacitor that an ON switch shorts: `llc_half_bridge_zvs` declares C_oss_hi at
+400 V across S_hi, ON at t = 0, 0.4 ps) is moved at `t_start`. Its row 0 is then the state after
+that jump (midpoint 400 V; 0 V on `pwl` / `trbdf2`, which is the declared state), and
+`res.reinit_records[0]` is a `start_projection` at sample 0 with the jump's energy. `trbdf2`
+integrates that transient and `pwl` books it as a `capacitor_loop` record at sample 1, so their
+readings from t = 0 hold its charge, loss and peak (S_hi: 1.6e-7 C, 32 µJ, 4e5 A). The exact
+engine's record names the ON switch the charge went through, with its charge and its energy share,
+like any other capacitor-loop closure, so its charge and loss readings from t = 0 hold them too
+(the peak they do not: the jump has no row), and the run warns once, naming the declared state it
+discarded and the energy (`python/tests/test_row0_convention.py`). A start jump that moves an
+inductor current as well, or that no ON switch carries, keeps a record without devices. The integration still starts from the vector as given, and controllers primed
 at `t_start` and `step_observer`'s calls up to the first step read that vector. Static Newton laws
 (Shockley / Newton diode, level-1 MOSFET, level-1 IGBT without tail) are solved by a Newton
 iteration; a free diode the solved row contradicts is re-decided for row 0 alone (row 0's
@@ -67,7 +79,9 @@ or an expression of them (`"v(out)*i(L1)"`).
 `res.stats` is a `RunStats`: engine-independent counters, zero where an
 engine does not report one — `engine`, `n_steps`, `n_accept`, `n_reject`,
 `n_solves`, `n_factorizations`, `n_newton_iterations`,
-`n_newton_retries`, `n_forced_accepts`, `n_mode_events`,
+`n_newton_retries`, `n_newton_start_retries` (trbdf2: Newton solves of the first step
+retaken from the step's linear solve after failing from the start state),
+`n_forced_accepts`, `n_mode_events`,
 `n_state_events`, `n_gate_events`, `n_ctrl_ticks`, `n_chatter_breaks`,
 `n_exact_steps`, `n_rk45_steps`, `n_bdf2_steps`, `n_gate_undersampled`,
 `gate_pulse_min`, `gate_sample_spacing_max`, `cpu_time_seconds`.
@@ -153,6 +167,12 @@ With `simulate(recorders=[pulsim.Recorder(...)])`:
   brackets on the fixed engine. An instant can carry two rows (a restart's jump and the commutation there). Under `store_every > 1` the rows added from stored masks span a stored interval. Runs that do not ask pay nothing: no feed
   is attached. A pwl / trbdf2 route that cannot be fed in the loop is
   refused (`UnsupportedError`, feature `event_rows`).
+
+On `trbdf2` the gate edges' right limits (`res.right_limit_index` /
+`right_limit_states`, `res.gate_edge_right_limits`, and what `with_event_limits`,
+`res.avg`, `res.rms` and `res.minmax` read from them) are stored only with
+`simulate(..., edge_limits=True)`; the default keeps the 3.1.0 records (see
+[known limitations](known-limitations.md) for why it is opt-in).
 
 The arithmetic, window rules and feeding table are in
 [Kernel recorders](api-reference.md#kernel-recorders-simulaterecorders).

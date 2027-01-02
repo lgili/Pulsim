@@ -870,7 +870,7 @@ def device_thermal_summary(
     win = _views.TimeWindow(
         times, t_from, t_to,
         span=(float(t_all[0]), float(t_all[-1])) if n_full else None,
-        what="device_thermal_summary")
+        what="device_thermal_summary", band=_views.end_band(result))
 
     # Resolve thermal_specs into branch_id-keyed mapping.
     try:

@@ -64,7 +64,15 @@ def test_measures_equal_time_average_on_the_same_samples(eng):
     w = with_right_limits(quadrature_limits_view(res, len(res.times)) or res)
     t = np.asarray(w.times)
     v = np.asarray(w.v("dp")) - np.asarray(w.v("dn"))
-    assert got == pytest.approx(p.time_average(t, v, a, b), rel=1e-12)
+    if eng == "exact":
+        # wave 27: the exact engine's avg takes each interval's closed-form
+        # mean, as its in-loop recorder does (two sums of one closed form: 1e-15
+        # apart here; the stored rows' chord is 8e-9 off)
+        rec = p.Recorder("w", ["v(dp,dn)"], keep="none", windows=[(a, b)])
+        ref = p.simulate(_rectifier(), t_end=40e-3, **kw, recorders=[rec]).recorded["w"]
+        assert got == pytest.approx(ref.windows["v(dp,dn)"]["avg"][0], rel=1e-9)
+    else:
+        assert got == pytest.approx(p.time_average(t, v, a, b), rel=1e-12)
     tr, vr = t, v
     if eng.startswith("pwl") and getattr(res, "quadrature_starts", None) is None:
         # a step that flips a diode (no restart rule) is its midpoint jump
@@ -74,15 +82,25 @@ def test_measures_equal_time_average_on_the_same_samples(eng):
         assert k.size > 0
         tr = np.insert(t, np.repeat(k, 2), np.repeat(0.5 * (t[k - 1] + t[k]), 2))
         vr = np.insert(v, np.repeat(k, 2), np.column_stack([v[k - 1], v[k]]).ravel())
-    assert res.rms("v(dp,dn)", a, b) == pytest.approx(
-        p.time_rms(tr, vr, a, b), rel=1e-12)
+    if eng == "exact":
+        # wave 28: rms reads each interval through its ends and closed-form
+        # mean, as the in-loop recorder does (equal to the last digit here).
+        # pwl at dt 1e-6 / 2e-7 / 5e-8 reads 66.3855095857 / ...101098 /
+        # ...101303, Richardson (O(h^2)) 66.3855101317; res.rms 66.3855101317,
+        # the stored rows' chord 66.3855095857 (8.2e-9 low, pwl 1e-6's error)
+        assert res.rms("v(dp,dn)", a, b) == pytest.approx(
+            ref.windows["v(dp,dn)"]["rms"][0], rel=1e-9)
+    else:
+        assert res.rms("v(dp,dn)", a, b) == pytest.approx(
+            p.time_rms(tr, vr, a, b), rel=1e-12)
     assert res.integral("v(dp,dn)", a, b) == pytest.approx(got * (b - a),
                                                            rel=1e-12)
     lo, hi = res.minmax("v(dp,dn)", a, b)
     assert lo <= got <= hi and hi == pytest.approx(100.0, rel=1e-3)
     # whole-run defaults, and at(): a sample is itself, mid-step is linear
-    assert res.avg("v(dp,dn)") == pytest.approx(
-        p.time_average(t, v), rel=1e-12)
+    if eng != "exact":   # (the exact engine's means: checked above)
+        assert res.avg("v(dp,dn)") == pytest.approx(
+            p.time_average(t, v), rel=1e-12)
     traw = np.asarray(res.times)
     # release: a sample that is not an event row (an event row reads its right
     # limit: the middle sample of the pwl run is the commutation at 20 ms)

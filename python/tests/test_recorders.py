@@ -432,7 +432,8 @@ def _pwl_rule_events_against_the_exact_engine(r, dt):
             # there is the step: within dt = 1e-6 s (2.3x the worst draw); a missed
             # commutation is a whole half-period (ms) away. docs/known-limitations.md.
             assert abs(r.event_t[m] - te) <= dt, (te, r.event_t[m])
-            # one step of the capacitor's discharge (6.2e3 V/s x 1e-6 s = 6.2e-3 V)
+            # one step of the capacitor's discharge (6.2e3 V/s x 1e-6 s = 6.2e-3 V); 1e-2 is a
+            # 1.6x margin over that derived one-step bound (measured worst 5.55e-4 V, 2026-12-18)
             assert abs(vl - e.event_left["v(dp,dn)"][j]) <= 1e-2
             assert abs(vr - e.event_right["v(dp,dn)"][j]) <= 1e-2
         else:

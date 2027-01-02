@@ -115,6 +115,76 @@ def test_selected_columns_equal_the_post_hoc_reading_bit_for_bit(engine, kw):
         sel["v(sw)"]
 
 
+def _kinds(r_g=50.0):
+    # static Newton kinds, a gyrator, the four controlled sources, windings
+    b = p.CircuitBuilder()
+    b.add_sine_voltage_source("V", "in", "gnd", 1.0, 5.0, 10e3)
+    b.add_resistor("R1", "in", "a", 10.0)
+    b.add_shockley_diode("D", "a", "gnd")
+    b.add_voltage_source("Vdd", "vdd", "gnd", 12.0)
+    b.add_resistor("RD", "vdd", "dd", 100.0)
+    b.add_mosfet_level1("M", "dd", "gnd", "in", 2e-3, 1.0)
+    b.add_gyrator("G", "in", "gnd", "g2", "gnd", 1e-2)
+    b.add_resistor("RG", "g2", "gnd", r_g)
+    b.add_vcvs("E", "in", "gnd", "e", "gnd", 2.0)
+    b.add_resistor("RE", "e", "gnd", 100.0)
+    b.add_vccs("Gm", "in", "gnd", "gm", "gnd", 1e-3)
+    b.add_resistor("RGm", "gm", "gnd", 1e3)
+    b.add_cccs("F", "Vdd", "f", "gnd", 0.5)
+    b.add_resistor("RF", "f", "gnd", 10.0)
+    b.add_ccvs("H", "Vdd", "h", "gnd", 10.0)
+    b.add_resistor("RH", "h", "gnd", 100.0)
+    b.add_winding("W1", "in", "w", "m1", "gnd", 20)
+    b.add_resistor("RW", "w", "gnd", 20.0)
+    b.add_winding("W2", "s", "gnd", "gnd", "m1", 10)
+    b.add_resistor("RS", "s", "gnd", 5.0)
+    b.add_permeance("Pc", "m1", "gnd", 2.6e-6)
+    b.add_transformer("T", "in", "t1", "t2", "gnd", 1e-3, 4e-3, 0.99)
+    b.add_resistor("RT1", "t1", "gnd", 5.0)
+    b.add_resistor("RT2", "t2", "gnd", 20.0)
+    b.add_current_source("I", "gnd", "ci", 0.1)
+    b.add_resistor("RI", "ci", "gnd", 10.0)
+    b.add_ideal_transformer("X", "in", "x1", "x2", "gnd", 2.0)
+    b.add_resistor("RX1", "x1", "gnd", 5.0)
+    b.add_resistor("RX2", "x2", "gnd", 50.0)
+    b.add_voltage_source("Vbus", "dc", "gnd", 24.0)
+    b.add_resistor("RQ", "dc", "c", 10.0)
+    b.add_pulse_voltage_source("Vg", "g", "gnd", 0.0, 15.0, 0.0, 5e-5, 0.0, 1e-6, 1e-6)
+    b.add_igbt_level1("Q", "c", "gnd", "g", V_T=5.0, kappa=4.0, v_knee=0.01)
+    b.add_resistor("RLs", "in", "ls", 1.0)
+    b.add_saturable_inductor("Ls", "ls", "gnd", 1e-4, 2.0, 1e-5)
+    b.add_resistor("RCn", "in", "k", 100.0)
+    b.add_nonlinear_capacitor("Cn", "k", "gnd", 2e-9, 25.0, 0.5)
+    return b
+
+
+# p(G) of the lossless gyrator is round-off (8e-22 on pwl, 0 on trbdf2): i(G) only
+_KIND_PROBES = ([f"{q}({d})" for d in ("D", "M", "E", "Gm", "F", "H", "W1", "W2", "I", "X",
+                                        "Q", "Ls", "Cn")
+                 for q in ("i", "p")] + ["i(G)"]
+                + [f"i({d}.{pin})" for d in ("D", "M", "E", "Gm", "F", "H")
+                   for pin in ("from", "to")]
+                + ["i(T.p)", "i(T.s)", "p(T.p)"])
+
+
+@pytest.mark.parametrize("engine,kw", _ENGINES)
+def test_selected_columns_of_the_other_kinds_equal_the_post_hoc_reading(engine, kw):
+    """7.6's remaining kinds: Shockley diode and Level-1 MOSFET (static
+    Newton laws), gyrator, VCVS / VCCS / CCCS / CCVS, magnetic-domain
+    windings, a coupled and an ideal transformer, a current source, the
+    Level-1 IGBT, a saturable inductor and a nonlinear capacitor."""
+    full = p.simulate(_kinds(), 2e-4, engine=engine, **kw)
+    sel = p.simulate(_kinds(), 2e-4, engine=engine, **kw,
+                     recorders=[p.RecordOptions(what=p.Probes(_KIND_PROBES))])
+    assert np.array_equal(sel.times, full.times)
+    for name in _KIND_PROBES:
+        assert np.array_equal(sel[name], full[name]), name
+    # a lossless winding's power is round-off (5e-17 / 5e-20 on macOS arm64,
+    # exactly 0 on Linux and Windows): every other probe must carry a signal
+    assert all(np.abs(full[n]).max() > 1e-6 for n in _KIND_PROBES
+               if n not in ("p(W1)", "p(W2)"))
+
+
 def test_probes_without_names_takes_the_declared_ones():
     b = _buck()
     b.add_probe("v(out)")

@@ -1476,6 +1476,22 @@ def _solve_closed_loop_exact(builder, period, switch_fn, closed_loops,
         reached_rtol=reached_rtol)
 
 
+def _warn_relaxed(engine, rtol, res) -> None:
+    """The default closure was relaxed (``engine='trbdf2'``): say so once,
+    at the caller's line."""
+    import warnings
+    from .c_block import _outside_package
+    warnings.warn(
+        f"periodic_steady_state(engine={engine!r}): the closure asked for, "
+        f"rtol={rtol:g}, stalled on the period map's event-location noise; "
+        f"the orbit was accepted at rtol={res.reached_rtol:g} (orbit error "
+        f"estimate {res.orbit_error_estimate:.3g}, in result.reached_rtol "
+        f"and result.orbit_error_estimate). To hold rtol={rtol:g}, pass it "
+        "explicitly (an explicit rtol is never relaxed: it raises "
+        "ConvergenceError instead), or use engine='exact'.",
+        RuntimeWarning, stacklevel=_outside_package())
+
+
 def periodic_steady_state(builder, *, period: float, switch_fn=None,
                           start_from=None, max_period_runs: int = 60,
                           n_relax: int = 5,
@@ -1532,9 +1548,9 @@ def periodic_steady_state(builder, *, period: float, switch_fn=None,
         if the estimate stalls at
         the period map's event-location noise floor within ``100x`` of
         ``1e-9``, the closure relaxes tenfold (at most twice, to
-        ``1e-7``) and the reached closure is recorded in
-        ``reached_rtol``; an ``rtol`` passed explicitly (``1e-9``
-        included) is never relaxed.
+        ``1e-7``), the reached closure is recorded in ``reached_rtol``
+        and a ``RuntimeWarning`` names both closures; an ``rtol`` passed
+        explicitly (``1e-9`` included) is never relaxed.
 
     sensitivities
         Parameter names (``"<component>.<field>"``: ``R``, ``L``, ``C``,
@@ -1582,13 +1598,16 @@ def periodic_steady_state(builder, *, period: float, switch_fn=None,
             raise _err(f"engine must be 'exact', 'dsed', 'pwl' or "
                        f"'trbdf2', got {engine!r}")
         from ._transient_shooting import periodic_steady_state_on
-        return periodic_steady_state_on(
+        res = periodic_steady_state_on(
             builder, period=float(period), switch_fn=switch_fn,
             engine=engine, dt=dt, options=options, start_from=start_from,
             max_period_runs=max_period_runs, n_relax=n_relax, rtol=rtol,
             relax=relax,
             sensitivities=sensitivities, closed_loops=closed_loops,
             step_observer=step_observer, controller_period=controller_period)
+        if res.reached_rtol != rtol:
+            _warn_relaxed(engine, rtol, res)
+        return res
     if dt is not None or options:
         raise _err("dt and options set the period runs of engine='pwl' / "
                    "'trbdf2'; the exact stepper takes neither.")

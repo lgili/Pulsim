@@ -83,9 +83,14 @@ parameters declared before it, re-evaluated whenever one of them is set.
 A derived parameter cannot be set itself.
 
 ```python
+b = p.CircuitBuilder()
 Lb = b.param("Lbase", 1e-3, "H")
 L2 = b.param("L2", "2*Lbase", "H")       # 2e-3, bit for bit
-c.with_params(Lbase=2e-3)                # L2 -> 4e-3
+b.add_voltage_source("Vs", "a", "gnd", 12.0)
+b.add_inductor("L1", "a", "o", L2)
+b.add_resistor("RL", "o", "gnd", 5.0)
+c = b.build()
+c.with_params(Lbase=2e-3).get_value("L1.L")   # 0.004: L2 -> 4e-3
 ```
 
 Grammar: `+ - * /`, `^` (right-associative, binds tighter than unary
@@ -154,6 +159,7 @@ results are bit-identical to `simulate(circuit.with_value(...))`.
 `kernel_points`, `symbolic_analyses` and `preflights`. A Python
 `step_observer`, `b_extra_fn` or closed loop, another engine, or
 `backend="process"` keeps the per-point `simulate()` path.
+The [sweep guide](sweeps.md) has a worked example.
 
 ## Deprecated: `update_*`
 

@@ -5,6 +5,8 @@ Each test maps to a Scenario block in
 """
 from __future__ import annotations
 
+import warnings
+
 import numpy as np
 import pytest
 
@@ -86,6 +88,34 @@ class TestBindPiToSwitch:
         # Error history is the same length.
         assert len(loop.error_history) == len(loop.duty_history)
         _ = res  # silence unused warning
+
+    def test_a_lookup_table_setpoint_runs_in_the_kernel_like_the_callable(self):
+        """A pulsim.LookupTable1D on time is the setpoint's kernel form: the
+        same ticks and errors as the deprecated callable, and no warning."""
+        import warnings
+
+        runs = {}
+        for kind in ("callable", "table"):
+            b = _build_buck()
+            sp = ((lambda t: 5.0 if t < 4e-3 else 6.0) if kind == "callable"
+                  else ps.LookupTable1D(xs=(0.0, 4e-3, 4e-3), ys=(5.0, 5.0, 6.0)))
+            with warnings.catch_warnings(record=True) as w:
+                warnings.simplefilter("always")
+                loop = ps.bind_pi_to_switch(
+                    b, pi=ps.PIController(Kp=0.08, Ki=40.0, output_min=0.05,
+                                          output_max=0.95),
+                    measured="vout", setpoint=sp, switch="Q1", freq=10e3)
+                ps.simulate(b, t_end=8e-3, dt=2e-6, switch_fn=loop.switch_fn,
+                            step_observer=loop.step_observer)
+            runs[kind] = (list(loop.error_history),
+                          [x.category for x in w if x.category is DeprecationWarning])
+        assert runs["callable"][1] and not runs["table"][1]
+        assert runs["table"][0] == runs["callable"][0]
+        # the 1 V step reaches the error within one tick of 4 ms
+        ts = np.array([t for t, _ in runs["table"][0]])
+        es = np.array([e for _, e in runs["table"][0]])
+        near = (ts > 3.85e-3) & (ts < 4.25e-3)
+        assert np.diff(es[near]).max() > 0.9, es[near]
 
     def test_switch_by_int_index(self):
         # bind_pi_to_switch accepts an integer index too — fallback
@@ -245,3 +275,75 @@ class TestBenchmarkParity:
         assert np.isfinite(v_helper)
         assert np.isfinite(v_hand)
         assert v_helper == pytest.approx(v_hand, rel=1e-9)   # two code paths: not bit-equal
+
+
+def test_lookup_table_refuses_decreasing_xs_and_keeps_steps():
+    """Review L7: a decreasing xs pair is refused at construction (it used to
+    return ys[-1] silently past the pair, Python and kernel alike); a repeated
+    x is a step that reads the last ys given for it."""
+    from pulsim.control import LookupTable1D, LookupTableError
+
+    with pytest.raises(LookupTableError, match="non-decreasing"):
+        LookupTable1D(xs=(0.0, 1.5e-3, 1e-3), ys=(0.0, 1.0, 2.0))
+    with pytest.raises(LookupTableError, match="ys"):
+        LookupTable1D(xs=(0.0, 1.0), ys=(0.0,))
+    step = LookupTable1D(xs=(0.0, 1.0, 1.0, 1.0, 2.0), ys=(0.0, 0.0, 3.0, 5.0, 5.0))
+    assert step.update(x=0.5) == 0.0
+    assert step.update(x=1.0) == 5.0
+    assert step.update(x=1.5) == 5.0
+    assert isinstance(LookupTableError("x"), ValueError)
+
+
+def _buck():
+    b = ps.CircuitBuilder()   # one circuit for both runs (the fuzz plugin draws per add)
+    b.add_voltage_source("Vin", "vin", "gnd", 24.0)
+    b.add_switch("Q1", "vin", "sw", 1e3, 1e-9)
+    b.add_diode("D", "gnd", "sw", 1e3, 1e-9)
+    b.add_inductor("L1", "sw", "vout", 100e-6)
+    b.add_capacitor("C", "vout", "gnd", 47e-6)
+    b.add_resistor("R", "vout", "gnd", 5.0)
+    return b
+
+
+def _pi_loop(b):
+    pi = ps.PIController(Kp=0.02, Ki=150.0, output_min=0.05, output_max=0.95)
+    return ps.bind_pi_to_switch(b, pi=pi, measured="vout", setpoint=12.0,
+                                switch="Q1", freq=100e3)
+
+
+@pytest.mark.parametrize("tick", ["state", "label"])
+def test_a_wrapped_observer_ticks_as_the_native_one(tick):
+    """update-3.0-follow-ups 13.17: bind_pi_to_switch's observer passed as is, or inside
+    a function of yours, gives the same ticks and bit-identical duty on pwl, under each
+    control_tick. Wrapped, the graph is not seen by simulate(); it now takes the run's
+    mode. Before: under 'state' it ran in label time, 21 ticks against 20 over 200 us
+    (one at t_end) and the duty 1.9e-4 apart; with label time dropped for every such
+    graph (8c5f087d) the same 1.9e-4 moved to 'label'."""
+    b = _buck()
+    kw = {} if tick == "state" else {"control_tick": "label"}
+
+    def run(wrap):
+        loop = _pi_loop(b)
+        obs = (lambda t, x: loop.step_observer(t, x)) if wrap else loop.step_observer
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", DeprecationWarning)
+            ps.simulate(b, t_end=2e-4, dt=1e-7, switch_fn=loop.switch_fn,
+                        step_observer=obs, **kw)
+        return np.asarray(loop.duty_history, dtype=float)
+    native, wrapped = run(False), run(True)
+    assert len(native) == len(wrapped) == 20
+    assert np.array_equal(native, wrapped)
+
+
+def test_a_graph_ticked_by_hand_keeps_its_label_time():
+    """A graph your own code ticks outside simulate() is user code: it keeps 3.1.0's
+    label time, a tick at each call whose label reaches the next period, the last call
+    included. 51 calls at 0, 1, .., 50 us of a 100 kHz loop tick at 0, 10, .., 50 us on
+    3.1.0 (measured); 8c5f087d had dropped the last (0 .. 40 us)."""
+    b = _buck()
+    loop = _pi_loop(b)
+    x = np.zeros(len(b.state_var_names()))
+    for k in range(51):
+        loop.step_observer(k * 1e-6, x)
+    t = [round(float(tk) * 1e6, 9) for tk, _ in loop.duty_history]
+    assert t == [0.0, 10.0, 20.0, 30.0, 40.0, 50.0]

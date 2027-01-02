@@ -232,7 +232,7 @@ def main() -> None:
         switch_indices=[0, 2, 4, 6, 8, 10],
     )
 
-    print(f"  FOC motor drive — closed-loop dq current control:")
+    print("  FOC motor drive — closed-loop dq current control:")
     print(f"    f_elec={F_ELEC} Hz, V_DC={V_DC} V, R={R_PHASE} Ω, L={L_PHASE*1e6} µH")
     print(f"    Kp={KP_I}, Ki={KI_I}, i_q_ref={I_Q_REF} A")
     print(f"    chain blocks ({len(chain.blocks)}): "
@@ -273,7 +273,7 @@ def main() -> None:
     mask = times >= t_ss
     i_d_ss = p.time_average(times, i_d_arr, t_from=t_ss)
     i_q_ss = p.time_average(times, i_q_arr, t_from=t_ss)
-    print(f"\n  KPI (last 5 ms steady-state):")
+    print("\n  KPI (last 5 ms steady-state):")
     print(f"    i_d = {i_d_ss:+.3f} A  (target 0.0)")
     print(f"    i_q = {i_q_ss:+.3f} A  (target {I_Q_REF})")
     print(f"    |i_a|_peak = {np.abs(i_a[mask]).max():.2f} A")

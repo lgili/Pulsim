@@ -29,16 +29,15 @@ def _limits(res, width):
 
 
 def test_half_wave_rl_turn_off_right_limit_is_the_state_at_the_instant():
-    """diode_half_wave_rl_load (10 V / 50 Hz, D1 g_off 1e-6 S, 10 ohm + 1 mH): at each D1
-    turn-off the state at t keeps I(L1) and reads V(out) = Vin(t) - I(L1)/g_off, the start of
-    the 1 ns g_off transient (the exact truth starts it at -0.31385 V). The probe h_p past t
-    had moved I(L1) by 7.8e-9 A and V(out) by 7.8e-3 V (measured 2026-12-03); now 0 A and
-    2.3e-12 V. Against the exact engine (``dsed``, whose own right limit is the projected,
-    settled -3.1e-6 V): its I(L1) at its located instant, read through the same closed form,
-    is 3.6e-6 V away (the 1.2e-9 s between the two located instants times dVin/dt = 3.1e3
-    V/s). Bounds: I(L1) 1e-12 A (a miss is 7.8e-9 A), V(out) 2e-5 V against the closed form
-    and the exact engine (a miss is 7.8e-3 V, 400 times the bound; the bound is five times
-    the instant offset's share)."""
+    """diode_half_wave_rl_load (10 V / 50 Hz, D1 g_off 1e-6 S, 10 ohm + 1 mH): after each D1
+    turn-off L1 sits in a one-inductor set fed by D1's g_off, a tau = L/(R + 1/g_off) = 1e-9 s
+    mode, a jump at the run's resolution by the exact engine's rule. Its right limit is the
+    slow manifold at the instant: v_L = 0, I(L1) = g_off·Vin(t)/(1 + g_off·R), V(out) = R·I
+    (dsed: -3.1384e-7 A, -3.1384e-6 V). Before (2026-12-03) the probe h_p past t had moved
+    I(L1) by 7.8e-9 A; then (wave 7) the row held I(L1) and read V(out) = Vin(t) - I/g_off
+    = -0.3139 V, the start of the mode. Bounds: the closed form to 1e-6 relative (the row is
+    its linear solve), and dsed's row at its own located instant to 1e-3 relative (1.2e-9 s
+    apart, Vin moves 4e-6 V / 0.314 V there)."""
     pytest.importorskip("yaml")
     sys.path[:0] = [str(ROOT / "tools"), str(ROOT)]
     import v1_reader
@@ -49,28 +48,25 @@ def test_half_wave_rl_turn_off_right_limit_is_the_state_at_the_instant():
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         tr, ex = case.run("trbdf2"), case.run("dsed")
-    g_off = 1e-6
+    g_off, R = 1e-6, 10.0
 
     def vin(t):
         return 10.0 * np.sin(2 * np.pi * 50.0 * t)
 
     t, X = np.asarray(tr.times), np.asarray(tr.states)
     idx, rs = _limits(tr, X.shape[1])
-    ex_idx = np.asarray(ex.right_limit_index, dtype=np.int64)   # its event rows
+    ex_idx = np.asarray(ex.right_limit_index, dtype=np.int64)
     te = np.asarray(ex.times)[ex_idx]
-    xe = np.asarray(ex.states)[ex_idx]
-    off = [(k, r) for k, r in zip(idx.tolist(), rs) if r[c["V(out)"]] < -0.1]   # turn-offs
+    xe = np.asarray(ex.right_limit_states, dtype=float).reshape(len(ex_idx), -1)
+    off = [(k, r) for k, r in zip(idx.tolist(), rs) if X[k, c["V(out)"]] < -0.1]   # turn-offs
     assert len(off) >= 3
     for k, r in off:
-        il = X[k, c["I(L1)"]]
-        assert abs(r[c["I(L1)"]] - il) <= 1e-12, (t[k], r[c["I(L1)"]], il)
-        v_at = vin(t[k]) - il / g_off
-        assert abs(r[c["V(out)"]] - v_at) <= 2e-5, (t[k], r[c["V(out)"]], v_at)
-        # the exact engine's left limit at its own located instant
+        i_sm = g_off * vin(t[k]) / (1.0 + g_off * R)
+        assert r[c["I(L1)"]] == pytest.approx(i_sm, rel=1e-6), (t[k], r[c["I(L1)"]], i_sm)
+        assert r[c["V(out)"]] == pytest.approx(R * i_sm, rel=1e-6), (t[k], r[c["V(out)"]])
         j = int(np.argmin(np.abs(te - t[k])))
         assert abs(te[j] - t[k]) <= 1e-8, (t[k], te[j])
-        v_ex = vin(te[j]) - float(xe[j, c["I(L1)"]]) / g_off
-        assert abs(r[c["V(out)"]] - v_ex) <= 2e-5, (t[k], r[c["V(out)"]], v_ex)
+        assert r[c["V(out)"]] == pytest.approx(xe[j, c["V(out)"]], rel=1e-3), (t[k], xe[j])
 
 
 def test_bridge_right_limits_hold_the_inductor_current():

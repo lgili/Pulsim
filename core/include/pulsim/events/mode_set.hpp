@@ -23,6 +23,7 @@
 // Newton solve, TR-BDF2's zero-time probe); this owns the loop shape and
 // the report. Header-only, no allocation, every call inlined.
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <limits>
@@ -89,10 +90,18 @@ inline Real held_tolerance(const pwl::DiodeEventState& diodes,
         const Real vk = stamping::read_node_voltage(x, e.to);
         // a latch with its gate off holds down to I_H: its threshold sits
         // I_H/g_on above V_f (add-pwl-igbt-and-thyristor 4.2; 0 ungated)
-        return e.g_off / e.g_on
-                   * (Real{1} + std::abs(e.V_th) + std::abs(e.V_f)
-                      + std::abs(e.I_H) / e.g_on + std::abs(va - vk))
-               + Real{64} * eps * (std::abs(va) + std::abs(vk));
+        Real leak = e.g_off / e.g_on
+                    * (Real{1} + std::abs(e.V_th) + std::abs(e.V_f)
+                       + std::abs(e.I_H) / e.g_on + std::abs(va - vk));
+        // The "1" is a volt, so the leakage term is an absolute current
+        // (g_off x 1 V): a light load never reverses that far and the diode
+        // never turned off (half-wave, g_off 1e-6 S into 1 MOhm: 0 V average
+        // against 0.159 V). Capped at 1e-3 of the diode's own peak forward
+        // signal since its turn-on or the last mode change (a bridge diode at
+        // amps keeps its leakage band; after a heavy load is switched off the
+        // light one sets it). Only trbdf2 records on_peak: 0 elsewhere.
+        if (e.on_peak > Real{0}) leak = std::min(leak, Real{1e-3} * e.on_peak);
+        return leak + Real{64} * eps * (std::abs(va) + std::abs(vk));
     }
     return Real{1e-8}
            * (Real{1} + std::abs(e.V_th) + std::abs(e.V_f)

@@ -87,9 +87,9 @@ Since 3.1.0 a component can carry a placement hint that the native
 backend honours instead of its own choice:
 
 ```python
-b.set_position("V1", layer=0, slot=0)     # column 0, row 0 of the layered layout
-b.set_position("R1", layer=1, slot=0)
-b.set_position("C1", x=120.0, y=40.0)     # or absolute coordinates
+b.set_position("Vin", layer=0, slot=0)    # column 0, row 0 of the layered layout
+b.set_position("L1", layer=1, slot=0)
+b.set_position("Cout", x=120.0, y=40.0)     # or absolute coordinates
 ```
 
 `layer` / `slot` place the part in the layered layout's grid; `x` / `y`

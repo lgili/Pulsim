@@ -206,10 +206,31 @@ def test_a_gate_closing_onto_a_charged_capacitor_keeps_its_impulse(r_on, split, 
     assert r.counters["restart_substeps"] == 0
 
 
-def test_a_resolved_startup_is_not_substepped():
-    # tau = 4*dt: the mode is resolved by the step, nothing is re-taken
+def test_a_resolved_startup_is_not_substepped_with_the_judge_off(monkeypatch):
+    # tau = 4*dt: the mode is resolved by the step; with the inrush judge off
+    # (PULSIM_INRUSH_SUBSTEP=0, the off switch since 64a-10) nothing is re-taken
+    monkeypatch.setenv("PULSIM_INRUSH_SUBSTEP", "0")
     r = _run(200.0, DT / 40)
     assert r.counters["restart_substeps"] == 0
+
+
+def test_the_inrush_judge_is_on_by_default_and_sub_steps_that_start_up(monkeypatch):
+    """Round 64a-8. "Resolved" at tau = 4*dt still leaves v(out) +1.05e-2 V off the closed
+    form after the first step and the diode's energy +0.30 % high (+3.0 % at tau = dt). The
+    inrush judge sub-steps it: +4.1e-4 V, +0.021 % (+0.010 % at tau = dt). On by default
+    since round 64a-10 (no reference reading moved away from dsed, two toward it; the
+    device x h/tau energy matrix no worse in any cell); PULSIM_INRUSH_SUBSTEP=0 turns it off."""
+    dt = DT / 40
+
+    def err(r):
+        return abs(float(np.interp(dt, np.asarray(r.times), np.asarray(r.v("out")))) - _truth(200.0, dt))
+
+    monkeypatch.delenv("PULSIM_INRUSH_SUBSTEP", raising=False)
+    r1 = _run(200.0, dt)
+    assert r1.counters["restart_substeps"] > 0 and err(r1) < 2e-3
+    monkeypatch.setenv("PULSIM_INRUSH_SUBSTEP", "0")
+    r0 = _run(200.0, dt)
+    assert r0.counters["restart_substeps"] == 0 and err(r0) > 5e-3
 
 
 def _rig(g, dt, losses=False):

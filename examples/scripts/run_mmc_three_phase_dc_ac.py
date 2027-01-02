@@ -139,6 +139,8 @@ def build_plant() -> "tuple[p.CircuitBuilder, p.MmcThreePhaseDcAc, str]":
     # references everything to gnd through dc_n).
     b.add_resistor("R_star_ref", star, "dc_n", 1e6)
 
+    # the DC side floats (the arms' capacitors isolate it from the AC star): a 1 GΩ reference to ground
+    b.add_resistor("R_iso", "dc_p", "gnd", 1e9)
     return b, mmc, star
 
 

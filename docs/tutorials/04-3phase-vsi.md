@@ -81,7 +81,8 @@ spwm = p.make_three_phase_spwm_fn(
 
 The helper returns a `t -> SwitchStateMask(12)` callable that:
 - Compares one carrier at `F_CARRIER` with three sinusoidal references at `F_MOD` (0°, −120°, −240° on legs A/B/C).
-- Drives each leg's HS-LS pair complementarily, with the requested symmetric dead time (shoot-through is prevented by construction).
+- Drives each leg's HS-LS pair complementarily, with the requested dead time (shoot-through is prevented by construction).
+- Uses a sawtooth carrier (trailing-edge modulation) unless you pass `carrier="triangle"`, the centre-aligned carrier most hardware modulators use. With a dead time the carrier sets how the freewheel diodes share the current: about 8 % more loss in the low-side diodes than the high-side ones with the sawtooth, and an even split with the triangle.
 - Leaves the body-diode bits OFF; event detection turns them on when they must conduct.
 
 `dead_time = 0` keeps this first run simple. The helper declares its

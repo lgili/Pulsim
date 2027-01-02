@@ -46,6 +46,7 @@
 #include <cmath>
 #include <complex>
 #include <cstdio>
+#include <cstdlib>
 #include <limits>
 #include <numbers>
 #include <optional>
@@ -59,6 +60,10 @@ namespace pulsim::dsed {
 inline constexpr Real kExactRoundoff = std::numeric_limits<Real>::epsilon();
 /// The accepted error level of tiers 1 and 2 (`u·κ`, `u·‖Ah‖₁`).
 inline constexpr Real kExactTierBound = Real{1e-10};
+/// The pairs' defect over one step up to which the event scan's no-crossing certificate
+/// still reads them (ExactLTI::scan_basis): the certificate is a bound with its curvature
+/// scaled by (1 + κ·defect), so pairs 1e-6 off move it by at most κ·1e-6 of itself.
+inline constexpr Real kScanPairBound = Real{1e-6};
 
 /// add-exact-propagator-strategy 10.1 (D8): the fixed-step pair of one
 /// step length h, x(t+h) = Φ·x + Γ (Γ for the b the propagator was built
@@ -73,6 +78,11 @@ struct PhiGamma {
 struct ExactLTI {
     bool valid = false;        // tier 1, 2 or 4: an exact step exists
     int tier = 3;              // 4: the action of the exponential (D13), no eigenbasis
+    bool basis = false;        // V, lambda, w hold within one step (h_max): tier 1, or a tier 2
+                               // whose pairs miss only over the run horizon (the local reads)
+    bool scan_basis = false;   // V, lambda, w within kScanPairBound over one step: the event scan's
+                               // no-crossing certificate reads them (a bound, its margin below)
+    Real scan_defect = Real{0};  // the pairs' defect over one step when only the scan reads them
     Real kappa = std::numeric_limits<Real>::infinity();  // κ₂(Ṽ)
     Real norm_A1 = Real{0};    // ‖Ã‖₁ (energy coordinates)
     std::string reason;        // why not tier 1 (empty on tier 1)
@@ -143,6 +153,11 @@ struct ChordWork {
     std::vector<Eigen::Index> grow;         // modes with Re λ > 0
     Eigen::VectorXcd zdd;
     DenseMatrix S, B, C, D, A0, A1;         // n × (n+1) sums per split (exact_chord_step)
+    DenseMatrix S2, B2, C2, D2, A02, A12;   // the measured z̈'s sums, kept across the F-X-8 pass
+    Vector a2;
+    std::vector<Eigen::Index> grow2;
+    std::vector<std::pair<Real, Eigen::Index>> fails;   // the measured solve's failing probes: (step, row)
+    DenseMatrix gr;                         // one row's sums of the decaying parts g: S B C D A0 A1 × (n+1)
     // The basis-inconsistency floor (F-X-8): z̈ at the last two distinct instants of one
     // LTI flow (the caller sets `track` on the flow's calls and resets at every event, time
     // event or state kick); inconsistent: the measured z̈'s bound exceeded a row's tolerance
@@ -150,10 +165,13 @@ struct ChordWork {
     Real t = Real{0};                           // the instant of the call (set by the caller)
     const void* cur_e = nullptr;
     const void* prev_e = nullptr;
-    Real cur_t = Real{0}, prev_t = Real{0};
-    Eigen::VectorXcd cur_zdd, prev_zdd, gdd;   // gdd: z̈ with the constant parts taken out
+    const void* anc_e = nullptr;               // the flow's first call (the anchor)
+    Real cur_t = Real{0}, prev_t = Real{0}, anc_t = Real{0};
+    Eigen::VectorXcd cur_zdd, prev_zdd, anc_zdd, gdd;   // gdd: z̈ with the constant parts taken out
     Vector fu0;
-    void reset_flow() noexcept { cur_e = prev_e = nullptr; }
+    // F-X-8 second solves: run (whole), and skipped because g failed every failing probe
+    std::size_t n_g_pass = 0, n_g_skip = 0;
+    void reset_flow() noexcept { cur_e = prev_e = anc_e = nullptr; }
 };
 
 /// eˢ − 1 for complex s without cancellation at any |s|.
@@ -486,7 +504,7 @@ inline constexpr Real kPadeTheta13 = 5.371920351148152;
 [[nodiscard]] inline Real pade_defect_at(const DenseMatrix& M, Real h) {
     const DenseMatrix E = expm_aug(M * h);
     const DenseMatrix E3 = expm_aug(M * (h / Real{3}));
-    Real d = (E - E3 * E3 * E3).norm();
+    Real ds = (E - E3 * E3 * E3).norm(), dp = Real{0};
     for (int pattern = 0; pattern < 2; ++pattern) {
         DenseMatrix P = M;
         for (Eigen::Index j = 0; j < P.cols(); ++j) {
@@ -495,9 +513,23 @@ inline constexpr Real kPadeTheta13 = 5.371920351148152;
                 P(i, j) *= Real{1} + (plus ? kExactRoundoff : -kExactRoundoff);
             }
         }
-        d = std::max(d, (E - expm_aug(P * h)).norm());
+        dp = std::max(dp, (E - expm_aug(P * h)).norm());
     }
-    d /= std::max(Real{1}, E.norm());
+    const Real nE = std::max(Real{1}, E.norm());
+    // (1) reads err(E) + 3·err(E^{1/3}) of a non-dyadic h/3, whose own rounding was 100x E's
+    // on a stiff flyback mode (60-digit: E 2.9e-12, E^{1/3} 1.1e-10; the check read 3.4e-10
+    // and refused a mode on 15 of 61 1-ulp draws). When it reads within 10x of the bound and
+    // (2) passes: the least polluted of three independent scalings (h/3, h/5, h/7), so a
+    // pass is not a coin toss at the bound either (the h grid's worst read 7.8e-11 there)
+    if (ds > Real{0.1} * kExactTierBound * nE && !(dp > kExactTierBound * nE)) {
+        for (const int k : {5, 7}) {
+            const DenseMatrix Ek = expm_aug(M * (h / static_cast<Real>(k)));
+            DenseMatrix Pk = Ek;
+            for (int j = 1; j < k; ++j) Pk = (Pk * Ek).eval();
+            ds = std::min(ds, (E - Pk).norm());
+        }
+    }
+    const Real d = std::max(ds, dp) / nE;
     return std::isfinite(d) ? d : std::numeric_limits<Real>::infinity();
 }
 
@@ -540,6 +572,8 @@ inline constexpr Real kPadeTheta13 = 5.371920351148152;
         // on an empty state (the samples are the mode's algebraic solve)
         out.kappa = Real{1};
         out.tier = 1;
+        out.basis = true;   // the empty basis: the chord step bounds the whole run
+        out.scan_basis = true;
         out.valid = true;
         return out;
     }
@@ -598,24 +632,29 @@ inline constexpr Real kPadeTheta13 = 5.371920351148152;
     out.defect = q.defect;
     out.backward = q.backward / kExactRoundoff;
     if (ok) out.kappa = kappa2(Vt);   // unit columns (Eigen's, or normalised above)
+    const auto fill_basis = [&]() {
+        const Eigen::MatrixXcd Vt_inv = Vt.fullPivLu().inverse();
+        const Eigen::MatrixXcd V = dinv.asDiagonal() * Vt;
+        const Eigen::MatrixXcd V_inv = Vt_inv * out.d.asDiagonal();
+        out.V_re = V.real();
+        out.V_im = V.imag();
+        out.Vinv_re = V_inv.real();
+        out.Vinv_im = V_inv.imag();
+        out.w = V_inv * b.cast<std::complex<Real>>();
+        out.z_re.resize(n);
+        out.z_im.resize(n);
+        out.zn_re.resize(n);
+        out.zn_im.resize(n);
+        out.coef_ex.resize(n);
+        out.coef_g.resize(n);
+        out.basis = true;
+        out.scan_basis = true;
+    };
     if (ok) {
         if (kExactRoundoff * out.kappa <= kExactTierBound && q.score() <= Real{1}) {
-            const Eigen::MatrixXcd Vt_inv = Vt.fullPivLu().inverse();
-            const Eigen::MatrixXcd V = dinv.asDiagonal() * Vt;
-            const Eigen::MatrixXcd V_inv = Vt_inv * out.d.asDiagonal();
-            out.V_re = V.real();
-            out.V_im = V.imag();
-            out.Vinv_re = V_inv.real();
-            out.Vinv_im = V_inv.imag();
-            out.w = V_inv * b.cast<std::complex<Real>>();
+            fill_basis();
             out.tier = 1;
             out.valid = true;
-            out.z_re.resize(n);
-            out.z_im.resize(n);
-            out.zn_re.resize(n);
-            out.zn_im.resize(n);
-            out.coef_ex.resize(n);
-            out.coef_g.resize(n);
             return out;
         }
         out.reason = kExactRoundoff * out.kappa > kExactTierBound
@@ -624,6 +663,22 @@ inline constexpr Real kPadeTheta13 = 5.371920351148152;
                   + " > 1e-10 over the run horizon (inaccurate eigenpairs"
                   + (out.backward <= Real{64} ? ": an ill-conditioned eigenvalue cluster" : "")
                   + "; backward error = " + detail::fmt_e(out.backward) + " u)";
+        // the pairs miss only over the run horizon: the step is Pade's, but the local reads
+        // (event scan certificate, chord step, projection) span one step at most, and without
+        // them a longer t_end lost diode events (RCD clamp k = 0.999: 925 for 1197 events)
+        if (kExactRoundoff * out.kappa <= kExactTierBound) {
+            const Real d1 = H > h_max ? pair_quality(out.As, Vt, out.lambda, h_max).defect : q.defect;
+            if (d1 <= kExactTierBound) {
+                fill_basis();
+            } else if (d1 <= kScanPairBound) {
+                // the scan's certificate only: a pair defect a few ulp above 1e-10 over one step
+                // (RCD clamp k = 0.9999: 0.7e-10 .. 1.5e-10 under 1-ulp R / C changes) took the
+                // certificate away and lost a 10-ns clamp turn-on 84 ns late on 16 of 61 draws
+                fill_basis();
+                out.basis = false;
+                out.scan_defect = d1;
+            }
+        }
     } else {
         out.reason = "eigensolver failed";
     }
@@ -634,6 +689,8 @@ inline constexpr Real kPadeTheta13 = 5.371920351148152;
         out.y.resize(n);
         return out;
     }
+    out.basis = false;   // no exact step: the projection keeps its own fallback
+    out.scan_basis = false;
     out.reason += "; Pade defect = " + detail::fmt_e(out.pade_defect)
                   + " > 1e-10 at ||A*h||_1 <= " + detail::fmt_e(out.norm_A1 * h_max)
                   + ": no exact step for this mode";
@@ -800,6 +857,67 @@ inline void exact_advance_affine_into(const ExactLTI& e, const Vector& x, Real h
     out.noalias() -= e.V_im * e.zn_im;
 }
 
+/// φ₃(s) = (eˢ − 1 − s − s²/2)/s³: the Taylor series below |s| = 1
+/// (relative error ≤ ~15u above it), the closed form above.
+[[nodiscard]] inline std::complex<Real> phi3(std::complex<Real> s) {
+    if (std::abs(s) < Real{1}) {
+        std::complex<Real> term{Real{1} / Real{6}};   // s^k/(k+3)!, k = 0
+        std::complex<Real> sum = term;
+        for (int k = 1; k < 40; ++k) {
+            term *= s / static_cast<Real>(k + 3);
+            sum += term;
+            if (std::abs(term) <= std::numeric_limits<Real>::epsilon() * std::abs(sum)) break;
+        }
+        return sum;
+    }
+    return (expm1c(s) - s - Real{0.5} * s * s) / (s * s * s);
+}
+
+/// The time mean of x over [0, h] from x under ẋ = A·x + b + c0 + c1·τ
+/// (c0, c1 null: none), in closed form (wave 27, the stored rows' interval
+/// means): x̄ = φ₁(Ah)x + h·φ₂(Ah)(b + c0) + h²·φ₃(Ah)·c1, since
+/// ∫₀ʰ e^{λs}ds = hφ₁(λh), ∫₀ʰ sφ₁(λs)ds = h²φ₂(λh), ∫₀ʰ s²φ₂(λs)ds = h³φ₃(λh).
+/// Tier 2: φ₁(M)v is the last column of e^{[[M, v],[0, 0]]} for the step's
+/// augmented generator M (exact_advance_affine_into's, states 1 and τ/h).
+/// False (out untouched) on tier 4 or an invalid propagator, or h ≤ 0.
+inline bool exact_mean_into(const ExactLTI& e, const Vector& x, Real h,
+                            const Vector* c0, const Vector* c1, Vector& out) {
+    const auto n = x.size();
+    if (!e.valid || !(h > Real{0}) || (e.tier != 1 && e.tier != 2)) return false;
+    if (e.tier == 2) {
+        DenseMatrix K = DenseMatrix::Zero(n + 3, n + 3);
+        K.topLeftCorner(n, n) = e.As * h;
+        K.block(0, n, n, 1) = (c0 ? Vector(e.bs + e.d.cwiseProduct(*c0)) : e.bs) * h;
+        if (c1) K.block(0, n + 1, n, 1) = e.d.cwiseProduct(*c1) * (h * h);
+        K(n + 1, n) = Real{1};
+        K.block(0, n + 2, n, 1) = e.d.cwiseProduct(x);
+        K(n, n + 2) = Real{1};
+        ++e.n_pade;
+        const DenseMatrix E = expm_aug(K);
+        out = E.block(0, n + 2, n, 1).cwiseQuotient(e.d);
+        return true;
+    }
+    using C = std::complex<Real>;
+    // the modal coordinates as (re, im) products, as exact_advance_into (no complex n×n copy)
+    const Vector zr = e.Vinv_re * x, zi = e.Vinv_im * x;
+    Vector c0r, c0i, c1r, c1i;
+    if (c0) { c0r = e.Vinv_re * *c0; c0i = e.Vinv_im * *c0; }
+    if (c1) { c1r = e.Vinv_re * *c1; c1i = e.Vinv_im * *c1; }
+    Vector mr(n), mi(n);
+    for (Eigen::Index i = 0; i < n; ++i) {
+        const C s = e.lambda[i] * h;
+        C w0 = e.w[i];
+        if (c0) w0 += C{c0r[i], c0i[i]};
+        C zm = phi1(s) * C{zr[i], zi[i]} + h * phi2(s) * w0;
+        if (c1) zm += (h * h) * phi3(s) * C{c1r[i], c1i[i]};
+        mr[i] = zm.real();
+        mi[i] = zm.imag();
+    }
+    out.noalias() = e.V_re * mr;
+    out.noalias() -= e.V_im * mi;
+    return true;
+}
+
 /// Advance `x` by `h` under ẋ = A·x + b with the b the propagator was
 /// built with.
 [[nodiscard]] inline Vector exact_advance(const ExactLTI& e, const Vector& x,
@@ -857,22 +975,34 @@ inline void exact_advance_affine_into(const ExactLTI& e, const Vector& x, Real h
 /// mode decays faster than 8/h, or when the slowest such mode is gone
 /// (30/ρ_min) before 1e-5·h. A linear interpolant through these exact
 /// samples is within a few per cent of the jump of the true exponential,
-/// where one step of h spread the whole transient as a ramp.
+/// where one step of h spread the whole transient as a ramp. `k` sets the
+/// rate floor k/h: 8 under the output rule (its chords bound the rest), 1
+/// without it, where every row is a step end and a mode decaying within one
+/// step would be one chord in a sampled integral (a flyback's 195 ps tail on
+/// 1 ns steps read its rectifier loss +14 %). `r_cut` > 0 (rates above it are
+/// projected): the 1e-5·h floor drops to 1/8 of the fastest resolved mode's
+/// time constant; on a 10 us step it put the first sample after a resolved
+/// 1 nF switch transient, and a synchronous buck's diodes read 670x their
+/// loss from the one chord. Without a resolved mode faster than 8e5/h the
+/// samples are the floor's.
 inline void exact_fast_samples(const ExactLTI& e, Real t_e, Real h,
-                               std::vector<Real>& out) {
+                               std::vector<Real>& out, Real k = Real{8},
+                               Real r_cut = Real{0}) {
     out.clear();
     if (!e.valid || !(h > Real{0})) return;
-    Real r_lo = std::numeric_limits<Real>::infinity(), r_hi = Real{0};
+    Real r_lo = std::numeric_limits<Real>::infinity(), r_hi = Real{0}, r_res = Real{0};
     for (Eigen::Index i = 0; i < e.lambda.size(); ++i) {
         const Real r = -e.lambda[i].real();
-        if (r > Real{8} / h) {
+        if (r > k / h) {
+            if (r <= r_cut) r_res = std::max(r_res, r);
             r_lo = std::min(r_lo, r);
             r_hi = std::max(r_hi, r);
         }
     }
     if (r_hi == Real{0}) return;
     const Real s_hi = std::min(Real{30} / r_lo, h);
-    for (Real s = std::max(Real{0.125} / r_hi, Real{1e-5} * h); s < s_hi;
+    const Real s_floor = r_res > Real{0} ? std::min(Real{1e-5} * h, Real{0.125} / r_res) : Real{1e-5} * h;
+    for (Real s = std::max(Real{0.125} / r_hi, s_floor); s < s_hi;
          s *= std::numbers::sqrt2_v<Real>) {
         out.push_back(t_e + s);
     }
@@ -932,7 +1062,7 @@ inline constexpr Real kSettleTau = Real{40};
                                            const Vector* c0, const Vector* c1,
                                            const Vector& tol, Real h, bool& bounded,
                                            ChordWork& w) {
-    bounded = e.valid && e.tier == 1;
+    bounded = e.valid && e.basis;
     w.inconsistent = false;
     if (!bounded || !(h > Real{0})) return h;
     const auto n = x.size();
@@ -990,6 +1120,9 @@ inline constexpr Real kSettleTau = Real{40};
         if (w.cur_e != &e || !(w.t >= w.cur_t)) {
             w.cur_e = nullptr;
             w.prev_e = nullptr;
+            w.anc_e = &e;
+            w.anc_t = w.t;
+            w.anc_zdd = w.zdd;
         } else if (w.t > w.cur_t) {
             w.prev_e = w.cur_e;
             w.prev_t = w.cur_t;
@@ -1000,10 +1133,31 @@ inline constexpr Real kSettleTau = Real{40};
         w.cur_zdd = w.zdd;   // the measured z̈ (the next call's prediction starts from it)
         if (w.prev_e == &e && w.prev_t < w.t && w.prev_zdd.size() == n) {
             const Real dt = w.t - w.prev_t;
+            const bool anc = w.anc_e == &e && w.anc_t < w.t && w.anc_zdd.size() == n;
+            // |e^{λδ}| = e^{Re λ·δ} to a few ulp: with Re λ·δ > -0.6 (0.55) it is above 1/2
+            // whatever the rounding, and the exponential is not taken (same decisions).
+            const auto above_half = [](Real x) { return x > Real{-0.6}; };
             for (Eigen::Index k = 0; k < n; ++k) {
-                const std::complex<Real> rho = std::exp(e.lambda[k] * dt);
-                if (!(std::abs(rho) <= Real{0.5})) continue;
-                const std::complex<Real> c = (w.zdd[k] - rho * w.prev_zdd[k]) / (Real{1} - rho);
+                std::complex<Real> rho{};
+                const Eigen::VectorXcd* zp = &w.prev_zdd;
+                bool big = above_half(e.lambda[k].real() * dt);
+                if (!big) {
+                    rho = std::exp(e.lambda[k] * dt);
+                    big = !(std::abs(rho) <= Real{0.5});
+                }
+                // Calls closer than ln 2/|Re λ| never compare (the cap's own sub-steps: ten
+                // paralleled bridges, a 0.4 ps mode read |z| = 7.6e-12 unchanged at every
+                // 0.26 ps call, ρ = e^-0.65 = 0.52, so every interval split to the sample cap
+                // on a few-ulp draw); the flow's first call is then the reference, the same
+                // closed form over a longer span.
+                if (big && anc) {
+                    if (above_half(e.lambda[k].real() * (w.t - w.anc_t))) continue;
+                    rho = std::exp(e.lambda[k] * (w.t - w.anc_t));
+                    zp = &w.anc_zdd;
+                    big = !(std::abs(rho) <= Real{0.5});
+                }
+                if (big) continue;
+                const std::complex<Real> c = (w.zdd[k] - rho * (*zp)[k]) / (Real{1} - rho);
                 if (c == std::complex<Real>{0}) continue;
                 if (!sub) w.gdd = w.zdd;
                 w.gdd[k] -= c;
@@ -1098,8 +1252,40 @@ inline constexpr Real kSettleTau = Real{40};
     if (rows_p && r > n) w.tyf = w.fu.tail(r - n);
     else w.tyf.resize(0);
     const Eigen::Map<const Vector> tol_e(w.te.data(), r);
-    // whether step d satisfies the bound for every component
-    auto fits = [&](Real d) { return bound(d) && (w.eb.array() <= tol_e.array()).all(); };
+    // one row of bound(): S + q·min(B, |A0| + d·C, |A0| + d·|A1| + d²/2·D), each product in a
+    // statement of its own (no contraction: the bits of bound()'s packet operations unless an
+    // operand of the min is NaN, where Eigen keeps or drops it by packet type).
+    const auto row_bound = [](Real S, Real B, Real C, Real D, Real A0, Real A1, Real d, Real d2,
+                              Real q) {
+        const auto mn = [](Real a, Real b) {
+            return (a != a || b != b) ? std::numeric_limits<Real>::quiet_NaN() : (b < a ? b : a);
+        };
+        const Real a0 = std::abs(A0);
+        const Real dc = d * C;
+        const Real t1 = a0 + dc;
+        const Real da = d * std::abs(A1);
+        const Real u = a0 + da;
+        const Real dd = d2 * D;
+        const Real t2 = u + dd;
+        const Real m = q * mn(mn(B, t1), t2);
+        return S + m;
+    };
+    // whether step d satisfies the bound for every component; a failed probe is kept with
+    // its first failing row (w.fails) for the F-X-8 pass below
+    auto fits = [&](Real d) {
+        if (!bound(d)) {   // not finite: no row
+            w.fails.emplace_back(d, Eigen::Index{-1});
+            return false;
+        }
+        if ((w.eb.array() <= tol_e.array()).all()) return true;
+        for (Eigen::Index j = 0; j < r; ++j) {
+            if (!(w.eb[j] <= tol_e[j])) {
+                w.fails.emplace_back(d, j);
+                break;
+            }
+        }
+        return false;
+    };
     // w.fu: each row's floor where the bound at the step taken needed it, else 0
     auto floored = [&] {
         w.fu = (w.eb.array() > tol.array()).select(w.fu, Real{0});
@@ -1125,16 +1311,111 @@ inline constexpr Real kSettleTau = Real{40};
         return lo;
     };
     w.fu0 = w.fu;
+    w.fails.clear();
     const Real d = solve();
     if (!(sub && bounded && d < h)) return d;
-    // F-X-8: the same with the decaying parts g (a step it allows beyond d is counted)
+    // The pass below returns max(d, d_g), and d_g > d only when g fits a probe of the
+    // bisection above that the measured z̈ failed: both bisections probe the same steps
+    // until their first disagreement, and one where g fails ends below d. So g is read first
+    // on the failing row of each failed probe alone (sums()' and bound()'s own operations on
+    // that row, the same bits): when it fails them all the pass could only return d and
+    // leave the state as it is now. (It ran whole on nearly every call since the flow's
+    // first call became a reference: 1.3-1.6x the engine time of 3.1.0.)
+    static const bool full_g_pass = std::getenv("PULSIM_TEST_CHORD_FULL_G_PASS") != nullptr;
+    if (!full_g_pass && !w.fails.empty()) {
+        Eigen::Index jr = -1;
+        const auto g_row = [&](Eigen::Index j) {
+            w.gr.resize(6, n + 1);
+            w.gr.col(n).setZero();
+            w.gr(0, 0) = Real{0};
+            for (Eigen::Index q = n - 1; q >= 0; --q) {
+                const Eigen::Index k = e.chord_order[static_cast<std::size_t>(q)];
+                const Real a = e.lambda[k].real() > Real{0} ? Real{0} : std::abs(w.gdd[k]);
+                const std::complex<Real> zl = w.gdd[k] * e.lambda[k];
+                const Real v = e.chord_vabs(j, k);
+                const Real pb = v * a;
+                w.gr(1, q) = w.gr(1, q + 1) + pb;
+                const Real sc = a * std::abs(e.lambda[k]);
+                const Real pc = v * sc;
+                w.gr(2, q) = w.gr(2, q + 1) + pc;
+                const Real sd = a * std::norm(e.lambda[k]);
+                const Real pd = v * sd;
+                w.gr(3, q) = w.gr(3, q + 1) + pd;
+                const Real p0 = Pre(j, k) * w.gdd[k].real();
+                const Real s0 = w.gr(4, q + 1) + p0;
+                const Real m0 = Pim(j, k) * w.gdd[k].imag();
+                w.gr(4, q) = s0 - m0;
+                const Real p1 = Pre(j, k) * zl.real();
+                const Real s1 = w.gr(5, q + 1) + p1;
+                const Real m1 = Pim(j, k) * zl.imag();
+                w.gr(5, q) = s1 - m1;
+            }
+            for (Eigen::Index q = 0; q < n_sat; ++q) {
+                const Eigen::Index k = e.chord_order[static_cast<std::size_t>(q)];
+                const Real a = e.lambda[k].real() > Real{0} ? Real{0} : std::abs(w.gdd[k]);
+                const Real ss = a * e.chord_s[q];
+                const Real ps = e.chord_vabs(j, k) * ss;
+                w.gr(0, q + 1) = w.gr(0, q) + ps;
+            }
+        };
+        bool g_fails_all = true;
+        for (const auto& [dm, j] : w.fails) {
+            Real gB = Real{0}, gC = Real{0}, gD = Real{0};   // the growing modes at this probe
+            bool finite = true;
+            for (const Eigen::Index k : w.grow) {
+                const Real m = std::abs(w.gdd[k]) * std::exp(e.lambda[k].real() * dm);
+                if (!std::isfinite(m)) {
+                    finite = false;
+                    break;
+                }
+                if (j < 0) continue;
+                const Real vk = e.chord_vabs(j, k);
+                const Real pb = vk * m;
+                gB = gB + pb;
+                const Real mc = m * std::abs(e.lambda[k]);
+                const Real pc = vk * mc;
+                gC = gC + pc;
+                const Real md = m * std::norm(e.lambda[k]);
+                const Real pd = vk * md;
+                gD = gD + pd;
+            }
+            if (!finite) continue;   // g has no finite bound at this probe: it fails it
+            if (j < 0) {             // the measured z̈ had none and g has one: the pass decides
+                g_fails_all = false;
+                break;
+            }
+            if (j != jr) g_row(jr = j);
+            const Real q = dm * dm / Real{8};
+            const auto i = static_cast<Eigen::Index>(
+                std::lower_bound(e.chord_s.data(), e.chord_s.data() + n_sat, q) - e.chord_s.data());
+            const Real v = row_bound(w.gr(0, i), w.gr(1, i) + gB, w.gr(2, i) + gC, w.gr(3, i) + gD,
+                                     w.gr(4, i), w.gr(5, i), dm, dm * dm / Real{2}, q);
+            if (v != v || v <= tol_e[j]) {   // g fits it, or a NaN: the pass decides
+                g_fails_all = false;
+                break;
+            }
+        }
+        if (g_fails_all) {
+            ++w.n_g_skip;
+            return d;
+        }
+    }
+    ++w.n_g_pass;
+    // F-X-8: the same with the decaying parts g (a step it allows beyond d is counted).
+    // The measured z̈'s sums are set aside and put back (they were computed a second time).
+    const auto swap_sums = [&] {
+        w.S.swap(w.S2); w.B.swap(w.B2); w.C.swap(w.C2); w.D.swap(w.D2);
+        w.A0.swap(w.A02); w.A1.swap(w.A12); w.a.swap(w.a2); w.grow.swap(w.grow2);
+    };
+    swap_sums();
     w.zdd.swap(w.gdd);
+    w.a.resize(n);
     sums();
     w.fu = w.fu0;
     Real dg = solve();
     if (!bounded) bounded = true, dg = d;   // g has no bound: keep the measured step
     w.zdd.swap(w.gdd);   // back to the measured z̈
-    sums();
+    swap_sums();
     const Real dt = dg > d ? dg : d;
     if (!bound(dt)) w.eb = w.te;   // a growing term without a finite bound: report the tolerance
     w.fu = w.fu0;
@@ -1165,7 +1446,7 @@ inline constexpr Real kSettleTau = Real{40};
 /// quasi-static value −w/λ. False when tier 1 is not available.
 inline bool exact_project_slow(const ExactLTI& e, Vector& x,
                                Real fast_threshold) {
-    if (e.tier != 1 || !(fast_threshold > Real{0})) {
+    if (!e.basis || !(fast_threshold > Real{0})) {
         return false;
     }
     const auto n = x.size();

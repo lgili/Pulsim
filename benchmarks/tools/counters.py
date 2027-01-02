@@ -16,6 +16,7 @@ pinned) its accept / reject / event counts.
 from __future__ import annotations
 
 import argparse
+import math
 import sys
 import time
 import warnings
@@ -31,6 +32,7 @@ from analytic import BY_ID  # noqa: E402
 import pulsim  # noqa: E402
 
 MANIFEST = ROOT / "manifests" / "perf_counters.yaml"
+NEWTON_FIELDS = ("factorizations", "factor_skips", "partial_refactors")
 SLACK = {"pwl": 1.0, "trbdf2": 1.02, "dsed": 1.02}
 CACHE_FIELDS = ("event_builds", "event_hits", "event_refactors", "rank1_hits",
                 "multi_bit_rank1_hits", "full_refactor_hits", "fallbacks", "segment_evictions")
@@ -56,6 +58,21 @@ def _saturable():
     return b, None
 
 
+def _rect(n=51):
+    # the rectifier ladder of python/tests/test_newton_persistent_solver.py: above the 32
+    # unknowns where the Newton partial refactor turns on
+    b = pulsim.CircuitBuilder()
+    b.add_sine_voltage_source("Vs", "a", "gnd", 0.0, 100.0, 50.0)
+    b.add_shockley_diode("D1", "a", "n0", 1e-9)
+    for k in range(n):
+        b.add_inductor(f"L{k}", f"n{k}", f"m{k}", 1e-5)
+        b.add_resistor(f"R{k}", f"m{k}", f"n{k + 1}", 0.1)
+        b.add_capacitor(f"C{k}", f"n{k + 1}", "gnd", 1e-6)
+    b.add_capacitor("Co", f"n{n}", "gnd", 1e-4)
+    b.add_resistor("RL", f"n{n}", "gnd", 50.0)
+    return b, pulsim.make_combined_switch_fn(b.graph.num_switches, [])
+
+
 def _analytic(cid):
     c = BY_ID[cid]
     return lambda: c.build(1.0), c.t_end, c.dt
@@ -77,6 +94,7 @@ CIRCUITS = {
     "hard_switched_rc": _analytic("hard_switched_rc"),
     "shockley_op": _analytic("shockley_op"),
     "saturable_rl": (lambda: _saturable(), 2e-3, 1e-6),
+    "rectifier_ladder51": (lambda: _rect(), 4e-4, 1e-6),
     "half_bridge_inverter": _v1("circuits/switching/inverter/half_bridge_inverter.yaml"),
     "three_phase_diode_rectifier": _v1("circuits/three_phase/three_phase_diode_rectifier.yaml"),
     "buck_mosfet_nonlinear": _v1("circuits/switching/buck/buck_mosfet_nonlinear.yaml"),
@@ -93,6 +111,14 @@ SKIP = {
 }
 
 
+def _newton(res) -> dict:
+    """Newton factorisation work, for runs that iterate (speed plan item 4)."""
+    nw = res.newton
+    if not nw.iterations:
+        return {}
+    return {f"newton.{f}": int(getattr(nw, f)) for f in NEWTON_FIELDS}
+
+
 def count(name: str, engine: str) -> dict:
     """Counters of one run; raises the engine's refusal unchanged."""
     build, t_end, dt = CIRCUITS[name]
@@ -107,10 +133,10 @@ def count(name: str, engine: str) -> dict:
         out.update(n_steps=len(res.times), n_dt_retries=len(res.dt_retries),
                    n_event_iterations=int(sum(res.event_iteration_count)),
                    n_commutations=len(res.commutation_events))
-        return out
+        return {**out, **_newton(res)}
     if engine == "trbdf2":
         res = pulsim.simulate(b, t_end, engine="trbdf2", **kw)
-        return {f: int(res._trbdf2_stats[f]) for f in TRBDF2_FIELDS}
+        return {**{f: int(res._trbdf2_stats[f]) for f in TRBDF2_FIELDS}, **_newton(res)}
     res = pulsim.simulate(b, t_end, engine="dsed", integrator="rk45", **kw)
     return {f: int(getattr(res, f)) for f in DSED_FIELDS}
 
@@ -119,12 +145,23 @@ def check(frozen: dict, name: str, engine: str, got: dict) -> tuple:
     """(failures, reminders) for one cell."""
     bad, better = [], []
     for k, v in frozen.items():
-        g = sum(got[f] for f in k.split("+"))   # "a+b+c" bounds a sum (its split is a round-off draw)
+        floor = k.startswith("min:")   # "min:a" is a lower bound: a > 0 proves a feature still runs
+        fields = k.removeprefix("min:").split("+")
+        if missing := [f for f in fields if f not in got]:   # a lost counter fails, never reads 0
+            bad.append(f"{name} / {engine} / {k}: counter missing ({', '.join(missing)})")
+            continue
+        g = sum(got[f] for f in fields)   # "a+b+c" bounds a sum (its split is a round-off draw)
+        if floor:
+            if g < v:
+                bad.append(f"{name} / {engine} / {k}: {g} < minimum {v}")
+            continue
         limit = v * SLACK[engine]
         if g > limit:
             bad.append(f"{name} / {engine} / {k}: {g} > frozen {v}"
                        + (f" x {SLACK[engine]}" if SLACK[engine] != 1.0 else ""))
-        elif v and g < 0.95 * v:
+        # a re-freeze moves the value only if ceil(1.01 x g) (the freeze rule) is below it:
+        # newton.factorizations 4 against frozen 5 = ceil(1.01 x 4) is no reminder
+        elif v and g < 0.95 * v and math.ceil(1.01 * g) < v:
             better.append(f"{name} / {engine} / {k}: {g} < 0.95 x frozen {v} - re-freeze")
     return bad, better
 
@@ -150,8 +187,9 @@ def main(argv=None) -> int:
                 out[name][engine] = {"refused": type(ex).__name__}
                 continue
             cell = frozen.get(name, {}).get(engine, {"refused": 1})
-            sums = {k: v for k, v in cell.items() if "+" in k}   # a re-freeze keeps a sum bound as it is
-            summed = {f for k in sums for f in k.split("+")}
+            # a re-freeze keeps a sum bound and a lower bound as they are
+            sums = {k: v for k, v in cell.items() if "+" in k or k.startswith("min:")}
+            summed = {f for k in sums if "+" in k for f in k.split("+")}
             out[name][engine] = {**sums, **{k: v for k, v in got.items() if k not in summed}}
             wall = time.perf_counter() - t0
             if not args.freeze and "refused" not in cell and "skipped" not in cell:

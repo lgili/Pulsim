@@ -84,11 +84,25 @@ struct SymbolicAnalysis {
     int ordering = 0;                  // backend-specific ordering tag
 };
 
+/// add-variable-nominal-and-units 4.1 (design 5.3): the nominal of each residual row (rho) and
+/// of each unknown (nu), original numbering. The factor's singular-pivot test reads the pivot
+/// on the scaled matrix D_rho^-1 J D_nu: |pivot| < 1e-14 x min(1, rho_r / nu_c). Only the
+/// relaxing direction: a circuit of nanoamperes (g_off 1e-15 S at 100 V / 1e-5 A nominals) is
+/// the same matrix as its ampere copy times 1e-6 and factors like it; the test is never
+/// stricter than the absolute one, and the pivot choice is unchanged.
+struct PivotNominal {
+    std::vector<Real> rho, nu;
+};
+
 template <typename Scalar = Real>
 class DirectSolverT {
 public:
     using MatrixType = MatrixT<Scalar>;
     using VectorType = VectorT<Scalar>;
+
+    /// add-variable-nominal-and-units 4.1: declared nominals for the singular-pivot test
+    /// (PivotNominal). A backend without such a test ignores it.
+    virtual void set_pivot_nominal(std::shared_ptr<const PivotNominal>) noexcept {}
 
     DirectSolverT() = default;
     virtual ~DirectSolverT() = default;
@@ -228,6 +242,19 @@ public:
         static thread_local VectorType rhs;
         rhs = -(a + c);
         solve(rhs, x);
+    }
+
+    /// Newton speed plan item 6 (update-newton-persistent-solver 5.3): order these ORIGINAL
+    /// columns last at the next `analyze` (a stable partition of the fill-reducing order), so
+    /// `refactor_trailing` can redo only them. Default: ignored.
+    virtual void set_trailing_columns([[maybe_unused]] std::span<const Index> cols) {}
+    /// Did the last `analyze` put the trailing columns last? Default: no.
+    [[nodiscard]] virtual bool trailing_active() const noexcept { return false; }
+    /// Refactorise `M` when only its trailing columns' values changed since the last
+    /// successful factorisation: bit for bit what `factorize(M)` would produce. False (and
+    /// the factor invalid) when not possible or on a singular pivot: call `factorize`.
+    [[nodiscard]] virtual bool refactor_trailing([[maybe_unused]] const MatrixType& M) {
+        return false;
     }
 };
 

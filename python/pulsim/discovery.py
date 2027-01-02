@@ -282,7 +282,7 @@ _CATEGORIES: dict[str, list[_Entry]] = {
 
     "Transform blocks (v1 parity)": [
         _Entry("ClarkeTransform",
-               "abc → αβ0 (power-invariant convention)",
+               "abc → αβ0 (amplitude-invariant convention)",
                "First stage of dq vector control on 3-phase systems."),
         _Entry("InverseClarkeTransform",
                "αβ0 → abc",

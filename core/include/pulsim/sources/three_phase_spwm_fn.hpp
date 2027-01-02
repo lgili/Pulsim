@@ -16,8 +16,9 @@
 //   m_b(t) = M · sin(ω·t + φ − 2π/3)        (lags A by 120°)
 //   m_c(t) = M · sin(ω·t + φ − 4π/3)        (lags A by 240°)
 //
-// Each leg uses the same symmetric dead-time pair convention
-// from `make_dead_time_pwm_pair_fn` / `make_spwm_pair_fn`,
+// Each leg uses the dead-time pair convention of
+// `make_spwm_pair_fn` (sawtooth by default: the outgoing switch
+// turns off dead_time early; or the centre-aligned triangle),
 // so shoot-through never happens on any leg.
 //
 // The time-averaged mid-points produce a balanced 3-phase
@@ -37,6 +38,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
 #include <numbers>
 
 namespace pulsim::sources {
@@ -62,7 +64,8 @@ struct ThreePhaseLegIndices {
 /// inserted at each commutation on every leg.
 /// `next_edge_after(t)` bisects the crossings like
 /// `make_spwm_pair_fn` (same carrier_frequency >
-/// pi · M · modulation_frequency assumption).
+/// pi · M · modulation_frequency assumption). `carrier` as in
+/// `make_spwm_pair_fn` (Sawtooth default, or centre-aligned Triangle).
 [[nodiscard]] inline SwitchSchedule
 make_three_phase_spwm_fn(
     Real carrier_frequency,
@@ -72,7 +75,8 @@ make_three_phase_spwm_fn(
     Size num_switches,
     Real dead_time,
     Real modulation_phase = Real{0},
-    Real carrier_phase    = Real{0}) {
+    Real carrier_phase    = Real{0},
+    Carrier carrier       = Carrier::Sawtooth) {
     if (carrier_frequency <= Real{0}) {
         return constant_schedule(topology::SwitchStateMask{num_switches});
     }
@@ -93,6 +97,32 @@ make_three_phase_spwm_fn(
         return Real{0.5} + Real{0.5} *
             std::clamp(modulation_index * ref, Real{-1}, Real{1});
     };
+    if (carrier == Carrier::Triangle) {
+        return SwitchSchedule{
+            [T_c, d, duty_at, carrier_phase, legs, num_switches](Real t) {
+                const auto p = pwm_phase::cycle_position(t, carrier_phase, T_c);
+                topology::SwitchStateMask mask{num_switches};
+                const std::array<std::array<Size, 2>, 3> idx{{
+                    {legs.hs_a, legs.ls_a},
+                    {legs.hs_b, legs.ls_b},
+                    {legs.hs_c, legs.ls_c}}};
+                for (int leg = 0; leg < 3; ++leg) {
+                    detail::stamp_leg(mask,
+                        detail::triangle_state(p, detail::triangle_thresholds(duty_at(leg, t), d)),
+                        idx[leg][0], idx[leg][1]);
+                }
+                return mask;
+            },
+            [T_c, d, duty_at, carrier_phase](Real t) {
+                Real best = std::numeric_limits<Real>::infinity();
+                for (int leg = 0; leg < 3; ++leg) {
+                    best = std::min(best, detail::triangle_next_edge(
+                        t, carrier_phase, T_c, d,
+                        [&](Real tau) { return duty_at(leg, tau); }));
+                }
+                return best;
+            }};
+    }
     return SwitchSchedule{
         [T_c, d, duty_at, carrier_phase, legs, num_switches](Real t) {
             // Carrier position within the current period.

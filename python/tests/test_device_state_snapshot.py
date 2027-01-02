@@ -17,6 +17,25 @@ import pulsim as p
 from pulsim._pulsim import SolverSnapshot
 
 
+def _span(snap, name):
+    """(offset, length) of one block of ``dev_state`` in its layout."""
+    widths = {"linear_companion": 2, "saturable_inductor": 7,
+              "nonlinear_capacitor": 3, "lauritzen_diode": 2, "igbt_tail": 2,
+              "pmsm_mna": 9, "external_device": 1}
+    off = 0
+    for n, c in zip(snap.dev_layout_names, snap.dev_layout):
+        if n == name:
+            return off, int(c) * widths[n]
+        off += int(c) * widths[n]
+    raise KeyError(name)
+
+
+def _block(snap, name):
+    """One block of ``dev_state``."""
+    off, n = _span(snap, name)
+    return list(snap.dev_state)[off:off + n]
+
+
 def _all_kinds():
     """A Coss, a Lauritzen diode, a saturable inductor, an IGBT with a
     tail, PWL diodes and linear L / C in one circuit."""
@@ -59,6 +78,7 @@ def _trbdf2(t_end, **kw):
                       switch_fn=fn, **kw)
 
 
+@pytest.mark.deprecated_surface
 def test_the_snapshot_holds_every_block_in_one_vector():
     snap = _pwl(2e-5).final_snapshot
     names = list(snap.dev_layout_names)
@@ -84,18 +104,18 @@ def test_each_block_holds_its_device_s_state_at_the_end(engine):
     charge after its turn-off."""
     res = {"pwl": _pwl, "trbdf2": _trbdf2}[engine](4.27e-5)
     snap = res.final_snapshot
-    sat = list(snap.saturable_history)
+    sat = _block(snap, "saturable_inductor")
     assert sat[1] == pytest.approx(np.asarray(res.i("L"))[-1], rel=1e-12)
     v_l = np.asarray(res.v("sw"))[-1] - np.asarray(res.v("out"))[-1]
     assert sat[2] == pytest.approx(v_l, rel=1e-9)
     assert sat[0] > 0.0                                # flux, i > 0
-    coss = list(snap.coss_history)
+    coss = _block(snap, "nonlinear_capacitor")
     v_cj = np.asarray(res.v("vin"))[-1] - np.asarray(res.v("sw"))[-1]
     assert coss[0] == pytest.approx(v_cj, rel=1e-9, abs=1e-12)
-    assert list(snap.igbt_tail_history)[0] > 0.0      # stored tail charge
+    assert _block(snap, "igbt_tail")[0] > 0.0        # stored tail charge
     # Lauritzen q_M ~ tau * i_D near steady conduction (tau = 1e-7 s):
     # tells its block from the IGBT tail's, which is 2 wide as well
-    q_m = list(snap.lauritzen_history)[0]
+    q_m = _block(snap, "lauritzen_diode")[0]
     assert q_m == pytest.approx(1e-7 * np.asarray(res.i("RL"))[-1], rel=2e-2)
     assert np.array_equal(np.asarray(snap.x), np.asarray(res.states)[-1])
 
@@ -128,19 +148,53 @@ def test_split_fixed_step_run_is_the_continuous_one_bit_for_bit(t_split, path):
                           np.asarray(full.final_snapshot.dev_state))
 
 
-def test_a_snapshot_without_a_grid_restarts_the_grid_at_its_t():
-    """A 2.0 / version-3 pickle, a hand-built or a variable-step snapshot
-    carries no grid: the resumed grid starts at t_start, as before (within
-    1e-9 of scale of the continuous run, not bit for bit)."""
-    full = _pwl(1e-4)
+def _gridless_resume_err(full, perturb=None):
+    """Per-sample deviation (of each state's scale) of a grid-less resume at 4.2e-5 s from the
+    continuous run, and the mask of the samples in (5e-5, 5e-5 + 2 dt]: the IGBT gate's fall."""
     snap = _pwl(4.2e-5).final_snapshot
     snap.grid_origin = float("nan")
+    if perturb is not None:
+        perturb(snap)
     second = _pwl(1e-4, resume_from=snap)
     i0 = int(np.searchsorted(np.asarray(full.times), snap.t))
     x2 = np.asarray(second.states)
     x_full = np.asarray(full.states)[i0:i0 + len(x2)]
+    t = np.asarray(full.times)[i0:i0 + len(x2)]
     scale = np.abs(x_full).max(axis=0) + 1e-12
-    assert (np.abs(x_full - x2[:len(x_full)]) / scale).max() < 1e-9
+    err = (np.abs(x_full - x2[:len(x_full)]) / scale).max(axis=1)
+    return err, (t > 5e-5) & (t <= 5e-5 + 2 * 2e-8 + 1e-15)
+
+
+def test_a_snapshot_without_a_grid_restarts_the_grid_at_its_t():
+    """A 2.0 / version-3 pickle, a hand-built or a variable-step snapshot
+    carries no grid: the resumed grid starts at t_start, as before (within
+    1e-9 of scale of the continuous run, not bit for bit).
+
+    Within 2 dt after the IGBT gate's fall the bound is 1e-6 of scale. The resumed grid is
+    1.4e-20 s off the continuous one; both runs take the same path (the same restart stages,
+    tail and Lauritzen charges equal to 17 digits at 5.002e-5 s), but the diode crossing
+    located in the step after the edge stops at 5.0024811260652867e-5 s on one run and
+    5.0024811260716605e-5 s on the other (6.4e-17 s, 1.3e-8 of the 4.8e-9 s cut: the
+    locator's own termination), and the restart probe's right limit at that cut moves with
+    V(c)'s slew in the 10 ns ramp: 7e9 V/s x 6.4e-17 s = 4.5e-7 V = 4.47e-9 of the 100 V
+    scale (measured 2026-12-19). With the slew at most 100 V / 1e-8 s, 1e-6 of scale
+    (1e-4 V) allows a stop 1e-14 s apart; the run is 34.7 V from the converged value there
+    (25.389 V, trbdf2 rtol 1e-10 and pwl dt/256) by step error alone."""
+    full = _pwl(1e-4)
+    err, ramp = _gridless_resume_err(full)
+    assert ramp.sum() == 2
+    assert err[~ramp].max() < 1e-9
+    assert err[ramp].max() < 1e-6
+
+    # control: a resume that loses 1e-5 of the IGBT tail charge fails the 1e-9 bound outside
+    # the window (measured 3.8e-9 for a 1e-6 loss)
+    def lose_tail(snap):
+        off, _ = _span(snap, "igbt_tail")
+        state = list(snap.dev_state)
+        state[off] *= 1.0 - 1e-5
+        snap.dev_state = state
+    err, ramp = _gridless_resume_err(full, lose_tail)
+    assert err[~ramp].max() > 1e-9
 
 
 @pytest.mark.parametrize("first_engine,second_engine",
@@ -212,7 +266,11 @@ def test_a_lost_coss_block_is_caught_in_both_directions(first_engine,
     the lost charge through the conducting D1."""
     first = _RUN[first_engine](_T_SPLIT)
     snap = first.final_snapshot
-    snap.coss_history = [0.0] * len(list(snap.coss_history))
+    off, n_coss = _span(snap, "nonlinear_capacitor")
+    assert n_coss == 3
+    state = list(snap.dev_state)
+    state[off:off + n_coss] = [0.0] * n_coss      # the block dropped
+    snap.dev_state = state
     second = _RUN[second_engine](1e-4, resume_from=snap)
     full = _RUN[second_engine](1e-4)
     errs = _seam_errors(second_engine, second, full)
@@ -260,6 +318,7 @@ def test_a_snapshot_of_another_circuit_is_refused_by_block_name():
                        resume_from=snap)
 
 
+@pytest.mark.deprecated_surface
 def test_a_pulsim_2_0_pickle_resumes_like_the_snapshot_it_came_from():
     first = _pwl(4.2e-5)
     snap = first.final_snapshot
@@ -280,6 +339,7 @@ def test_a_pulsim_2_0_pickle_resumes_like_the_snapshot_it_came_from():
     assert np.array_equal(np.asarray(a.states), np.asarray(b.states))
 
 
+@pytest.mark.deprecated_surface
 def test_a_dev_state_without_its_layout_is_refused():
     snap = _pwl(4.2e-5).final_snapshot
     values = list(snap.dev_state)
@@ -321,6 +381,7 @@ def test_a_version_3_pickle_loads_and_resumes_on_a_restarted_grid():
     assert np.array_equal(np.asarray(a.states), np.asarray(b.states))
 
 
+@pytest.mark.deprecated_surface
 @pytest.mark.parametrize("path", ["legacy", "interface"])
 def test_every_pickle_layout_resumes_the_stored_charge_kinds_on_both_paths(path):
     """Every layout this Pulsim reads (2.0: 10/11/12 fields; version 3:

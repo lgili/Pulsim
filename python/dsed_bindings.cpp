@@ -56,6 +56,7 @@
 #include "pulsim/dsed/design_batch.hpp"
 #include "pulsim/dsed/period_thermal.hpp"
 #include "pulsim/ir/circuit.hpp"
+#include "pulsim/sim/options.hpp"
 #include "pulsim/analysis/cancellation.hpp"
 #include "pulsim/dsed/step_controller.hpp"
 #include "pulsim/dsed/stiffness_detector.hpp"
@@ -77,6 +78,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <numbers>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -393,11 +395,13 @@ public:
     }
 
     PyMask operator()(Real t) const {
+        const pulsim_bindings_common::InSwitchFn in_fn;   // a graph get() made here decides a gate
         return PyMask{fn_(t)};
     }
 
     Real next_edge_after(Real t) const {
         if (has_nea_) {
+            const pulsim_bindings_common::InSwitchFn in_fn;
             return nea_attr_(t).cast<Real>();
         }
         return search_.next_edge(
@@ -516,6 +520,13 @@ py::array_t<double> reconstruct_full_states(
     for (py::ssize_t j = 0; j < n_mna; ++j) {
         ptr[j] = first[j];
     }
+    // a refined mode's row is rounded once from its double-double map (refine_full_into)
+    constexpr bool kRefine = requires {
+        adapter.refine_full_into(Real{0}, xbuf, Eigen::Map<pulsim::Vector>(ptr, n_mna), Real{0});
+    };
+    if constexpr (kRefine) {
+        adapter.refine_full_into(res.times[0], xbuf, Eigen::Map<pulsim::Vector>(ptr, n_mna), Real{0});
+    }
     for (std::size_t i = 1; i < n; ++i) {
         if constexpr (requires { adapter.set_continuous_mode_signature(pulsim::Size{0}); res.step_cont_sigs; }) {
             if (use_step_csig && res.step_cont_sigs[i] != res.step_cont_sigs[i - 1]) {
@@ -549,6 +560,10 @@ py::array_t<double> reconstruct_full_states(
             for (py::ssize_t j = 0; j < n_mna; ++j) {
                 row[j] = full[j];
             }
+        }
+        if constexpr (kRefine) {   // xbuf: the state state_of(i) just returned
+            adapter.refine_full_into(res.times[i], xbuf, Eigen::Map<pulsim::Vector>(row, n_mna),
+                                     left_by(i));
         }
     }
     if constexpr (requires { adapter.set_continuous_mode_signature(pulsim::Size{0}); }) {
@@ -603,11 +618,29 @@ void reinit_records_into(AdapterT& adapter, const ResultT& res, py::dict& d) {
             rd["lambda"] = r.lambda;
             rd["dW"] = r.dW;
             rd["projection_gap"] = r.projection_gap;
+            if (!r.charges.empty()) rd["charges"] = r.charges;
+            if (!r.areas.empty()) {
+                rd["area_nodes"] = r.area_nodes;
+                rd["areas"] = r.areas;
+            }
+            if (!r.energy_devices.empty()) {   // energies empty: a split that is not exact
+                rd["energy_devices"] = r.energy_devices;
+                rd["energies"] = r.energies;
+            }
             rd["sample"] = sample;
             out.append(std::move(rd));
         }
     }
     d["reinit_records"] = std::move(out);
+}
+
+// A stored row of a refined mode, rounded once from its double-double map
+// (adapter.refine_full_into); every other row is left as it was written.
+template <class AdapterT, class OutT>
+void refine_row_(AdapterT& adapter, Real t, const pulsim::Vector& x, OutT&& out, Real left_by) {
+    if constexpr (requires { adapter.refine_full_into(t, x, out, left_by); }) {
+        adapter.refine_full_into(t, x, out, left_by);
+    }
 }
 
 // recover_full(t, x) into `out` (sized n_mna): bit for bit, without a heap block
@@ -622,6 +655,15 @@ void recover_as_full_(AdapterT& adapter, Real t, const pulsim::Vector& x, OutT&&
     } else {
         out = adapter.recover_full(t, x);
     }
+}
+
+// recover_as_full_, then a refined mode's exact rounding: what the readers take (the
+// interval means' and products' sample points). Not for a comparison against
+// recover_full_into's plain row.
+template <class AdapterT, class OutT>
+void recover_refined_(AdapterT& adapter, Real t, const pulsim::Vector& x, OutT&& out) {
+    recover_as_full_(adapter, t, x, out);
+    refine_row_(adapter, t, x, out, Real{0});
 }
 
 template <class AdapterT, class ResultT>
@@ -738,6 +780,8 @@ void reconstruct_right_limits(AdapterT& adapter, const ResultT& res,
                 recover_as_full_(adapter, res.times[i], xs,
                                  Eigen::Map<pulsim::Vector>(sp + j * n_mna, n_mna));
             }
+            refine_row_(adapter, res.times[i], xs,
+                        Eigen::Map<pulsim::Vector>(sp + j * n_mna, n_mna), Real{0});
             for (py::ssize_t c = 0; c < n_sw; ++c) {
                 wp[j * n_sw + c] = mask.get(static_cast<pulsim::Size>(c));
             }
@@ -749,6 +793,715 @@ void reconstruct_right_limits(AdapterT& adapter, const ResultT& res,
         }
         d["right_limit_states"] = std::move(st);
         d["right_limit_switch_states"] = std::move(sw);
+    }
+}
+
+/// wave 27: the exact time mean of the full MNA vector over each stored interval,
+/// as (t0, t1, states): the chord between two rows is within the output rule's
+/// tolerance at best (a few 1e-6 of an average) and nowhere near where its sample
+/// cap bit (a 1.6 GHz ring read 2590 V for 24 V). The reduced mean is the mode's
+/// closed form from the row before (exact_mean_state_into), taken only where that
+/// row's flow is the interval's (its post-event mask is the step's) and lands on
+/// the stored left limit (1e-9 of the states' scale: a kick or a corrected state is
+/// skipped). The recovery is affine in the state, so the full mean is the 3-point
+/// Gauss-Legendre mean of recover_full(t_g, x̄): exact for the state part, and for
+/// sources of degree ≤ 5 over the interval (constant, ramp); a sine's share is
+/// within (ωh)⁶/2016000 of its amplitude.
+///
+/// wave 28: computed on first read, not in simulate() (it cost 1.25-1.50x the
+/// run's wall). d["interval_means"] is a callable returning that dict (or None);
+/// it keeps the adapter, the native time and reduced-state arrays (the result's
+/// own states_reduced, no copy), and per interval one flag plus the step mask /
+/// continuous signature at each change and the pre-event rows. Called after
+/// take_rows: it reads d["times"] and d["states"].
+template <class MaskT>
+struct IntervalMeanInputs {
+    py::array_t<double, py::array::c_style> times, states;
+    std::vector<std::uint8_t> on;   // interval (i-1, i] starts on its own flow
+    std::vector<std::pair<std::size_t, MaskT>> masks;          // step mask from row i on
+    std::vector<std::pair<std::size_t, pulsim::Size>> sigs;    // step signature from row i on
+    std::vector<std::size_t> pre_index;
+    std::vector<pulsim::Vector> pre_states;
+    bool sigs_on = false;
+};
+
+/// Affine forms on the full vector (column, coefficient; column -1: the constant 1) and
+/// products of two of them.
+struct QuadSpec {
+    using Forms = std::vector<std::vector<std::pair<long, double>>>;
+    Forms forms;
+    std::vector<std::vector<long>> prods;   // each: the forms multiplied (any count >= 1)
+    std::vector<std::pair<long, double>> cut = {};   // (row, length): only these, in part
+};
+
+/// wave 60: the exact interval mean of a product of one or two affine forms of the full
+/// vector from the mode's eigenbasis (adapter.exact_modal_flow), for any number of
+/// oscillation periods and any stiffness inside the interval. In u = s/h each modal
+/// coordinate is z(u) = e^{μu}z0 + uφ1(μu)W0 + u²φ2(μu)W1 (μ = λh, W0 = w0·h,
+/// W1 = w1·h²): a fast mode (|μ| > kSlow) as A e^{μu} + B + C u, a slow one as its
+/// Taylor polynomial (cut where |μ|^d/d! < 1e-17, no cancellation either way). A form is
+/// then F(u) = Σ_fast α_k e^{μ_k u} + Q(u), plus the sources' affine share, fitted at
+/// u = 0 and 1 and checked at 1/2 against the modal terms' size (else false: the caller
+/// keeps its quadrature), and
+///   ∫₀¹ e^{μ_i u} e^{μ_k u} du = φ1(μ_i + μ_k)  (expm1: no cancellation as μ_i + μ_k → 0),
+///   ∫₀¹ e^{μu} u^m du = I_m(μ)  (|μ| < 1: I_15 by its series, then down by
+///   I_{m−1} = (e^μ − μ I_m)/m; else up by I_m = (e^μ − m I_{m−1})/μ, whose growth
+///   m!/|μ|^m meets only slow coefficients, ≤ kSlow^m/m!),
+///   ∫₀¹ u^{m+n} du = 1/(m+n+1).
+/// wave 61: what depends on μ alone (I, φ1(μ_i + μ_k), the Taylor weights) is kept while
+/// the mode and the interval length repeat (a grid's rows), and per row only the
+/// amplitudes and the forms' coefficients are formed (the review measured 31x the
+/// release's reading time with all of it per row).
+struct ModalQuad {
+    using C = std::complex<Real>;
+    static constexpr int kD = 16;            // polynomial coefficients u^0 .. u^15
+    static constexpr Real kSlow = Real{0.2};
+    Eigen::VectorXcd z0, w0, w1;
+    const Eigen::VectorXcd* lam = nullptr;
+    const Eigen::MatrixXcd* P = nullptr;
+    const Eigen::MatrixXcd* P_of_pf = nullptr;   // the P that pf was built from
+    Eigen::MatrixXcd pf;                          // forms × modes: Σ_c w_c P(c, :)
+    // per (λ, h)
+    Eigen::VectorXcd lam_of;                      // the λ the tables below were built for
+    Real h_of = -1;
+    std::vector<Eigen::Index> fast, slow;
+    std::vector<C> mu, inv, emh, emu;             // per fast mode: μ, 1/μ, e^{μ/2}, e^μ
+    std::vector<std::array<C, kD>> I;             // per fast mode: I_m(μ)
+    std::vector<std::array<C, kD>> T0, T1, T2;    // per slow mode: Taylor weights of z0, W0, W1
+    std::vector<int> sdeg;                        // per slow mode: coefficients used
+    Eigen::MatrixXcd G;                           // φ1(μ_i + μ_k), fast × fast
+    // per row
+    std::vector<C> A, B, Cl;                      // per fast mode
+    std::vector<std::array<Real, kD>> q;          // per form: Q's coefficients (real: conjugate
+                                                  // modes share a class, their terms pair up)
+    std::vector<int> qdeg;                        // per form: Q's coefficients used
+    std::vector<C> al, Gal, E;                    // per form × fast mode: α, (Gα), ∫e^{μu}Q
+    std::vector<Real> amp;                        // per form: Σ|modal terms| / the form's size
+
+    template <class AdapterT>
+    bool flow(AdapterT& adapter, Real ta, const pulsim::Vector& x0) {
+        if constexpr (requires { adapter.exact_modal_flow(ta, x0, z0, w0, w1, lam, P); }) {
+            return adapter.exact_modal_flow(ta, x0, z0, w0, w1, lam, P);
+        } else {
+            return false;
+        }
+    }
+
+    void prepare_(Real h) {
+        const auto N = lam->size();
+        if (h == h_of && lam_of.size() == N && (lam_of.array() == lam->array()).all()) return;
+        lam_of = *lam;
+        h_of = h;
+        fast.clear(); slow.clear(); mu.clear(); inv.clear(); emh.clear(); emu.clear();
+        I.clear(); T0.clear(); T1.clear(); T2.clear(); sdeg.clear();
+        for (Eigen::Index k = 0; k < N; ++k) {
+            const C m = (*lam)[k] * h;
+            if (std::abs(m) > kSlow) {
+                fast.push_back(k);
+                mu.push_back(m);
+                const C iv = Real{1} / m, em = std::exp(m);
+                inv.push_back(iv);
+                emu.push_back(em);
+                emh.push_back(std::exp(Real{0.5} * m));
+                std::array<C, kD> In{};
+                if (std::abs(m) < Real{1}) {
+                    C s{0}, pw{1};   // I_15 = Σ_j μ^j / (j! (16 + j))
+                    for (int jj = 0; jj < 30; ++jj) {
+                        s += pw / static_cast<Real>(kD + jj);
+                        pw *= m / static_cast<Real>(jj + 1);
+                    }
+                    In[kD - 1] = s;
+                    for (int i = kD - 1; i > 0; --i)
+                        In[static_cast<std::size_t>(i - 1)] = (em - m * In[static_cast<std::size_t>(i)]) / static_cast<Real>(i);
+                } else {
+                    In[0] = pulsim::dsed::phi1(m);
+                    for (int i = 1; i < kD; ++i)
+                        In[static_cast<std::size_t>(i)] = (em - static_cast<Real>(i) * In[static_cast<std::size_t>(i - 1)]) * iv;
+                }
+                I.push_back(In);
+                continue;
+            }
+            slow.push_back(k);
+            std::array<C, kD> t0{}, t1{}, t2{};
+            C pw{1};   // μ^i / i!
+            int d = kD;
+            for (int i = 0; i < kD; ++i) {
+                if (std::abs(pw) < Real{1e-17}) { d = i; break; }
+                t0[static_cast<std::size_t>(i)] = pw;
+                if (i + 1 < kD) t1[static_cast<std::size_t>(i + 1)] = pw / static_cast<Real>(i + 1);
+                if (i + 2 < kD) t2[static_cast<std::size_t>(i + 2)] = pw / static_cast<Real>((i + 1) * (i + 2));
+                pw *= m / static_cast<Real>(i + 1);
+            }
+            T0.push_back(t0); T1.push_back(t1); T2.push_back(t2);
+            sdeg.push_back(std::min(kD, d + 2));
+        }
+        const auto nf = static_cast<Eigen::Index>(fast.size());
+        G.resize(nf, nf);
+        for (Eigen::Index a = 0; a < nf; ++a)
+            for (Eigen::Index b = a; b < nf; ++b)
+                G(a, b) = G(b, a) = pulsim::dsed::phi1(mu[static_cast<std::size_t>(a)] + mu[static_cast<std::size_t>(b)]);
+    }
+
+    static Real l1_(const C& c) { return std::abs(c.real()) + std::abs(c.imag()); }
+
+    /// Build the per-interval data; `fval[j][0..2]` the forms' values at u = 0, 1/2, 1.
+    bool build(Real h, const QuadSpec& spec, const std::vector<std::array<Real, 3>>& fval,
+               const std::vector<Real>& fabs_) {
+        prepare_(h);
+        const auto N = z0.size();
+        const std::size_t J = spec.forms.size();
+        if (P_of_pf != P || pf.rows() != static_cast<Eigen::Index>(J)) {
+            pf = Eigen::MatrixXcd::Zero(static_cast<Eigen::Index>(J), N);
+            for (std::size_t j = 0; j < J; ++j)
+                for (const auto& [c, w] : spec.forms[j])
+                    if (c >= 0) {
+                        if (c >= P->rows()) throw py::index_error("interval_sq: column out of range");
+                        pf.row(static_cast<Eigen::Index>(j)) += w * P->row(c);
+                    }
+            P_of_pf = P;
+        }
+        const std::size_t nf = fast.size();
+        A.resize(nf); B.resize(nf); Cl.resize(nf);
+        for (std::size_t f = 0; f < nf; ++f) {
+            const auto k = fast[f];
+            const C W0 = w0[k] * h, W1 = w1[k] * (h * h), iv = inv[f];
+            const C b = -(W0 + W1 * iv) * iv;
+            A[f] = z0[k] - b;
+            B[f] = b;
+            Cl[f] = -W1 * iv;
+        }
+        q.resize(J);
+        qdeg.assign(J, 2);   // u^0, u^1: the fast modes' B + C u and the sources' share
+        for (auto& qj : q) qj.fill(Real{0});
+        std::array<C, kD> sk{};
+        for (std::size_t s = 0; s < slow.size(); ++s) {
+            const auto k = slow[s];
+            const int d = sdeg[s];
+            const C W0 = w0[k] * h, W1 = w1[k] * (h * h);
+            for (int i = 0; i < d; ++i) {
+                const auto ii = static_cast<std::size_t>(i);
+                sk[ii] = T0[s][ii] * z0[k] + T1[s][ii] * W0 + T2[s][ii] * W1;
+            }
+            for (std::size_t j = 0; j < J; ++j) {
+                const C c = pf(static_cast<Eigen::Index>(j), k);
+                if (c == C{0}) continue;
+                for (int i = 0; i < d; ++i) q[j][static_cast<std::size_t>(i)] += (c * sk[static_cast<std::size_t>(i)]).real();
+                qdeg[j] = std::max(qdeg[j], d);
+            }
+        }
+        al.resize(J * nf);
+        for (std::size_t j = 0; j < J; ++j)
+            for (std::size_t f = 0; f < nf; ++f) {
+                const C c = pf(static_cast<Eigen::Index>(j), fast[f]);
+                al[j * nf + f] = c * A[f];
+                q[j][0] += (c * B[f]).real();
+                q[j][1] += (c * Cl[f]).real();
+            }
+        // the sources' affine share: fitted at the ends, checked at the middle
+        amp.assign(J, Real{0});
+        for (std::size_t j = 0; j < J; ++j) {
+            C m0{0}, m1{0}, mh{0};
+            Real terms = Real{0};   // the modal terms' size: an ill-conditioned basis cancels
+            for (std::size_t f = 0; f < nf; ++f) {
+                const C a = al[j * nf + f];
+                m0 += a;
+                m1 += a * emu[f];
+                mh += a * emh[f];
+                terms += l1_(a);
+            }
+            Real p{0};
+            for (int i = qdeg[j] - 1; i >= 0; --i) {
+                const Real c = q[j][static_cast<std::size_t>(i)];
+                p = p * Real{0.5} + c;
+                m1 += c;
+                terms += std::abs(c);
+            }
+            m0 += q[j][0];
+            mh += p;
+            const Real r0 = fval[j][0] - m0.real();
+            const Real r1 = fval[j][2] - m1.real();
+            const Real rm = fval[j][1] - mh.real();
+            // against the larger of the sampled terms (a branch voltage is a small difference of
+            // two node voltages) and the modal terms (a ring or a transient can vanish at all
+            // three sampled points: the review read such forms 3e-6..6e-4 off by the quadrature)
+            const Real scale = std::max(fabs_[j], terms);
+            amp[j] = terms;   // divided by the form's own size below
+            if (!std::isfinite(r0) || !std::isfinite(r1) || !std::isfinite(rm)
+                || !(std::abs(rm - Real{0.5} * (r0 + r1)) <= Real{1e-9} * scale))
+                return false;
+            q[j][0] += r0;
+            q[j][1] += r1 - r0;
+        }
+        E.resize(J * nf);
+        Gal.resize(J * nf);
+        for (std::size_t j = 0; j < J; ++j)
+            for (std::size_t f = 0; f < nf; ++f) {
+                C s{0}, g{0};
+                for (int i = 0; i < qdeg[j]; ++i) s += q[j][static_cast<std::size_t>(i)] * I[f][static_cast<std::size_t>(i)];
+                for (std::size_t r = 0; r < nf; ++r)
+                    g += G(static_cast<Eigen::Index>(f), static_cast<Eigen::Index>(r)) * al[j * nf + r];
+                E[j * nf + f] = s;
+                Gal[j * nf + f] = g;
+            }
+        // a form's size over the interval: its rms (a fast ring can sit near a zero crossing
+        // at all three sampled points), else its largest sampled term
+        for (std::size_t j = 0; j < J; ++j)
+            if (amp[j] > Real{0})
+                amp[j] /= std::max(std::sqrt(std::max(mean2(j, j), Real{0})), fabs_[j]);
+        return true;
+    }
+
+    /// A product of three or four forms, multiplied out by which factors take their
+    /// polynomial Q (wave 61b: the Q products are formed once per choice, then each tuple
+    /// of fast modes is one ∫e^{νu}P(u); the pairwise expansion built a heap polynomial per
+    /// term and cost 14 us per product and row on llc). NaN past kMaxTerms tuples.
+    static constexpr std::size_t kMaxTerms = 20000;
+    [[nodiscard]] Real mean_many(const std::vector<long>& pq) const {
+        const std::size_t nf = fast.size(), k = pq.size();
+        std::size_t cnt = 1;
+        for (std::size_t x = 0; x < k; ++x) cnt *= nf + 1;
+        if (k > 4 || cnt > kMaxTerms) return std::numeric_limits<Real>::quiet_NaN();
+        C s{0};
+        std::array<Real, 4 * kD> P{}, T{};
+        for (unsigned S = 0; S < (1u << k); ++S) {
+            int dP = 1, r = 0;
+            P[0] = Real{1};
+            std::size_t fx[4] = {0, 0, 0, 0};
+            for (std::size_t x = 0; x < k; ++x) {
+                const auto j = static_cast<std::size_t>(pq[x]);
+                if (!((S >> x) & 1u)) { fx[r++] = j; continue; }
+                const int d = std::min<int>(4 * kD, dP + qdeg[j] - 1);
+                std::fill(T.begin(), T.begin() + d, Real{0});
+                for (int a = 0; a < dP; ++a)
+                    for (int b = 0; b < qdeg[j] && a + b < d; ++b)
+                        T[static_cast<std::size_t>(a + b)] += P[static_cast<std::size_t>(a)] * q[j][static_cast<std::size_t>(b)];
+                std::copy(T.begin(), T.begin() + d, P.begin());
+                dP = d;
+            }
+            if (r == 0) {
+                for (int m = 0; m < dP; ++m) s += P[static_cast<std::size_t>(m)] / static_cast<Real>(m + 1);
+                continue;
+            }
+            if (nf == 0) continue;
+            std::size_t idx[4] = {0, 0, 0, 0};
+            for (;;) {
+                C c{1}, nu{0}, em{1};
+                for (int t = 0; t < r; ++t) {
+                    c *= al[fx[t] * nf + idx[t]];
+                    nu += mu[idx[t]];
+                    em *= emu[idx[t]];   // e^ν from the modes' e^μ: no exp per tuple
+                }
+                if (c != C{0}) s += c * int_exp_poly_(nu, P.data(), dP, em);
+                int t = 0;
+                while (t < r && ++idx[t] == nf) idx[t++] = 0;
+                if (t == r) break;
+            }
+        }
+        return s.real();
+    }
+
+    /// ∫₀¹ e^{νu} Σ_{m<d} c_m u^m du: |ν| < 1 the top I_{d-1} by its series, then down by
+    /// I_{m−1} = (e^ν − ν I_m)/m; else up from φ1(ν) by I_m = (e^ν − m I_{m−1})/ν.
+    [[nodiscard]] static C int_exp_poly_(C nu, const Real* c, int d, C em) {
+        C s{0};
+        if (std::norm(nu) < Real{1}) {
+            em = std::exp(nu);
+            C Im{0}, pw{1};
+            for (int jj = 0; jj < 30; ++jj) {
+                Im += pw / static_cast<Real>(d + jj);
+                pw *= nu / static_cast<Real>(jj + 1);
+            }
+            s = c[d - 1] * Im;
+            for (int m = d - 1; m > 0; --m) {
+                Im = (em - nu * Im) / static_cast<Real>(m);
+                s += c[m - 1] * Im;
+            }
+            return s;
+        }
+        const C inv = Real{1} / nu;
+        C Im = (em - Real{1}) * inv;   // φ1(ν), |ν| ≥ 1: no cancellation
+        s = c[0] * Im;
+        for (int m = 1; m < d; ++m) {
+            Im = (em - static_cast<Real>(m) * Im) * inv;
+            s += c[m] * Im;
+        }
+        return s;
+    }
+
+    /// ∫₀¹ Π_{j∈pq} F_j(u) du by 8-point Gauss-Legendre on `panels` equal panels, F_j from
+    /// its modal terms (Re Σ α e^{μu} + Q(u)): no state advance per node.
+    mutable std::vector<C> ex_;
+    [[nodiscard]] Real mean_gl(const std::vector<long>& pq, int panels) const {
+        static constexpr Real gx[8] = {-0.9602898564975363, -0.7966664774136267, -0.5255324099163290, -0.1834346424956498,
+                                       0.1834346424956498, 0.5255324099163290, 0.7966664774136267, 0.9602898564975363};
+        static constexpr Real gw[8] = {0.1012285362903763, 0.2223810344533745, 0.3137066458778873, 0.3626837833783620,
+                                       0.3626837833783620, 0.3137066458778873, 0.2223810344533745, 0.1012285362903763};
+        const std::size_t nf = fast.size();
+        ex_.resize(nf);
+        Real s{0};
+        for (int p = 0; p < panels; ++p)
+            for (int g = 0; g < 8; ++g) {
+                const Real u = (static_cast<Real>(p) + Real{0.5} * (gx[g] + Real{1})) / static_cast<Real>(panels);
+                for (std::size_t f = 0; f < nf; ++f) ex_[f] = std::exp(mu[f] * u);
+                Real pr{1};
+                for (const long jl : pq) {
+                    const auto j = static_cast<std::size_t>(jl);
+                    C e{0};
+                    for (std::size_t f = 0; f < nf; ++f) e += al[j * nf + f] * ex_[f];
+                    Real qv{0};
+                    for (int i = qdeg[j] - 1; i >= 0; --i) qv = qv * u + q[j][static_cast<std::size_t>(i)];
+                    pr *= e.real() + qv;
+                }
+                s += Real{0.5} * gw[g] * pr;
+            }
+        return s / static_cast<Real>(panels);
+    }
+
+    /// The exact mean over the interval of the product of the forms in `pq`.
+    [[nodiscard]] Real mean(const std::vector<long>& pq) const {
+        // a product's rounding grows as Π amp (a near-critically damped mode: cond ~ 1/sqrt(2z)
+        // read rms p() 370x at z = 1e-11): past u·Π amp = 1e-8, NaN (the quadrature takes it)
+        Real g = std::numeric_limits<Real>::epsilon();
+        for (const long j : pq) g *= amp[static_cast<std::size_t>(j)];
+        if (!(g <= Real{1e-8})) return std::numeric_limits<Real>::quiet_NaN();
+        if (pq.size() > 2) {
+            // wave 61b: the product's exponents are sums of at most four μ, so 8-point
+            // Gauss-Legendre on panels of |Σμ| ≤ 2 reads it to ~1e-18 of its size; the
+            // multiplied-out closed form ((nf+1)^4 terms) cost 3.3 s per rms p() on llc
+            Real mx{0};
+            for (const C& m : mu) mx = std::max(mx, std::abs(m));
+            const Real panels = std::max(Real{1}, std::ceil(Real{0.5} * static_cast<Real>(pq.size()) * mx));
+            // the cheaper of the two, both read to round-off (operation counts)
+            const auto nf = static_cast<Real>(fast.size()), kq = static_cast<Real>(pq.size());
+            Real qd{0};
+            for (const long j : pq) qd = std::max(qd, static_cast<Real>(qdeg[static_cast<std::size_t>(j)]));
+            const Real c_gl = panels * Real{8} * (Real{3} * nf + kq * (nf + qd));
+            const Real c_cf = std::pow(nf + Real{1}, kq) * (Real{4} + Real{0.5} * kq * qd);
+            if (panels <= Real{4096} && c_gl < c_cf) return mean_gl(pq, static_cast<int>(panels));
+            const Real v = mean_many(pq);
+            if (std::isfinite(v) || panels > Real{4096}) return v;
+            return mean_gl(pq, static_cast<int>(panels));
+        }
+        if (pq.size() == 2) return mean2(static_cast<std::size_t>(pq[0]), static_cast<std::size_t>(pq[1]));
+        const std::size_t nf = fast.size();
+        const auto j = static_cast<std::size_t>(pq[0]);
+        C s{0};
+        for (std::size_t f = 0; f < nf; ++f) s += al[j * nf + f] * I[f][0];
+        for (int i = 0; i < qdeg[j]; ++i) s += q[j][static_cast<std::size_t>(i)] / static_cast<Real>(i + 1);
+        return s.real();
+    }
+
+    [[nodiscard]] Real mean2(std::size_t a, std::size_t b) const {
+        static constexpr auto kH = [] {   // 1/(n + 1)
+            std::array<Real, 2 * kD> o{};
+            for (int n = 0; n < 2 * kD; ++n) o[static_cast<std::size_t>(n)] = Real{1} / static_cast<Real>(n + 1);
+            return o;
+        }();
+        const std::size_t nf = fast.size();
+        C s{0};
+        for (std::size_t f = 0; f < nf; ++f)
+            s += al[a * nf + f] * (Gal[b * nf + f] + E[b * nf + f]) + al[b * nf + f] * E[a * nf + f];
+        Real o = s.real();
+        for (int i = 0; i < qdeg[a]; ++i) {
+            Real r{0};
+            for (int k = 0; k < qdeg[b]; ++k) r += q[b][static_cast<std::size_t>(k)] * kH[static_cast<std::size_t>(i + k)];
+            o += q[a][static_cast<std::size_t>(i)] * r;
+        }
+        return o;
+    }
+};
+
+/// `quad` (wave 58, products wave 59): per interval and product of forms of the full
+/// vector (f_a f_b, or f_a f_a f_b f_b for p()^2) its exact time mean in place of the mean row: the flow from the
+/// row before, read by 3-point Gauss-Legendre on pieces split at the mode's fast
+/// instants (exact_fast_samples, k = 0.5: every mode faster than 0.5/h is resolved
+/// from 1/8 of its time constant on, sqrt 2 apart). The row quadrature read a 30 ns
+/// RC charge inside a 1 us row +37 %, a dt_out row after an edge 100x and more.
+/// shortcut: a mode without eigenvalues (Pade, tier 2) takes one piece; upgrade with a
+/// Van Loan block exponential if such a mode carries a loss faster than its rows.
+template <class AdapterT, class MaskT>
+py::object interval_means_compute(AdapterT& adapter, const IntervalMeanInputs<MaskT>& in,
+                                  const QuadSpec* quad = nullptr) {
+    const auto n = static_cast<std::size_t>(in.times.shape(0));
+    const auto w_red = static_cast<Eigen::Index>(in.states.ndim() == 2 ? in.states.shape(1) : 0);
+    const Real* tp = in.times.data();
+    const Real* sp = in.states.data();
+    const auto row = [&](std::size_t i) {
+        return Eigen::Map<const pulsim::Vector>(sp + static_cast<Eigen::Index>(i) * w_red, w_red);
+    };
+    bool restore_csig = false;
+    pulsim::Size end_csig = 0;
+    if constexpr (requires { adapter.has_continuous(); adapter.continuous_mode_signature(); }) {
+        restore_csig = in.sigs_on && adapter.has_continuous();
+        if (restore_csig) end_csig = adapter.continuous_mode_signature();
+    }
+    std::vector<double> t0s, t1s, rows;
+    if (quad != nullptr) rows.reserve(n * quad->prods.size());   // no doubling copy of a wide answer
+    pulsim::Vector x0, xm, xe, xl, yg, xs;
+    std::vector<Real> cuts, fv;
+    ModalQuad modal;
+    std::vector<char> done(quad != nullptr ? quad->prods.size() : 0);
+    std::vector<std::array<Real, 3>> fval(quad != nullptr ? quad->forms.size() : 0);
+    std::vector<Real> fabs_(fval.size());   // per form: max over the 3 points of Σ|w_c y_c|
+    // Gauss-Legendre, 3 points on [0, 1]
+    const Real r15 = std::sqrt(Real{0.15});
+    const Real gx[3] = {Real{0.5} - r15, Real{0.5}, Real{0.5} + r15};
+    const Real gw[3] = {Real{5} / Real{18}, Real{8} / Real{18}, Real{5} / Real{18}};
+    // wave 61b: the run's largest state, a floor for the landing and fit checks: a decay
+    // past 1e-150 of the run's scale is round-off on both sides (a Q = 5 ring at 1000
+    // periods per row left every later row NaN, and warned)
+    Real gmax{0};
+    for (std::size_t i = 0; i < n * static_cast<std::size_t>(w_red); ++i) gmax = std::max(gmax, std::abs(sp[i]));
+    const Real floor_ = Real{1e-12} * gmax;
+    std::size_t next_pre = 0, mi = 0, si = 0;
+    const MaskT* last = nullptr;
+    pulsim::Size last_sig = 0;
+    // wave 61: quad->cut lists (row, length) pairs: only those rows, each read over its
+    // first `length` (a window bound inside a row interval), in increasing row order
+    const bool cutting = quad != nullptr && !quad->cut.empty();
+    std::size_t ci = 0;
+    for (std::size_t i = 1; i < n && i < in.on.size(); ++i) {
+        if (!in.on[i]) continue;
+        const Real ta = tp[i - 1], tb_row = tp[i], h_row = tb_row - ta;
+        if (!(h_row > Real{0})) continue;
+        if (cutting) {
+            while (ci < quad->cut.size() && quad->cut[ci].first < static_cast<long>(i)) ++ci;
+            if (ci >= quad->cut.size()) break;
+            if (quad->cut[ci].first != static_cast<long>(i)) continue;
+        }
+        while (mi + 1 < in.masks.size() && in.masks[mi + 1].first <= i) ++mi;
+        if constexpr (requires { adapter.set_continuous_mode_signature(pulsim::Size{0}); }) {
+            while (si + 1 < in.sigs.size() && in.sigs[si + 1].first <= i) ++si;
+            const pulsim::Size sig = in.sigs.empty() ? pulsim::Size{0} : in.sigs[si].second;
+            if (restore_csig && (last == nullptr || sig != last_sig)) {
+                adapter.set_continuous_mode_signature(sig);
+                last_sig = sig;
+                last = nullptr;   // the mode resolves again under the new signature
+            }
+        }
+        const MaskT& step_mask = in.masks[mi].second;
+        if (last == nullptr || !(*last == step_mask)) {   // a mode resolve per change only
+            adapter.set_mask(step_mask);
+            last = &step_mask;
+            modal.P_of_pf = nullptr;   // the forms' modal rows follow the mode
+        }
+        x0 = row(i - 1);   // the post-event row: where the interval's flow starts
+        while (next_pre < in.pre_index.size() && in.pre_index[next_pre] < i) ++next_pre;
+        if (next_pre < in.pre_index.size() && in.pre_index[next_pre] == i) xl = in.pre_states[next_pre];
+        else xl = row(i);
+        if (xl.size() != x0.size() || !adapter.exact_mean_state_into(ta, x0, h_row, xm)) continue;
+        xe.resize(x0.size());
+        adapter.exact_advance_state_into(ta, x0, h_row, xe);
+        if (x0.size() > 0) {   // a state-free circuit (sources and resistors only) lands trivially
+            const Real scale = std::max(x0.cwiseAbs().maxCoeff() + xl.cwiseAbs().maxCoeff(), floor_);
+            if (!((xe - xl).cwiseAbs().maxCoeff() <= Real{1e-9} * scale)) continue;
+        }
+        Real h = h_row, tb = tb_row;
+        if (cutting) {
+            // a length from the caller's absolute times (t_start > 0) can exceed h_row by
+            // round-off: the whole row then read None and res.avg fell to the rows' line
+            h = std::min(quad->cut[ci].second, h_row);
+            if (!(h > Real{0}) || !(quad->cut[ci].second <= h_row * (Real{1} + Real{1e-12}))) continue;
+            tb = ta + h;
+            adapter.exact_advance_state_into(ta, x0, h, xe);
+        }
+        const std::size_t at = rows.size();
+        if (quad != nullptr) {
+            if constexpr (requires(std::vector<Real>& o) { adapter.exact_fast_samples(ta, h, o, Real{1}); }) {
+                const std::size_t np = quad->prods.size();
+                fv.resize(quad->forms.size());
+                rows.resize(at + np, 0.0);
+                // wave 60: products of one or two forms in closed form where the mode has
+                // an eigenbasis; the rest (p()², a Padé mode, a failed fit) below
+                std::fill(done.begin(), done.end(), char{0});
+                bool any_gl = false;
+                if (modal.flow(adapter, ta, x0)) {
+                    xs.resize(x0.size());
+                    adapter.exact_advance_state_into(ta, x0, Real{0.5} * h, xs);
+                    const pulsim::Vector* xsr[3] = {&x0, &xs, &xe};
+                    for (int g = 0; g < 3; ++g) {
+                        recover_refined_(adapter, ta + Real{0.5} * static_cast<Real>(g) * h, *xsr[g], yg);
+                        for (std::size_t j = 0; j < fv.size(); ++j) {
+                            Real v = Real{0}, va = Real{0};
+                            for (const auto& [c, w] : quad->forms[j]) {
+                                if (c < -1 || c >= yg.size()) throw py::index_error("interval_sq: column out of range");
+                                const Real tv = c == -1 ? w : w * yg[c];
+                                v += tv;
+                                va += std::abs(tv);
+                            }
+                            fval[j][static_cast<std::size_t>(g)] = v;
+                            fabs_[j] = g == 0 ? va : std::max(fabs_[j], va);
+                        }
+                    }
+                    for (std::size_t j = 0; j < fv.size(); ++j) {
+                        Real wsum{0};
+                        for (const auto& [c, w] : quad->forms[j]) wsum += c == -1 ? Real{0} : std::abs(w);
+                        fabs_[j] = std::max(fabs_[j], wsum * floor_);
+                    }
+                    if (modal.build(h, *quad, fval, fabs_)) {
+                        for (std::size_t q = 0; q < np; ++q) {
+                            const Real v = modal.mean(quad->prods[q]);
+                            if (!std::isfinite(v)) continue;
+                            rows[at + q] = v;
+                            done[q] = 1;
+                        }
+                    }
+                }
+                for (std::size_t q = 0; q < np; ++q) any_gl = any_gl || !done[q];
+                if (!any_gl) {
+                    t0s.push_back(ta);
+                    t1s.push_back(tb);
+                    continue;
+                }
+                adapter.exact_fast_samples(Real{0}, h, cuts, Real{0.5});
+                cuts.push_back(h);
+                // an oscillation: pieces of at most a sixth of its period (a lightly damped
+                // ring under one piece read a resistor +26 %); past 256 pieces: NaN (the
+                // row reading stays)
+                const Real om = adapter.exact_max_imag();
+                std::vector<Real> fine;
+                Real s0 = Real{0};
+                for (const Real s1 : cuts) {
+                    if (!(s1 > s0)) continue;
+                    const auto k = static_cast<std::size_t>(std::ceil((s1 - s0) * om * Real{6} / (Real{2} * std::numbers::pi_v<Real>)));
+                    // wave 61c: 4 panels per piece (a Pade mode, or a near-critical mode whose
+                    // closed form failed its fit): one panel per sqrt-2 piece read a free RLC's
+                    // energy -6.1e-7 at every row length (GL3 error ~ panel^6: /4096)
+                    const std::size_t kk = std::max<std::size_t>(4, std::min<std::size_t>(k, 257));
+                    for (std::size_t j = 1; j <= kk; ++j) fine.push_back(s0 + (s1 - s0) * static_cast<Real>(j) / static_cast<Real>(kk));
+                    s0 = s1;
+                }
+                const bool too_many = fine.size() > 1024;
+                s0 = Real{0};
+                for (const Real s1 : fine) {
+                    if (too_many) break;
+                    if (!(s1 > s0)) continue;
+                    for (int g = 0; g < 3; ++g) {
+                        const Real s = s0 + gx[g] * (s1 - s0);
+                        adapter.exact_advance_state_into(ta, x0, s, xs);
+                        recover_refined_(adapter, ta + s, xs, yg);
+                        for (std::size_t j = 0; j < fv.size(); ++j) {
+                            Real v = Real{0};
+                            for (const auto& [c, w] : quad->forms[j]) {
+                                if (c < -1 || c >= yg.size()) throw py::index_error("interval_sq: column out of range");
+                                v += c == -1 ? w : w * yg[c];   // column -1: the constant 1
+                            }
+                            fv[j] = v;
+                        }
+                        for (std::size_t q = 0; q < np; ++q) {
+                            if (done[q]) continue;
+                            Real pr = gw[g] * (s1 - s0) / h;
+                            for (const long j : quad->prods[q]) pr *= fv[static_cast<std::size_t>(j)];
+                            rows[at + q] += pr;
+                        }
+                    }
+                    s0 = s1;
+                }
+                if (too_many)
+                    for (std::size_t q = 0; q < np; ++q)
+                        if (!done[q]) rows[at + q] = std::numeric_limits<double>::quiet_NaN();
+                t0s.push_back(ta);
+                t1s.push_back(tb);
+            }
+            continue;
+        }
+        for (int g = 0; g < 3; ++g) {
+            recover_refined_(adapter, ta + gx[g] * h, xm, yg);
+            if (g == 0) rows.resize(at + static_cast<std::size_t>(yg.size()), 0.0);
+            for (Eigen::Index c = 0; c < yg.size(); ++c) rows[at + static_cast<std::size_t>(c)] += gw[g] * yg[c];
+        }
+        t0s.push_back(ta);
+        t1s.push_back(tb);
+    }
+    if constexpr (requires { adapter.set_continuous_mode_signature(pulsim::Size{0}); }) {
+        if (restore_csig) adapter.set_continuous_mode_signature(end_csig);
+    }
+    const auto m = static_cast<py::ssize_t>(t0s.size());
+    if (m == 0) return py::none();
+    const auto w = quad != nullptr ? static_cast<py::ssize_t>(quad->prods.size())
+                                    : static_cast<py::ssize_t>(rows.size()) / m;
+    py::array_t<double> a0(m), a1(m);
+    std::copy(t0s.begin(), t0s.end(), a0.mutable_data());
+    std::copy(t1s.begin(), t1s.end(), a1.mutable_data());
+    // the answer owns the rows' buffer (no second copy: 2e6 rows x 6 products = 96 MB)
+    auto* held = new std::vector<double>(std::move(rows));
+    py::capsule own(held, [](void* q) { delete static_cast<std::vector<double>*>(q); });
+    py::array_t<double> st(std::vector<py::ssize_t>{m, w}, held->data(), own);
+    py::dict im;
+    im["t0"] = std::move(a0);
+    im["t1"] = std::move(a1);
+    im["states"] = std::move(st);
+    return std::move(im);
+}
+
+template <class AdapterT, class ResultT>
+void interval_means_into(AdapterT& adapter, const ResultT& res, py::dict& d) {
+    using MaskT = typename decltype(res.sample_masks)::value_type;
+    if constexpr (!std::is_same_v<MaskT, PyMask>
+                  && requires(pulsim::Vector& o) {
+                         adapter.exact_mean_state_into(Real{0}, o, Real{0}, o);
+                         adapter.exact_advance_state_into(Real{0}, o, Real{0}, o);
+                     }) {
+        const auto n = res.times.size();
+        if (n < 2 || res.sample_masks.size() != n
+            || res.step_masks.size() != n) {
+            return;
+        }
+        auto in = std::make_shared<IntervalMeanInputs<MaskT>>();
+        in->times = py::array_t<double, py::array::c_style>::ensure(d["times"]);
+        in->states = py::array_t<double, py::array::c_style>::ensure(d["states"]);
+        if (!in->times || !in->states || in->states.ndim() != 2
+            || static_cast<std::size_t>(in->times.shape(0)) != n
+            || static_cast<std::size_t>(in->states.shape(0)) != n) {
+            return;
+        }
+        const pulsim::Size* ssig = nullptr;   // sample / step continuous signatures, when stored
+        const pulsim::Size* tsig = nullptr;
+        if constexpr (requires { res.sample_cont_sigs; res.step_cont_sigs; }) {
+            if (res.sample_cont_sigs.size() == n && res.step_cont_sigs.size() == n) {
+                ssig = res.sample_cont_sigs.data();
+                tsig = res.step_cont_sigs.data();
+            }
+        }
+        in->sigs_on = ssig != nullptr;
+        in->on.assign(n, 0);
+        for (std::size_t i = 1; i < n; ++i) {
+            if (!(res.sample_masks[i - 1] == res.step_masks[i])) continue;
+            if (ssig && ssig[i - 1] != tsig[i]) continue;
+            in->on[i] = 1;
+            if (in->masks.empty() || !(in->masks.back().second == res.step_masks[i]))
+                in->masks.emplace_back(i, res.step_masks[i]);
+            if (ssig && (in->sigs.empty() || in->sigs.back().second != tsig[i]))
+                in->sigs.emplace_back(i, tsig[i]);
+        }
+        if (in->masks.empty()) return;
+        in->pre_index = res.pre_event_index;
+        in->pre_states.reserve(res.pre_event_index.size());
+        for (std::size_t j = 0; j < res.pre_event_index.size() && j < res.pre_event_states.rows(); ++j)
+            in->pre_states.emplace_back(res.pre_event_states[j]);
+        in->pre_index.resize(in->pre_states.size());
+        py::object ad = py::cast(&adapter, py::return_value_policy::reference);
+        d["interval_means"] = py::cpp_function([in, ad]() -> py::object {
+            return interval_means_compute(ad.cast<AdapterT&>(), *in);
+        });
+        d["interval_sq"] = py::cpp_function([in, ad](const QuadSpec::Forms& forms,
+                                                     const std::vector<std::vector<long>>& prods,
+                                                     const std::vector<std::pair<long, double>>& cut) -> py::object {
+            for (const auto& pq : prods) {
+                if (pq.empty()) throw py::index_error("interval_sq: an empty product");
+                for (const long j : pq)
+                    if (j < 0 || j >= static_cast<long>(forms.size()))
+                        throw py::index_error("interval_sq: product names a missing form");
+            }
+            for (std::size_t c = 1; c < cut.size(); ++c)
+                if (!(cut[c].first > cut[c - 1].first))
+                    throw py::value_error("interval_sq: cut rows must increase");
+            const QuadSpec q{forms, prods, cut};
+            return interval_means_compute(ad.cast<AdapterT&>(), *in, &q);
+        }, py::arg("forms"), py::arg("prods"),
+           py::arg("cut") = std::vector<std::pair<long, double>>{});
+    } else {
+        (void)adapter; (void)res; (void)d;
     }
 }
 
@@ -785,14 +1538,36 @@ py::array_t<bool> sample_masks_to_array(const ResultT& res) {
     }
 }
 
-/// Event times and predicate types as arrays (cheap, always present).
+/// Event times and predicate types as arrays (cheap, always present). A diode
+/// predicate whose decision kept the mode (old_mask == new_mask) is no event and is not
+/// reported: the round-off re-fire one ulp after a located turn-off (v_D = +1.8e-15 V,
+/// decided OFF again) read as a second event at the same crossing (53 of 141 draws of
+/// C); a three-phase inverter's lone one sits 265 ns from the nearest event. n_events
+/// counts both: len(event_times) + len(diagnostics['event_breaks']). It
+/// stays in the kernel's log, a sample break like any event (the output rule's
+/// referee reads the line after it as the first after an event).
 template <class ResultT>
 void event_arrays(const ResultT& res, py::dict& d) {
-    const auto m = static_cast<py::ssize_t>(res.event_log.size());
+    const auto noop = [](const auto& e) {
+        if constexpr (requires { e.old_mask == e.new_mask; })
+            return (e.type == pulsim::dsed::PredicateType::DiodeOn
+                    || e.type == pulsim::dsed::PredicateType::DiodeOff)
+                   && e.old_mask == e.new_mask;
+        return false;
+    };
+    std::vector<std::size_t> keep;
+    std::vector<double> breaks;   // res.diagnostics['event_breaks']: the no-op instants
+    keep.reserve(res.event_log.size());
+    for (std::size_t i = 0; i < res.event_log.size(); ++i) {
+        if (!noop(res.event_log[i])) keep.push_back(i);
+        else breaks.push_back(res.event_log[i].t);
+    }
+    if (!breaks.empty()) d["event_breaks"] = py::array_t<double>(static_cast<py::ssize_t>(breaks.size()), breaks.data());
+    const auto m = static_cast<py::ssize_t>(keep.size());
     py::array_t<double> et(m);
     py::array_t<int> ty(m);
     for (py::ssize_t i = 0; i < m; ++i) {
-        const auto& e = res.event_log[static_cast<std::size_t>(i)];
+        const auto& e = res.event_log[keep[static_cast<std::size_t>(i)]];
         et.mutable_data()[i] = e.t;
         ty.mutable_data()[i] = static_cast<int>(e.type);
     }
@@ -1090,6 +1865,9 @@ void init_module(py::module_& m) {
             // of them, the calls certified only by the basis-inconsistency floor (F-X-8)
             og["n_output_inconsistent"] = nr.contains("n_output_inconsistent")
                 ? py::int_(nr["n_output_inconsistent"]) : py::int_(0);
+            // the F-X-8 second solves that ran whole / were skipped exactly (exact_chord_step)
+            for (const char* k : {"n_output_g_pass", "n_output_g_skipped"})
+                og[k] = nr.contains(k) ? py::int_(nr[k]) : py::int_(0);
             const auto fr = vec("output_floor_row");
             double fmax = 0.0;   // numpy's max: a NaN propagates
             for (std::size_t j = 0; j < fr.size(); ++j) {
@@ -1365,6 +2143,7 @@ void init_module(py::module_& m) {
                 // Generic Python fallback (Bridge.11 path).
                 py::gil_scoped_acquire gil;
                 if (n_python_calls) ++*n_python_calls;
+                const pulsim_bindings_common::InSwitchFn in_fn;
                 return fn_(t).cast<SSM>();
             }();
             if (check_width_) {
@@ -1381,6 +2160,7 @@ void init_module(py::module_& m) {
             if (has_nea_) {
                 py::gil_scoped_acquire gil;
                 if (n_python_calls) ++*n_python_calls;
+                const pulsim_bindings_common::InSwitchFn in_fn;
                 return nea_attr_(t).cast<Real>();
             }
             // No oracle: sample the poll window (GateSampler).
@@ -1435,10 +2215,15 @@ void init_module(py::module_& m) {
                     // GIL cost only matters if the user actually
                     // provides a callback — most circuits use the
                     // auto-detected sine/PWM/pulse path.
-                    cpp_b_extra = [cb = std::move(b_extra_fn)](Real t) {
-                        py::gil_scoped_acquire gil;
-                        return cb(t).cast<Vector>();
-                    };
+                    cpp_b_extra = pulsim_bindings_common::py_b_extra(b_extra_fn);
+                }
+                // add-variable-nominal-and-units 4.1 / 4.3: declared nominals reach the
+                // cache's singular-pivot test (the port problem and the reductions factor
+                // through it; a 10 uA bridge was refused as a "floating island" on a pivot
+                // of 1e-15 S). The lowered circuit derives the undeclared nodes' values.
+                if (!builder.nominals().empty()) {
+                    const auto c = pulsim::ir::Circuit::from_builder(builder);
+                    cache.set_pivot_nominal(c.row_nominal(), c.nominal());
                 }
                 return std::make_unique<NativeAdapter>(
                     builder.graph(), builder.pool(), cache,
@@ -1655,7 +2440,7 @@ void init_module(py::module_& m) {
            bool mode_lcp_gauge_settle,
            Real mode_guard_h_e,
            bool mode_guard_refuse,
-           int settle_round_cap, Real diode_law_rel,
+           int settle_round_cap, Real diode_law_rel, std::optional<Real> chatter_floor,
            std::vector<Real> tick_periods,
            std::vector<Real> tick_offsets,
            std::vector<py::object> tick_fns,
@@ -1831,6 +2616,15 @@ void init_module(py::module_& m) {
             sim.set_event_projection(enable_event_projection);
             sim.set_settle_round_cap(settle_round_cap);
             sim.set_diode_law_check(diode_law_rel);
+            // a test knob (None: two locator resolutions); NaN read as the default and
+            // inf refused every real ring, so a value must be a finite time > 0
+            if (chatter_floor) {
+                if (!(std::isfinite(*chatter_floor) && *chatter_floor > Real{0}))
+                    throw pulsim::sim::OptionsError("chatter_floor",
+                        "chatter_floor must be a finite time > 0 in seconds (or None: two "
+                        "locator resolutions); got " + py::repr(py::float_(*chatter_floor)).cast<std::string>());
+                sim.set_chatter_advance_floor(*chatter_floor);
+            }
             if (output_rtol > Real{0}) sim.set_output_rule(output_rtol, atol, output_cap, output_budget);
             sim.set_fixed_step(fixed_step);
             sim.set_output_grid(dt_out);   // 17.1: 0 = off
@@ -1846,7 +2640,8 @@ void init_module(py::module_& m) {
                 plan.monitor = tick_monitors;   // empty = every rate a ControlTick
                 plan.fn = [&adapter, &tick_cbs](std::uint32_t j, const pulsim::events::TickInfo&,
                                                 Real t, const Vector& x) {
-                    const Vector full = adapter.recover_full(t, x);
+                    Vector full = adapter.recover_full(t, x);
+                    refine_row_(adapter, t, x, full, Real{0});   // as the stored rows are
                     tick_cbs[j](t, full);
                 };
                 sim.set_ticks(std::move(plan));
@@ -1912,8 +2707,6 @@ void init_module(py::module_& m) {
                     feed_ad->attach(loss_hooks);
                     sim.set_hooks(&loss_hooks);
                     seg_src.emplace(adapter, f);
-                    // F-Y-3: the rule's long steps; without dt (trust_no_edge) the 10 us ceiling's
-                    seg_src->set_extrema(output_rtol > Real{0} || trust_no_edge);
                     f.set_segment_source(&*seg_src);
                     seg_guard.f = &f;
                     feed_ad->set_segment(&*seg_src);
@@ -1989,6 +2782,7 @@ void init_module(py::module_& m) {
                 snap.t = f.t;
                 if (!(adapter.current_mask() == f.mask)) adapter.set_mask(f.mask);
                 snap.x = adapter.recover_full(f.t, f.x);
+                refine_row_(adapter, f.t, f.x, snap.x, Real{0});   // as the stored rows are
                 snap.stamped_mask.resize(n_sw);
                 for (pulsim::Size i = 0; i < n_sw; ++i) snap.stamped_mask[i] = f.mask.get(i);
                 for (const auto sw : diode_sw) snap.mask.push_back(f.mask.get(sw));
@@ -2029,10 +2823,8 @@ void init_module(py::module_& m) {
                 cf["n_closed"] = seg_src->n_closed();
                 cf["n_line"] = seg_src->n_line();
                 cf["why"] = seg_src->why();
-                if (output_rtol > Real{0}) {   // rule off: the PR head's keys only
-                    cf["n_extrema_closed"] = seg_src->n_extrema_closed();
-                    cf["n_extrema_ends"] = seg_src->n_extrema_ends();
-                }
+                cf["n_extrema_closed"] = seg_src->n_extrema_closed();
+                cf["n_extrema_ends"] = seg_src->n_extrema_ends();
                 d["recorder_closed_form"] = cf;
             }
             if (!tick_cbs.empty()) d["control_tick_counts"] = sim.tick_counts();
@@ -2042,6 +2834,8 @@ void init_module(py::module_& m) {
                 d["output_budget_t"] = sim.output_budget_t();
                 d["n_output_floored"] = sim.n_output_floored();
                 d["n_output_inconsistent"] = sim.n_output_inconsistent();
+                d["n_output_g_pass"] = sim.n_output_g_pass();
+                d["n_output_g_skipped"] = sim.n_output_g_skipped();
                 const auto& fr = sim.output_floor_row();
                 d["output_floor_row"] = std::vector<double>(fr.data(), fr.data() + fr.size());
             }
@@ -2069,6 +2863,8 @@ void init_module(py::module_& m) {
             }
             d["exact"] = exact_report_dict(adapter, res.n_predicate_evals);
             d["exact"].cast<py::dict>()["n_alloc_steady"] = res.n_alloc_steady;   // 3.3
+            d["exact"].cast<py::dict>()["n_start_probes"] = res.n_start_probes;
+            d["exact"].cast<py::dict>()["n_start_probe_hits"] = res.n_start_probe_hits;
             if (!adapter.gauge_nodes().empty()) d["gauge_nodes"] = py::cast(adapter.gauge_nodes());
             if (mode_shadow_h_e > Real{0}) {
                 d["mode_shadow"] = mode_shadow_dict(res.mode_shadow, diode_names,
@@ -2088,6 +2884,7 @@ void init_module(py::module_& m) {
                 gd["repairs"] = g.repairs;
                 gd["settle_caps"] = g.settle_caps;
                 gd["confirmed"] = g.confirmed;
+                gd["deferred"] = g.deferred;
                 gd["repair_times"] = g.repair_times;
                 gd["repair_diodes"] = g.repair_diodes;
                 gd["repair_violations"] = g.repair_violations;
@@ -2101,6 +2898,7 @@ void init_module(py::module_& m) {
             reconstruct_right_limits(adapter, res, d);
             reinit_records_into(adapter, res, d);
             d["states"] = take_rows(res.states);   // last: the rows were read above
+            interval_means_into(adapter, res, d);   // reads d["times"], d["states"]
             return d;
         },
         py::arg("adapter"),
@@ -2121,6 +2919,7 @@ void init_module(py::module_& m) {
         py::arg("mode_guard_refuse") = false,
         py::arg("settle_round_cap") = 64,
         py::arg("diode_law_rel") = Real{1e-3},
+        py::arg("chatter_floor") = py::none(),
         py::arg("tick_periods") = std::vector<Real>{},
         py::arg("tick_offsets") = std::vector<Real>{},
         py::arg("tick_fns") = std::vector<py::object>{},
@@ -2172,6 +2971,7 @@ void init_module(py::module_& m) {
             reconstruct_right_limits(adapter, res, d);
             reinit_records_into(adapter, res, d);
             d["states"] = take_rows(res.states);   // last: the rows were read above
+            interval_means_into(adapter, res, d);   // reads d["times"], d["states"]
             return d;
         },
         py::arg("adapter"),
@@ -2267,7 +3067,6 @@ void init_module(py::module_& m) {
                 feed_ad->attach(hooks);
                 sim.set_hooks(&hooks);
                 seg_src.emplace(adapter, f);
-                seg_src->set_extrema(trust_no_edge);   // without dt: the 10 us ceiling's long steps
                 f.set_segment_source(&*seg_src);
                 seg_guard.f = &f;
                 feed_ad->set_segment(&*seg_src);
@@ -2282,6 +3081,8 @@ void init_module(py::module_& m) {
                 cf["n_closed"] = seg_src->n_closed();
                 cf["n_line"] = seg_src->n_line();
                 cf["why"] = seg_src->why();
+                cf["n_extrema_closed"] = seg_src->n_extrema_closed();
+                cf["n_extrema_ends"] = seg_src->n_extrema_ends();
                 d["recorder_closed_form"] = cf;
             }
             {   // the end instant as a snapshot (field 14 kind Exact, AutoResumeState)
@@ -2290,6 +3091,7 @@ void init_module(py::module_& m) {
                 snap.t = f.t;
                 if (!(adapter.current_mask() == f.mask)) adapter.set_mask(f.mask);
                 snap.x = adapter.recover_full(f.t, f.x);
+                refine_row_(adapter, f.t, f.x, snap.x, Real{0});   // as the stored rows are
                 snap.stamped_mask.resize(n_sw);
                 for (pulsim::Size i = 0; i < n_sw; ++i) snap.stamped_mask[i] = f.mask.get(i);
                 snap.controller.kind = pulsim::step::ControllerState::Kind::Exact;
@@ -2310,6 +3112,7 @@ void init_module(py::module_& m) {
             reconstruct_right_limits(adapter, res, d);
             reinit_records_into(adapter, res, d);
             d["states"] = take_rows(res.states);   // last: the rows were read above
+            interval_means_into(adapter, res, d);   // reads d["times"], d["states"]
             return d;
         },
         py::arg("adapter"),

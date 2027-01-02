@@ -88,6 +88,9 @@ def build_plant() -> p.CircuitBuilder:
     b.add_diode   ("D_boost", "sw", "vout", 1e3, 1e-9, V_th=0.5)
     b.add_capacitor("C_out",  "vout", "gnd", 100e-6)
     b.add_resistor ("R_load", "vout", "gnd", 20.0)
+    # feedback low-pass on the board, read by the PI at node vfb
+    b.add_resistor("R_fb", "vout", "vfb", 1e6)
+    b.add_capacitor("C_fb", "vfb", "gnd", TAU_LPF / 1e6)
     return b
 
 
@@ -95,17 +98,13 @@ def make_setpoint_step(t_step: float, v_pre: float, v_post: float,
                           soft_start_t: float = 1.0e-3):
     """Soft-start ramp 0 → v_pre over `soft_start_t`, then step to
     v_post at `t_step`. The ramp avoids cold-start integrator windup
-    on plants with strong RHPZ behavior."""
-    def setpoint(t: float) -> float:
-        if t < soft_start_t:
-            return v_pre * (t / soft_start_t)
-        return v_pre if t < t_step else v_post
-    return setpoint
+    on plants with strong RHPZ behavior. A kernel table on time."""
+    return p.LookupTable1D(xs=(0.0, soft_start_t, t_step, t_step),
+                           ys=(0.0, v_pre, v_pre, v_post))
 
 
 def main() -> None:
     builder = build_plant()
-    vout_idx = builder.node_id_of("vout")
     print(f"  num_branches:   {builder.num_branches}")
     print(f"  num_switches:   {builder.graph.num_switches}")
 
@@ -115,27 +114,22 @@ def main() -> None:
         output_min=DUTY_MIN, output_max=DUTY_MAX,
         integrator_state=0.40,   # warm-start at the expected duty
     )
-    # LPF on the V_out measurement damps the LC ring before it reaches
-    # the PI. Runs every `dt` (composed observer below).
-    lpf = p.FirstOrderLowPass(tau=TAU_LPF)
+    # The RC on the board (R_fb, C_fb) low-passes V_out; the PI reads its
+    # node vfb once per PWM period in the kernel.
 
     setpoint_fn = make_setpoint_step(T_STEP, V_REF, V_REF_2)
 
     # `bind_pi_to_switch` packages the throttled PI update + PWM
-    # switch_fn into one handle; we read the LPF state (which ticks
-    # every `dt` in the composed observer below).
+    # switch_fn into one handle (setpoint and PI in the kernel).
     loop = p.bind_pi_to_switch(
         builder,
         pi=pi,
-        measured=lambda x: lpf.state,
+        measured="vfb",
         setpoint=setpoint_fn,
         switch="Q1",
         freq=F_PWM,
     )
 
-    def combined_observer(t: float, x) -> None:
-        lpf.update(input_value=float(x[vout_idx]), dt=DT)
-        loop.step_observer(t, x)
 
     print("\n  Closed-loop boost:")
     print(f"    PI(Kp={KP}, Ki={KI}), duty ∈ [{DUTY_MIN}, {DUTY_MAX}]")
@@ -144,7 +138,7 @@ def main() -> None:
         builder,
         t_end=T_END, dt=DT,
         switch_fn=loop.switch_fn,
-        step_observer=combined_observer,
+        step_observer=loop.step_observer,
         max_event_iterations=8,
     )
     print(f"  samples: {res.num_steps()}")
@@ -156,7 +150,7 @@ def main() -> None:
         duty_history = np.interp(res.times, d_times, d_vals, left=d_vals[0])
     else:
         duty_history = np.zeros(res.num_steps())
-    setpoint_history = np.asarray([setpoint_fn(t) for t in res.times])
+    setpoint_history = np.asarray([setpoint_fn.update(x=t) for t in res.times])
 
     times = np.asarray(res.times) * 1e3
     v_out_arr = res.v("vout")

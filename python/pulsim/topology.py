@@ -270,6 +270,10 @@ def add_three_phase_vsi(builder,
                                            builder.graph.num_switches,
                                            dead_time)
 
+    (``carrier="triangle"`` for centre-aligned modulation; the default
+    sawtooth gives a low/high diode split of about 1.08 on an R-L load,
+    the triangle about 1.00.)
+
     The switches are bidirectional: a gated-on switch carries the
     freewheel current. Each diode is ``R_d`` in series with its forward
     drop ``V_f``, so once its switch is gated on it shares the current

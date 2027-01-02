@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """PMSM motor — closed-loop FOC current control with rotor back-EMF.
 
-Plant (uses `p.add_pmsm`):
+Plant (the MNA-native `CircuitBuilder.add_pmsm_mna`, L_d = L_q = L_0):
    * 3-phase RL stator (R_s = 0.5 Ω, L_s = 200 µH each phase)
-   * Sinusoidal back-EMF proportional to ω_m and θ_e
+   * Sinusoidal back-EMF proportional to ω_m and θ_e, in the same solve
+     as the stator (no one-step lag); speed and angle are the nodes
+     `w` and `th`
    * pp = 4 (4 pole pairs, common for hobby outrunners)
    * Y-connected windings to floating neutral
    * J = 1e-5 kg·m², T_load = 0.05 Nm (small fan-style load)
@@ -72,20 +74,20 @@ def build_plant():
         b.add_diode(f"D_LS_{phase}", "gnd", leg,
                       g_on=1e3, g_off=1e-9, V_th=0.7)
 
-    motor = p.add_pmsm(
-        b, name="M",
-        phase_nodes=("leg_a", "leg_b", "leg_c"),
-        neutral_node="neutral",
-        R_s=R_S, L_s=L_S, psi_pm=PSI_PM, pole_pairs=PP,
-        J=J_MOT, B=B_MOT, T_load=T_LOAD,
-    )
+    # 0 V current sensors, one per phase (a chain reads a source's current)
+    for phase in ("a", "b", "c"):
+        b.add_voltage_source(f"Isense_{phase}", f"leg_{phase}", f"ph_{phase}", 0.0)
+    # L_0 = L_s: three uncoupled phases of L_s, as the per-phase model.
+    b.add_pmsm_mna("M", "ph_a", "ph_b", "ph_c", "neutral", "w", "th",
+                   R_S, L_S, L_S, PSI_PM, PP, J_MOT, B=B_MOT, T_load=T_LOAD,
+                   L_0=L_S)
     # Leakage so the MNA stays non-singular with the floating neutral.
     b.add_resistor("R_leak", "neutral", "gnd", 1.0e6)
-    return b, motor
+    return b
 
 
 def main():
-    b, motor = build_plant()
+    b = build_plant()
     num_switches = b.graph.num_switches
     print(f"  state_size: {b.pool.state_size(b.graph)}, "
           f"switches: {num_switches}")
@@ -93,25 +95,13 @@ def main():
     # --- FOC chain (identical to run_foc_motor_drive.py) ----------------
     chain = p.MixedDomainBlockChain()
 
-    # Rotor-angle source — pulls θ_e from the motor's mechanical state.
-    class RotorAngleFromMotor:
-        def __init__(self, motor, pole_pairs):
-            self.motor = motor; self.pp = pole_pairs
-        def reset(self): pass
-        def update(self, t):
-            return self.motor.mech.theta_rad * self.pp
+    # Rotor angle: the machine's angle node `th` (mechanical) times pp.
+    chain.add("theta", p.Gain(k=float(PP)), inputs=dict(x="th"),
+              output="theta_elec")
 
-    chain.add("theta", p.PythonBlock(RotorAngleFromMotor(motor, PP)),
-                inputs=dict(t="time"), output="theta_elec")
-
-    # i_a, i_b, i_c → derived from inductor branch currents (already
-    # in the motor's `phase_branch_ids`).
-    # We'll wire the chain to read them via direct probes (Gain block
-    # on the corresponding *channel*, after we manually inject the
-    # branch currents at each step via a wrapper observer).
+    # Phase currents: the 0 V sensors in series with the stator, read in the kernel.
     chain.add("clarke", p.ClarkeTransform(),
-                inputs=dict(a="channel:i_a", b="channel:i_b",
-                              c="channel:i_c"),
+                inputs=dict(a="i:Isense_a", b="i:Isense_b", c="i:Isense_c"),
                 output=("i_alpha", "i_beta", "i_zero"))
     chain.add("park", p.ParkTransform(),
                 inputs=dict(alpha="channel:i_alpha",
@@ -154,28 +144,6 @@ def main():
                   output=f"g{ph}_ls")
 
     chain_obs = chain.make_step_observer(b, dt=DT)
-    set_channel = chain._cxx_chain.set_channel
-
-    # --- PMSM observer (mechanical update + back-EMF injection) ---------
-    motor_obs, motor_b_extra = p.make_pmsm_observer(b, motor, dt=DT)
-
-    # Probe phase currents from the motor's stored branch IDs.
-    i_a_idx = b.pool.branch_var_id_for_inductor(
-        motor.phase_branch_ids[0], b.graph)
-    i_b_idx = b.pool.branch_var_id_for_inductor(
-        motor.phase_branch_ids[1], b.graph)
-    i_c_idx = b.pool.branch_var_id_for_inductor(
-        motor.phase_branch_ids[2], b.graph)
-
-    def combined_observer(t, x):
-        # Read phase currents and stash on chain channels.
-        set_channel("i_a", float(x[i_a_idx]))
-        set_channel("i_b", float(x[i_b_idx]))
-        set_channel("i_c", float(x[i_c_idx]))
-        # Run the motor's mechanical/back-EMF update.
-        motor_obs(t, x)
-        # Then evaluate the chain (uses fresh i_a/b/c + new θ_elec).
-        chain_obs(t, x)
 
     # Switch order in builder: each phase adds HS, D_HS, LS, D_LS
     # → 4 switches per phase × 3 phases = 12 switches.
@@ -196,37 +164,16 @@ def main():
     res = p.simulate(
         b, t_end=T_END, dt=DT,
         switch_fn=switch_fn,
-        step_observer=combined_observer,
-        b_extra_fn=motor_b_extra,
+        step_observer=chain_obs,
         max_event_iterations=8,
         progress=10,
     )
 
     times = np.asarray(res.times)
-    states = np.asarray(res.states)
-    i_a = states[:, i_a_idx]
-    i_b = states[:, i_b_idx]
-    i_c = states[:, i_c_idx]
-
-    # Reconstruct ω(t) by replay (similar to the DC-motor example).
-    # Here we need both ω AND θ_e, so let's reconstruct via the
-    # motor mechanical equations.
-    mech_replay = p.Mechanical(
-        J_kgm2=J_MOT, B_Nms_per_rad=B_MOT, T_load_Nm=T_LOAD)
-    omega_trace = np.zeros_like(times)
-    theta_m_trace = np.zeros_like(times)
-    for k in range(len(times)):
-        omega_trace[k] = mech_replay.omega_rad_s
-        theta_m_trace[k] = mech_replay.theta_rad
-        # Compute T_em from phase currents + position-aware shape.
-        # Same sign convention as the live observer (Phase D.2 fix):
-        # e_a ∝ −sin(θ_e + offset).
-        theta_e = mech_replay.theta_rad * PP
-        e_a = -math.sin(theta_e)
-        e_b = -math.sin(theta_e - 2*math.pi/3)
-        e_c = -math.sin(theta_e + 2*math.pi/3)
-        T_em = PP * PSI_PM * (e_a*i_a[k] + e_b*i_b[k] + e_c*i_c[k])
-        mech_replay.integrate(times[k], T_em, DT)
+    i_a, i_b, i_c = (np.asarray(res.i(f"M_{ph}")) for ph in "abc")
+    assert np.allclose(np.asarray(res.i("Isense_a")), i_a, atol=1e-9), "sensor sign"
+    omega_trace = np.asarray(res.v("w"))
+    theta_m_trace = np.asarray(res.v("th"))
 
     # Reconstruct dq currents for the plot.
     theta_e = theta_m_trace * PP

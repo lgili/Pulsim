@@ -269,7 +269,7 @@ def test_snapshot_layout_field_19_is_the_line_and_older_layouts_load():
 
 def test_refusals_by_name():
     with pytest.raises(p.UnsupportedError, match="'T'") as ei:
-        p.simulate(_line(Z0), t_end=TAU, dt=2 * TAU, engine="pwl")
+        p.simulate(_line(Z0), t_end=4 * TAU, dt=2 * TAU, engine="pwl")   # (a dt past t_end is refused first)
     assert (ei.value.feature, ei.value.device) == ("dt", "T")
     with pytest.raises(ValueError, match="R <= Z0|exceeds Z0"):
         _line(Z0, R=60.0)

@@ -104,6 +104,7 @@ _ASK = {
     "sensitivities": ["R.R"], "mode_selection": "lcp",
     "allow_implicit_segments": True, "device_path": "interface",
     "output_rtol": 1e-4, "record_currents": ["C"], "dt_out": 1e-6,
+    "interp_tol": 1e-3, "edge_limits": False,
 }
 # Cells exercised elsewhere (they need a controller, a stream, an MMC arm or
 # a snapshot to be built): test_closed_loop*, test_live*, test_mmc*,
@@ -355,6 +356,19 @@ def _simulate_body_nodes():
     return [x for fn in ast.parse(src).body
             if isinstance(fn, ast.FunctionDef) and fn.name in _SIMULATE_BODY
             for x in ast.walk(fn)]
+
+
+def test_simulate_body_is_at_most_150_lines():
+    """add-kernel-simulation-object 13.1: simulate() itself (docstring
+    excluded) stays a dispatcher. Measured 51 lines on 2026-12-11."""
+    import ast
+    import pathlib
+    src = (pathlib.Path(p.__file__).resolve().parent / "__init__.py").read_text(
+        encoding="utf-8")
+    fn = next(f for f in ast.parse(src).body
+              if isinstance(f, ast.FunctionDef) and f.name == "simulate")
+    body = fn.body[1:] if isinstance(getattr(fn.body[0], "value", None), ast.Constant) else fn.body
+    assert body[-1].end_lineno - body[0].lineno + 1 <= 150
 
 
 def test_simulate_snapshots_every_refusable_option():

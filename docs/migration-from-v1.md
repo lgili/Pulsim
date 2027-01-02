@@ -53,13 +53,13 @@ Performance wins (Release build, M2):
 
 | Concept            | v1                                | v2                                       |
 | ------------------ | --------------------------------- | ---------------------------------------- |
-| Top-level package  | `import pulsim`                   | `import pulsim.v2 as p`                  |
+| Top-level package  | `import pulsim`                   | `import pulsim as p` (`pulsim.v2` until 1.0.0) |
 | Build a circuit    | `RuntimeCircuit()` + add_*        | `p.CircuitBuilder()` + add_*             |
 | Run a transient    | `circuit.simulate(t_end)`         | `p.simulate(b, t_end, dt)`               |
 | Control / blocks   | `SignalEvaluator` + closures      | `p.MixedDomainBlockChain` + `chain.add`  |
 | DC OP              | `circuit.dc_operating_point()`    | `p.compute_dc_op(b)`                     |
 | AC sweep           | `circuit.run_ac_sweep(freqs)`     | `p.run_ac_sweep(b, freqs)`               |
-| Frequency response | `circuit.run_fra(...)`            | `p.run_fra(b, frequencies=..., ...)`     |
+| Frequency response | `circuit.run_fra(...)`            | `pulsim.fra.run_fra(b, frequencies=..., ...)` |
 | Steady-state       | `circuit.run_periodic_shooting()` | `p.run_periodic_shooting(b, t_period)`   |
 | Harmonic spectrum  | `circuit.run_harmonic_balance()`  | `p.run_harmonic_balance(b, period)`      |
 
@@ -117,10 +117,10 @@ results are dataclasses. No hidden state on a "circuit" object.
 
 | v1                                            | v2                                                                              |
 | --------------------------------------------- | ------------------------------------------------------------------------------- |
-| `add_dc_motor(...)`                           | `b.add_dc_motor(...)` (see `v2_motors`)                                         |
-| `add_pmsm(...)`                               | `b.add_pmsm(...)`                                                               |
-| `add_pmsm_foc(...)` (FOC chain pre-wired)     | `p.wire_pmsm_foc(chain, i_a_channel=, ..., v_dc=, f_pwm=, Kp_i=, Ki_i=)` — see §5 |
-| `add_bldc_motor(...)`                         | `b.add_bldc_motor(...)`                                                         |
+| `add_dc_motor(...)`                           | `b.add_dc_machine(...)` (in the matrix); `p.add_dc_motor(b, ...)` is the older observer form |
+| `add_pmsm(...)`                               | `b.add_pmsm_mna(...)`; `p.add_pmsm(b, ...)` is the older observer form           |
+| `add_pmsm_foc(...)` (FOC chain pre-wired)     | no one-call helper in 3.x: wire the chain by hand, as `examples/scripts/run_pmsm_foc.py` does — see §5 |
+| `add_bldc_motor(...)`                         | `b.add_bldc_mna(...)`; `p.add_bldc(b, ...)` is the older observer form           |
 
 ### Op-amps / VCVS
 
@@ -136,15 +136,15 @@ results are dataclasses. No hidden state on a "circuit" object.
 | `circuit.simulate(t_end, dt)`          | `p.simulate(b, t_end=…, dt=…)`                                                                         |
 | `circuit.dc_operating_point()`         | `p.compute_dc_op(b)` (Auto strategy by default)                                                        |
 | `circuit.run_ac_sweep(freqs)`          | `p.run_ac_sweep(b, frequencies=…, input_source=…, output_node=…)`                                      |
-| `circuit.run_fra(freqs, ...)`          | `p.run_fra(b, frequencies=…, injection_state_idx=…, measurements=[…])`                                 |
+| `circuit.run_fra(freqs, ...)`          | `from pulsim.fra import run_fra`; `run_fra(b, frequencies=…, injection_state_idx=…, injection_amplitude=…, measurements=[…])` (swept-sine, one transient per frequency; not exported as `p.run_fra`) |
 | `circuit.run_periodic_shooting(T)`     | `p.run_periodic_shooting(b, t_period=…, dt=…)`                                                         |
-| `circuit.run_harmonic_balance(T)`      | `p.run_harmonic_balance(b, period=…, dt=…)` (returns spectrum + THD)                                   |
-| `circuit.parameter_sweep(...)`         | `p.run_parameter_sweep(b, ...)` (see `v2_sweep`)                                                       |
-| `circuit.run_adaptive(...)`            | `p.simulate(b, ..., adaptive=True)` or `p.run_transient_adaptive(b, ...)`                              |
+| `circuit.run_harmonic_balance(T)`      | not in 3.x: `p.run_periodic_shooting(...)`, then `p.extract_phasor(t, x, f)` per harmonic                |
+| `circuit.parameter_sweep(...)`         | `p.sweep(build_fn, params={...}, ...)` (see [Sweeps](sweeps.md))                                       |
+| `circuit.run_adaptive(...)`            | `p.simulate(b, t_end=…)` with no `dt` (variable step, `engine='trbdf2'`)                                |
 
-The new `simulate(..., integrator='auto')` picks BDF1 automatically
-when `dt ≥ 1 ms` (typical stiff thermal / slow-plant sims); trap
-otherwise. Use `integrator='bdf1'` or `'trap'` to force.
+(2.0 had `simulate(..., integrator='auto')` picking BDF1 for `dt ≥ 1 ms`;
+3.x refuses that name on the fixed-step engine: leave `integrator`
+unset, or see [Choosing an integrator](integrators.md).)
 
 ## 5. Control / signal-flow — the biggest API change
 
@@ -175,7 +175,7 @@ def controller(t, x):
 ### v2 (chain style)
 
 ```python
-import pulsim.v2 as p
+import pulsim as p
 
 chain = p.MixedDomainBlockChain()
 chain.add("lpf", p.FirstOrderLowPass(tau=500e-6),
@@ -211,9 +211,12 @@ flag — the right thing happens by default.
 ### FOC pre-built helper
 
 v1 had `add_pmsm_foc(...)` that bundled the FOC chain inside the
-device. v2 keeps power-stage and control separate but ships
-`wire_pmsm_foc` to assemble the standard chain in one call:
+device. v2 keeps power-stage and control separate. 2.0 shipped
+`wire_pmsm_foc` to assemble the standard chain in one call (below, for
+readers porting 2.0 code); 3.x no longer has it: wire the chain block by
+block as `examples/scripts/run_pmsm_foc.py` does.
 
+<!-- doctest: skip reason="wire_pmsm_foc is not in 3.x; kept for readers porting 2.0 code" -->
 ```python
 vsi = p.add_three_phase_vsi(b, "INV", vdc_pos="dc+", vdc_neg="dc-",
                                 out_a="ua", out_b="ub", out_c="uc")
@@ -310,7 +313,7 @@ result = circuit.simulate(t_end=0.5, dt=1e-7, step_observer=control)
 ### v2
 
 ```python
-import pulsim.v2 as p
+import pulsim as p
 
 b = p.CircuitBuilder()
 b.add_voltage_source("Vin", "vin", "gnd", 24.0)
@@ -355,8 +358,9 @@ Beyond direct equivalents, v2 ships features v1 didn't have:
   kernel between dts.
 - **Sub-step state correction** auto-detected when the circuit
   has PWL diodes or smooth nonlinear devices.
-- **`simulate(adaptive=True)`** — variable-step driver that grows
-  `dt` during slow segments (RL settling, thermal tails).
+- **Variable step** — `simulate(b, t_end=...)` with no `dt` grows the
+  step during slow segments (RL settling, thermal tails); the 2.0
+  `adaptive=True` keyword is gone.
 - **Native ring-buffer streaming** for log-anything-fast pipelines.
 - **OpenSpec-tracked changelogs** for the kernel.
 

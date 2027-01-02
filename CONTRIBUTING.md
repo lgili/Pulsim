@@ -85,7 +85,7 @@ ruff check python/
 
 The reference harness (`make reference-smoke`: analytic set, `pwl`
 goldens, counter gate) is part of the verification set; CI runs it as
-the `reference-smoke` job. A change that moves `engine='pwl'` on purpose
+the `reference-smoke` job (on macOS inside the `python-tests` 3.12 leg). A change that moves `engine='pwl'` on purpose
 re-freezes the goldens in the same pull request — see
 [`benchmarks/README.md`](benchmarks/README.md#reference-harness-20).
 

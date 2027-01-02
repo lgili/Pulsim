@@ -118,6 +118,15 @@ def _ulp(t):
     return np.diff(t) <= np.maximum(64 * np.finfo(float).eps * np.abs(t[:-1]), 1e-300)
 
 
+def _breaks(r):
+    """A run's sample breaks: its events and the instants of dsed's diode predicates that
+    kept the mode (res.diagnostics['event_breaks']; no event, but the line after one is
+    read as the first after an event as before they left res.event_times)."""
+    ev = np.asarray(r.event_times if r.event_times is not None else [], dtype=float)
+    b = (getattr(r, "diagnostics", None) or {}).get("event_breaks")
+    return ev if b is None else np.union1d(ev, np.asarray(b, dtype=float))
+
+
 def _at_event(t0, t1, ev):
     """Lines [t0, t1] within EVENT_TOL of one event but for under 1/K of their length (the
     rule's adaptive first samples: cl_buck_pi's 0.35 ps lines, one 0.05 ps past EVENT_TOL):
@@ -424,7 +433,7 @@ def dense_truth(case, res, config, rt, flagged=None):
     kind, rd, _, msg, _ = _run_rule(case, config, DENSE)
     if kind != "ran":
         return None, f"dense run: {kind}: {msg}"[:200]
-    ev, evd = (np.asarray(r.event_times if r.event_times is not None else [], dtype=float) for r in (res, rd))
+    ev, evd = (_breaks(r) for r in (res, rd))
     if ev.size != evd.size or (ev.size and float(np.abs(ev - evd).max()) > EVENT_MATCH):
         return None, f"dense run events differ: {ev.size} vs {evd.size}"
     rl, rld = dr.with_right_limits(res), dr.with_right_limits(rd)
@@ -552,7 +561,7 @@ def referee(case, res, info, cols, rt, config: str = R.RULE_CELL) -> dict:
         return dict(comparable=False, why=f"rule suspended (cap/unbounded/budget): "
                     f"{ {k: og.get(k) for k in ('n_output_capped', 'n_output_unbounded', 'output_budget_t')} }")
     t, ys, _ = dr.traces(res, cols)
-    ev = np.asarray(res.event_times if res.event_times is not None else [], dtype=float)
+    ev = _breaks(res)
     eng = info.get("route") or info.get("engine_used") or "dsed"
     eng = "dsed" if eng == "exact" else eng
     t0 = time.perf_counter()
@@ -666,7 +675,7 @@ def referee(case, res, info, cols, rt, config: str = R.RULE_CELL) -> dict:
             tg = np.asarray(g.times, dtype=float)
             xg = np.asarray(g.states, dtype=float)
             yg = {c: np.asarray(v1_reader.observable(g, c), dtype=float) for c in cols}
-            e_w = np.asarray(g.event_times if g.event_times is not None else [], dtype=float)
+            e_w = _breaks(g)
             eg_all.append(e_w)
             del g
             n_windows += 1
@@ -727,6 +736,10 @@ def referee(case, res, info, cols, rt, config: str = R.RULE_CELL) -> dict:
                 for j in range(len(x_tols)):
                     acc[f"x[{j}]"] = _Lines(t, first)
                     order.append(f"x[{j}]")
+            # the seam copies (pt, px, py) and the alignment arrays are this window's
+            # temporaries: released before the previous window is read (F-R-6: they held
+            # ~3 window sizes through that read, the traced peak's margin)
+            seam = pt = px = py = m = d = ki = kc = base = nxt = keep = None
             if pending is not None:
                 read(pending)
             pending = (t_prev, t_w, tg, yg, xg)

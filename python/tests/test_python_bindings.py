@@ -706,10 +706,9 @@ def test_make_pwm_switch_fn_phase_and_edge_cases() -> None:
     assert sw1(0.0).get(0) is True
     assert sw1(0.99).get(0) is True
 
-    # Frequency=0 → flat OFF (degenerate, no /0).
-    sw_dead = p.make_pwm_switch_fn(0.0, 0.5, 0, 1)
-    assert sw_dead(0.0).get(0) is False
-    assert sw_dead(1e6).get(0) is False
+    # Frequency=0 was a flat-OFF schedule without a word: refused (wave 64a-7).
+    with pytest.raises(p.OptionsError, match="frequency = 0 Hz"):
+        p.make_pwm_switch_fn(0.0, 0.5, 0, 1)
 
     # Only target switch toggles.
     sw3 = p.make_pwm_switch_fn(1.0, 0.5, 1, 3)

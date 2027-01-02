@@ -284,7 +284,43 @@ def step_start_states(result, states: np.ndarray,
     return _reinit_step_starts(result, states, masks, into=(st, mk))
 
 
-def _quadrature_rows(result, n: int):
+def mean_step_right_limits(result, st: np.ndarray, mk: "np.ndarray | None",
+                           means: "np.ndarray | None"):
+    """``(st, mk, changed)``: the time-integral step starts ``st`` / ``mk``
+    with a trbdf2 run's stored right limit put back at each row whose next
+    step has an interval mean (``means``, :func:`losses._row_means`;
+    esdirk43). Such a step was solved from the right limit and its mean's
+    quadratic starts there, as ``_mean_pass`` reads it; started from the
+    stored row instead, the step after a turn-on read as a flip step and its
+    mean was dropped (a light-load bridge's windowed diode loss -66 %).
+    Steps without a mean keep the stored row (:func:`step_start_states`)."""
+    idx = getattr(result, "right_limit_index", None)
+    rl = getattr(result, "right_limit_states", None)
+    if (means is None or idx is None or rl is None or st.ndim != 2
+            or getattr(result, "engine_used", None) != "trbdf2"):
+        return st, mk, False
+    idx = np.asarray(idx, dtype=np.int64)
+    n = st.shape[0]
+    if idx.size == 0 or means.shape[0] != n or idx.max() + 1 >= n + 1:
+        return st, mk, False
+    rl = np.asarray(rl, dtype=float).reshape(idx.size, -1)
+    if rl.shape[1] != st.shape[1]:
+        return st, mk, False
+    keep = (idx + 1 < n) & np.isfinite(means[np.minimum(idx + 1, n - 1), 0])
+    if not keep.any():
+        return st, mk, False
+    st = np.array(st, dtype=float, copy=True)
+    st[idx[keep]] = rl[keep]
+    sw = getattr(result, "right_limit_switch_states", None)
+    if mk is not None and sw is not None:
+        sw = np.asarray(sw, dtype=bool).reshape(idx.size, -1)
+        if sw.shape[1] == mk.shape[1]:
+            mk = np.array(mk, dtype=bool, copy=True)
+            mk[idx[keep]] = sw[keep]
+    return st, mk, True
+
+
+def _quadrature_rows(result, n: int, stage: bool = False):
     """``(rows, states, masks)``: the rows of ``result`` (``n`` of them; a
     :func:`with_inner_events` view's inner rows matched by time, a
     :func:`solved_part`'s offset applied) whose step the restart rule
@@ -317,8 +353,47 @@ def _quadrature_rows(result, n: int):
             sel.append(j)
     if not rows:
         return None
-    return (np.asarray(rows, dtype=np.int64), np.asarray(qs["states"], dtype=float)[sel],
-            np.asarray(qs["switch_states"], dtype=bool)[sel])
+    out = (np.asarray(rows, dtype=np.int64), np.asarray(qs["states"], dtype=float)[sel],
+           np.asarray(qs["switch_states"], dtype=bool)[sel])
+    if stage:   # (c, X1) of each start that is a stage combination (NaN c: a solved start)
+        if "stage_c" not in qs:
+            return None
+        out += (np.asarray(qs["stage_c"], dtype=float)[sel],
+                np.asarray(qs["stage1"], dtype=float)[sel])
+    return out
+
+
+def newton_stage_starts(result, n: int, builder, bid: int):
+    """``(rows, i, p)`` at the line starts of ``result`` (``n`` rows) that are the restart
+    rule's stage combination ``q = c·X1 + (1 − c)·X2`` (``quadrature_starts['stage_c']``):
+    a static Newton device's current and power there as the step integrates them,
+    ``c·r(X1) + (1 − c)·r(X2)``, not the law AT ``q`` (a reading of no state the circuit
+    was in: ll13's freewheel diode turning off inside a step read 1.7e8 A there). ``p`` is
+    ``v(nodes[0], nodes[1])·i`` at each stage. None: no such start, or not such a device."""
+    qr = _quadrature_rows(result, n, stage=True)
+    if qr is None or builder is None:
+        return None
+    rows, q, _, c, x1 = qr
+    ok = np.isfinite(c) & (c != 1.0)
+    if not ok.any():
+        return None
+    rows, q, c, x1 = rows[ok], q[ok], c[ok], x1[ok]
+    from . import _pulsim
+    desc = next((d for d in builder.components() if d.get("branch_id") == bid), None)
+    nodes = (desc or {}).get("nodes") or ()
+    if len(nodes) < 2 or None in nodes[:2]:
+        return None
+    x2 = (q - c[:, None] * x1) / (1.0 - c[:, None])
+    r = []
+    for x in (x1, x2):
+        got = _pulsim.static_device_readings(builder.graph, builder.pool,
+                                             np.ascontiguousarray(x), int(bid))
+        if got is None:
+            return None
+        i = np.asarray(got[0], dtype=float)
+        v = node_voltage_trace(x, int(nodes[0])) - node_voltage_trace(x, int(nodes[1]))
+        r.append((i, v * i))
+    return (rows, c * r[0][0] + (1.0 - c) * r[1][0], c * r[0][1] + (1.0 - c) * r[1][1])
 
 
 def quadrature_limits_view(result, n: int):
@@ -461,6 +536,9 @@ def with_right_limits(result, collapse: bool = False):
     out.times = np.insert(t, pos, np.nextafter(t[idx], np.inf))
     out.states = np.insert(np.asarray(result.states), pos,
                            np.asarray(rl, dtype=float), axis=0)
+    pr = getattr(result, "probe_rows", None)
+    if pr is not None:   # the inserted right limits are states, no probe
+        out.probe_rows = np.insert(np.asarray(pr, dtype=bool), pos, False)
     sw = getattr(result, "switch_states", None)
     rl_sw = getattr(result, "right_limit_switch_states", None)
     if sw is not None and rl_sw is not None:
@@ -477,6 +555,8 @@ def with_right_limits(result, collapse: bool = False):
         tc = np.nextafter(out.times[at - 1], np.inf)
         out.times = np.insert(out.times, at, tc)
         out.states = np.insert(out.states, at, _collapse_rows(result, st, t, ks, idx), axis=0)
+        if pr is not None:
+            out.probe_rows = np.insert(out.probe_rows, at, False)
         if sw is not None and rl_sw is not None:
             out.switch_states = np.insert(out.switch_states, at, np.asarray(sw)[ks], axis=0)
             if getattr(out, "switch_states_unsolved", None) is not None:
@@ -524,6 +604,9 @@ def with_inner_events(result):
     uns = getattr(result, "switch_states_unsolved", None)
     if uns is not None:
         out.switch_states_unsolved = np.insert(np.asarray(uns, dtype=bool), pos, False)
+    pr = getattr(result, "probe_rows", None)
+    if pr is not None:
+        out.probe_rows = np.insert(np.asarray(pr, dtype=bool), pos, False)
     gs = getattr(result, "gate_states", None)
     if gs is not None:
         gs = np.asarray(gs, dtype=bool)
@@ -560,7 +643,7 @@ def with_inner_events(result):
     return out
 
 
-def with_event_limits(result):
+def with_event_limits(result, collapse: bool = False):
     """The result's trace with BOTH limits of every event (public
     accessor, ``pulsim.with_event_limits``).
 
@@ -580,8 +663,23 @@ def with_event_limits(result):
     strictly increasing and ``view.v()`` / ``view.i()`` show every jump
     as a jump. An event INSIDE a stored step (the fixed engine's event
     split) is inserted as its own rows, left limit at its time and right
-    limit one ulp later. A result without event limits is returned as it
-    is.
+    limit one ulp later. A fixed-engine step the restart rule sub-stepped
+    is shown as its pieces, one row each (so ``view.at`` and a peak read
+    the solved pieces, not a line over the step). At a re-initialisation
+    record's step the right limit is the state BEFORE the record's collapse
+    (a cut current through the OFF device: 3.24e9 V through 1 GOhm on a
+    push-pull); ``collapse=True`` adds one more row, one ulp later, holding
+    the state after it (``with_right_limits(collapse=True)``: 24.00002377 V
+    there, where ``engine='dsed'`` stores 24.0000238 V). ``collapse=True`` is a
+    ``pwl``-only row: on a ``trbdf2`` or ``dsed`` result it adds nothing (the same
+    rows and states as without it). A result without event
+    limits is returned as it is. On ``trbdf2`` every gate edge, restart corner and located diode
+    commutation has its right limit; the probe rows that engine stores just
+    after some events are no step's end (``result.probe_rows``, carried by
+    the view with False on the rows it inserts).
+
+    A pwl result stored with ``store_every > 1`` is refused (``UnsupportedError``,
+    as ``res.avg``): its rows alias with the switching.
 
     Use the view for plots, peaks and the value just after an event, NOT
     for an average, a charge or an RMS: use ``result.avg`` / ``result.rms``
@@ -593,9 +691,9 @@ def with_event_limits(result):
     collapses inside the step after an event: snubbed boost (``dt`` = T/400,
     a 100 nF or 1 nF capacitor across the diode) diode charge +10.5 % /
     +15.4 % (the 700 A right limit at turn-on decays in 0.1 ns / 1 ps),
-    ``res.avg`` −8.0e-4 / −1.0e-5 against KCL (the same as the exact
-    engine: the turn-on's ``capacitor_loop`` charge is in
-    ``reinit_records`` only). Also +3.25e-4 on a 325 V / 1 mΩ bridge's
+    ``res.avg`` −8.1e-8 / −2.2e-7 against KCL (it adds the turn-on's
+    ``capacitor_loop`` charge from ``reinit_records``; −8.0e-4 / −1.0e-5
+    before it did). Also +3.25e-4 on a 325 V / 1 mΩ bridge's
     diode charge at ``dt`` = 1 µs (``res.avg``: −3e-12). Without the
     restart rule the two agree (snubbed boost: both +6.8e-12). On
     ``trbdf2`` ``res.avg`` itself starts each step at a diode event's
@@ -613,7 +711,9 @@ def with_event_limits(result):
     ``result.times`` then differ only there. A combination ``Σ c_j y_j``
     of stored columns (a DC bus ``v(p) - v(n)``) is within
     ``Σ |c_j| · bound_j``, its terms' bounds (``docs/solvers.md``)."""
-    return with_right_limits(with_inner_events(result))
+    from ._recorders import refuse_decimated
+    refuse_decimated(result, "pulsim.with_event_limits")
+    return with_right_limits(with_inner_events(result), collapse=collapse)
 
 
 def pl_integral(times: np.ndarray, y: np.ndarray,
@@ -706,6 +806,9 @@ class _SolvedPart:
         self.switch_states = (None if sw is None
                               else np.asarray(sw, dtype=bool)[k0:])
         self.switch_states_unsolved = recorded_unsolved(result, n)[k0:]
+        pr = getattr(result, "probe_rows", None)
+        if pr is not None:
+            self.probe_rows = np.asarray(pr, dtype=bool)[k0:]
         masks = getattr(result, "_switch_masks", None)
         if masks is not None:
             arr = np.asarray(masks)
@@ -1070,6 +1173,23 @@ def time_weighted_rms(y: np.ndarray, times: np.ndarray,
     return float(np.sqrt(max(sq, 0.0) / span))
 
 
+def end_band(result) -> float:
+    """How far past its last row a window end on ``result`` is still read (to that row,
+    with a warning): less than one ``dt`` of a fixed-step (``pwl``) run, whose off-grid
+    ``t_end`` stops at the last grid point. The run's own ``dt`` (the final snapshot's
+    grid), never the spacing of the last two stored rows (``store_every`` and event rows
+    change it: a dsed run's last stored step was 0.986 ms of 1 ms). 0 for ``trbdf2`` /
+    ``dsed``, which end at ``t_end``, and where the result does not say."""
+    if getattr(result, "engine_used", None) != "pwl":
+        return 0.0
+    try:
+        dt = float(result.final_snapshot.grid_dt)
+    except (AttributeError, TypeError, ValueError):
+        return 0.0
+    # (1 - 1e-9): an end computed as last + dt lands an ulp either side of it; it is refused
+    return dt * (1.0 - 1e-9) if np.isfinite(dt) and dt > 0.0 else 0.0
+
+
 class TimeWindow:
     """The part ``[t_from, t_to]`` of a run, applied to per-sample
     arrays (``device_loss_summary`` / ``device_thermal_summary``).
@@ -1109,7 +1229,7 @@ class TimeWindow:
 
     def __init__(self, times, t_from=None, t_to=None, *,
                  span: "tuple[float, float] | None" = None,
-                 what: str = "device_loss_summary"):
+                 what: str = "device_loss_summary", band: float = 0.0):
         t = np.asarray(times, dtype=float)
         self.times_full = t
         n = int(t.size)
@@ -1138,6 +1258,14 @@ class TimeWindow:
         if lo_span - tol <= a < lo_span:
             a = lo_span
         if hi_span < b <= hi_span + tol:
+            b = hi_span
+        elif a < hi_span == float(t[-1]) and hi_span < b < hi_span + band:
+            # pwl's off-grid tail (t_end 0.1 at dt 3e-6 stops at 0.099999; ``band``:
+            # end_band, one dt of that run, 0 on the other engines): the last row, told
+            # once; a dt or more past it, or a window that starts past it, is refused below
+            warnings.warn(
+                f"{what}: window end {b!r} is past the last row {hi_span!r}; read to "
+                f"{hi_span!r}", UserWarning, stacklevel=3)
             b = hi_span
         if a < lo_span or b > hi_span:
             raise ValueError(
