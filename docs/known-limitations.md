@@ -1012,6 +1012,16 @@ refused with `feature='dependent_states'`; a node bounded only by open ideal ele
 `g_off = 0` is refused with `feature='floating_node'` (on `dsed`, default mode selection, an island whose OFF diodes bound it from both sides runs at the centre of that interval; there its boundary diodes' predicates are min / max of smooth pair sums, so the locator's no-crossing certificate does not cover them (two crossings inside one scan interval rely on the scan alone), the output rule does not certify linear interpolation of the island's potential across an instant where the bounding diode changes (the stored samples are exact), and `periodic_steady_state` / `sensitivities=` refuse such a mode), a loop of closed
 ideal elements and voltage sources with `feature='ideal_voltage_loop'`.
 
+Two parallel ideal (`R_on = 0`) diodes that must share a freewheel current are decided
+one-ON by the exact engine. Two gaps remain on the other engines. First, when a run
+starts with an inductor current forced into such a pair, `pwl` and `trbdf2` record row 0
+with both ON, each carrying half the current; from row 1 on, the modes agree with the
+exact engine. Second, `trbdf2` releases one diode of the loop; when the loop
+forward-biases the diode it released (the other path has an offset, even 1e-10 V), the
+run is refused at that edge with `feature='ideal_voltage_loop'`, while the exact engine
+runs it with that diode alone. A forward voltage difference under 1e-12·max(1, |x|) is
+a tie: `trbdf2` keeps the released diode OFF, as `pwl` does.
+
 <!-- branch-form-capabilities:begin -->
 | Form | pwl | trbdf2 | dsed | bdf1 | ac_sweep |
 |---|---|---|---|---|---|

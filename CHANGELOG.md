@@ -6,6 +6,22 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed (`trbdf2` comparator events and released ideal diodes, a meaning change on those circuits only)
+- At a continuous comparator event, the variable-step engine's diode settle re-solved
+  the pre-event mask on every round. When the comparator opened a switch onto two
+  parallel freewheel diodes (V_f 0.7 / 1.5 V), the event row recorded both diodes ON:
+  i(D2) = -397 A and v(sw) = -1.1028 V, where the exact engine reads D2 OFF and
+  -0.7055 V. A series pair with a clamp read -197 A and -1.208 V (exact: -1.011 V). The
+  wrong row lasted 2.5e-15 s and raised a false "missed commutation" warning; window
+  averages moved about 1e-7 relative. Each round now probes the bits the previous
+  round decided.
+- On the nonlinear path (taken by any run with a continuous control chain), a released
+  ideal loop diode reads exactly V_th and was turned back ON into its loop, so the run
+  was refused with `ideal_voltage_loop`. A time-gated switch opening onto two parallel
+  ideal diodes with a chain attached was refused this way. That path now keeps `pwl`'s
+  round-off floor for an OFF ideal diode.
+- No reading of the reference circuits moves.
+
 ### Performance: window / period min / max of a `Recorder` on the exact engine
 
 - A piece of an exact step that is provably monotone (its derivative stays above its own drop
