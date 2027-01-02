@@ -6,6 +6,17 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Performance: window / period min / max of a `Recorder` on the exact engine
+
+- A piece of an exact step that is provably monotone (its derivative stays above its own drop
+  bound over the piece, from the modal form at the step's start) no longer runs the in-step
+  extremum search; its ends are its extremes. The values are unchanged (82,440 window / period
+  extrema over six circuits, both output rules: 0 differ). Instructions per run with the
+  recorders of `test_exact_recorder_loop`: full bridge 19,057 -> 3,381 Mi (-82 %), rectifier
+  3,168 -> 2,142 Mi (-32 %), buck CCM 31.2 -> 26.6 Mi, LLC 499 -> 497 Mi; runs without
+  recorders unchanged. Wall time: bridge 755 -> 136 ms (3.1.0: 145 ms, which read the step
+  ends only), rectifier 128 -> 86 ms (3.1.0: 95 ms).
+
 ### Fixed: an inductor cut's volt-seconds inside a nonlinear probe got one of three silent treatments
 
 - `res.avg` / `res.integral` and `Recorder` windows / periods (both feeds, both output rules)

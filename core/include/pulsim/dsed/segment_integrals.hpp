@@ -346,6 +346,7 @@ public:
         out[0] = out[1] = out[2] = out[3] = nan;
         if (deg_[g] < 1 || deg_[g] > 2 || !(L > 0)) return false;
         if (!modal_ok_(deg_[g])) return stepped_extremum_(g, s0, L, out);
+        if (s0 == Real{0} && monotone_piece_(g, L)) return true;
         const Eigen::VectorXcd zs = z_.cwiseProduct((e_.mu * s0).array().exp().matrix());
         Eigen::VectorXcd a, mu;
         if (deg_[g] == 1) {
@@ -420,7 +421,21 @@ public:
             gs.push_back(rate > 0 ? std::min(L, gs.back() + pi / (4 * rate)) : L);
             gy.push_back(y_at(gs.back()));
         }
-        grid_extrema_(gs, gy, y_at, out);
+        // a cell where |y'| stays above its drop bound M·(c − a) is monotone: no interior
+        // extremum (M ≥ |y''| over the cell; the terms below the bar move y by < 64u·tot).
+        // Without it the end cells' golden searches were ~85 % of a bridge's run with recorders.
+        const auto monotone = [&](Real ca, Real cc) {
+            Real d = 0, err = 0, m2 = 0;
+            for (const Index i : live) {
+                const seg::Cplx ai = a[i] * mu[i] * std::exp(mu[i] * ca);
+                d += ai.real();
+                err += std::abs(ai);
+                m2 += std::abs(a[i]) * std::norm(mu[i]) *
+                      std::exp(std::max(mu[i].real() * ca, mu[i].real() * cc));
+            }
+            return std::abs(d) - 64 * std::numeric_limits<Real>::epsilon() * err > m2 * (cc - ca);
+        };
+        grid_extrema_(gs, gy, y_at, out, monotone);
         return true;
     }
 
@@ -431,6 +446,7 @@ public:
     void start(const Vector& x0) {
         xt0_ = e_.d.cwiseProduct(detail::augment(x0));
         if (e_.modal) z_ = e_.Vi * xt0_.template cast<seg::Cplx>();
+        za_.resize(0);
         ends_L_ = std::numeric_limits<Real>::quiet_NaN();
     }
 
@@ -554,10 +570,11 @@ private:
     /// wider than π/4 of the fastest live term): each discrete extremum (at an end, once the
     /// midpoint of its cell passes it) is refined by parabolic / golden steps on y(s) = y_fn(s)
     /// to 1e-7 of its cell, into out = {min, s_min, max, s_max}. Values only: y' cancels on an
-    /// ill-conditioned or stiff mode (it put an LLC's trough 48 ns off, 0.009 A).
-    template <class F>
+    /// ill-conditioned or stiff mode (it put an LLC's trough 48 ns off, 0.009 A). monotone(a, c):
+    /// true only where y is proven monotone over the end cell [a, c] (its search is skipped).
+    template <class F, class M>
     static void grid_extrema_(const std::vector<Real>& gs, const std::vector<Real>& gy, F&& y_fn,
-                              Real* out) {
+                              Real* out, M&& monotone) {
         const std::size_t n = gs.size() - 1;
         const Real L = gs[n];
         for (const Real sg : {Real{1}, Real{-1}}) {   // sg·y minimised: the min, then the max
@@ -568,6 +585,7 @@ private:
                 Real a = gs[ka], c = gs[kc], b = gs[k], fb = f;
                 Real fa = sg * gy[ka], fc = sg * gy[kc];
                 if (k == 0 || k == n) {
+                    if (monotone(a, c)) continue;   // the end itself: the caller's value
                     // an end below its neighbour: an interior extremum of the end cell can
                     // still lie next to it (a peak 60 ns into a 700 ns cell); golden search
                     // over the cell, kept only if it goes below the end. It only detects: to
@@ -672,7 +690,7 @@ private:
                 if (bits & 1U) { w.noalias() = ladder_[static_cast<std::size_t>(j)] * v; v.swap(w); }
             }
             return y_of(v);
-        }, out);
+        }, out, [](Real, Real) { return false; });
         // the extremes found: their values from one e^{As d} off the cell's start, as the
         // search's points were before the ladder (its products carry a few more ulps)
         for (int q : {0, 2}) {
@@ -683,6 +701,67 @@ private:
             out[q] = y_of(Vector(P * xs[k]));
         }
         return true;
+    }
+
+    /// A piece from the step's start proven monotone in the modal form (y = Re Σ a_i e^{μ_i s},
+    /// a = r∘z; degree 2: a_ij = z_i B_ij z_j at μ_i + μ_j): |y'(s)| ≥ |Σ a μ| − s·Σ|a||μ|² e^{max(0,
+    /// Re μ)s} stays above the rounding of y'(0) over [0, L]; terms below the 64u bar are left out
+    /// as in extremum(). Per probe constants, no allocation: the full set-up and search of a
+    /// monotone piece was ~85 % of a bridge's run with recorders (3.1.0 read its ends only).
+    struct Mono {
+        bool built = false;
+        Eigen::VectorXcd rm;        // r∘μ              degree 2: B∘(μ_i + μ_j)
+        Eigen::MatrixXcd Bm;
+        Vector ra, c;               // |r|, |r|∘|μ|²    degree 2: |B|, |B|∘|μ_i + μ_j|²
+        DenseMatrix Ba, C;
+    };
+    std::vector<Mono> mono_;
+    Vector za_;   // |z|, per step (start() clears it)
+    bool monotone_piece_(std::size_t g, Real L) {
+        const Index n1 = z_.size();
+        const Eigen::VectorXcd& mu = e_.mu;
+        if (mu.size() != n1 || n1 == 0) return false;
+        if (za_.size() != n1) za_ = z_.cwiseAbs();
+        if (mono_.size() != deg_.size()) mono_.resize(deg_.size());
+        Mono& m = mono_[g];
+        const bool d1 = deg_[g] == 1;
+        if (!m.built) {
+            if (d1) {
+                m.rm = r_[g].cwiseProduct(mu);
+                m.ra = r_[g].cwiseAbs();
+                m.c = m.ra.cwiseProduct(mu.cwiseAbs2());
+            } else {
+                m.Bm.resize(n1, n1);
+                m.Ba = B_[g].cwiseAbs();
+                m.C.resize(n1, n1);
+                for (Index i = 0; i < n1; ++i)
+                    for (Index j = 0; j < n1; ++j) {
+                        m.Bm(i, j) = B_[g](i, j) * (mu[i] + mu[j]);
+                        m.C(i, j) = m.Ba(i, j) * std::norm(mu[i] + mu[j]);
+                    }
+            }
+            m.built = true;
+        }
+        constexpr Real u64 = 64 * std::numeric_limits<Real>::epsilon();
+        Real d = 0, err = 0, m2 = 0;
+        const auto term = [&](Real ai, Real bar, const seg::Cplx& t, Real ci, Real re) {
+            if (!(ai > bar)) return;
+            d += t.real();
+            err += std::abs(t);
+            m2 += re > 0 ? ci * std::exp(re * L) : ci;
+        };
+        if (d1) {
+            const Real bar = u64 * za_.dot(m.ra);
+            for (Index i = 0; i < n1; ++i)
+                term(za_[i] * m.ra[i], bar, m.rm[i] * z_[i], za_[i] * m.c[i], mu[i].real());
+        } else {
+            const Real bar = u64 * za_.dot(m.Ba * za_);
+            for (Index i = 0; i < n1; ++i)
+                for (Index j = 0; j < n1; ++j)
+                    term(za_[i] * m.Ba(i, j) * za_[j], bar, z_[i] * m.Bm(i, j) * z_[j],
+                         za_[i] * m.C(i, j) * za_[j], mu[i].real() + mu[j].real());
+        }
+        return std::abs(d) - u64 * err > m2 * L;
     }
 
     /// stepped_extremum_'s dyadic levels below a cell
